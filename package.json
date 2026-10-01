@@ -1,0 +1,23 @@
+{
+  "name": "xeni",
+  "productName": "Xeni",
+  "version": "0.1.0",
+  "description": "Xeni: a notch-style productivity overlay for Windows",
+  "main": "src/main/index.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "build": {
+    "appId": "com.xenitro.xeni",
+    "productName": "Xeni",
+    "win": {
+      "target": "nsis"
+    }
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^44.5.1",
+    "electron-builder": "^26.15.3"
+  }
+}
