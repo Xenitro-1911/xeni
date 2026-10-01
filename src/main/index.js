@@ -2,7 +2,6 @@ const { app, BrowserWindow, ipcMain, screen, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const G = require('../shared/geometry');
-const focus = require('./focus');
 
 const R = G.radius;
 
@@ -50,7 +49,7 @@ let circleInWindow = null; // circle centre in window coords while dragging and 
 let drag = null; // { x, y, width, height }: the drag window's current bounds
 let tween = null;
 let layoutSeq = 0;
-let pendingLayout = null; // a resize waiting for the renderer: { id, bounds, timer, onCommit }
+let pendingLayout = null; // a resize waiting for the renderer: { id, bounds, timer, onCommit, onCancel }
 let ui = { expanded: false, menu: null, pressed: false }; // reported by the renderer
 let clickable = null;
 let hitPoll = null;
@@ -246,8 +245,10 @@ function placementLayout() {
 // layout for the new bounds; the renderer hides its content, lays out for the new size (the
 // mascot keeps its screen position) and replies ready a frame later; main resizes and says
 // so; the renderer shows the content again a frame after the resize. onCommit runs once
-// the window has its new bounds.
-function applyLayout(layout, settle = null, onCommit = null) {
+// the window has its new bounds. If the resize is cancelled instead (a newer layout that
+// needs no resize replaced it), onCommit never runs and onCancel runs, so the caller can
+// recover rather than wait forever.
+function applyLayout(layout, settle = null, onCommit = null, onCancel = null) {
   view = layout.view;
   const id = ++layoutSeq;
   const current = win.getBounds();
@@ -268,6 +269,7 @@ function applyLayout(layout, settle = null, onCommit = null) {
     id,
     bounds: layout.bounds,
     onCommit,
+    onCancel,
     timer: setTimeout(() => commitPendingLayout(id), MAIN_SWAP_FALLBACK_MS),
   };
   win.webContents.send('xeni:layout', { ...view, settle, id, swap: true, resize });
@@ -286,10 +288,14 @@ function commitPendingLayout(id) {
   updateHitTest();
 }
 
+// Drop the pending resize without applying it. Its onCommit is explicitly rejected: it does
+// not run, and onCancel runs instead.
 function cancelPendingLayout() {
   if (!pendingLayout) return;
-  clearTimeout(pendingLayout.timer);
+  const { timer, onCancel } = pendingLayout;
+  clearTimeout(timer);
   pendingLayout = null;
+  onCancel?.();
 }
 
 ipcMain.on('xeni:layout-ready', (event, id) => {
@@ -409,6 +415,15 @@ ipcMain.handle('xeni:cursor-over-panel', (event) => {
 });
 
 // --- Keyboard focus on demand ---------------------------------------------------------------
+// focus.js (koffi + user32) is loaded on first use only, so a second launch, which exits
+// straight away, never loads native code.
+let focusHelper = null;
+
+function focus() {
+  if (!focusHelper) focusHelper = require('./focus');
+  return focusHelper;
+}
+
 // The window is created non-focusable, so clicks never take focus from the user's app. The
 // renderer asks for the keyboard (context menu, fields marked data-needs-keyboard) and gives
 // it back when done. Right before taking focus, the window that had it is remembered (see
@@ -419,7 +434,7 @@ ipcMain.handle('xeni:cursor-over-panel', (event) => {
 ipcMain.on('xeni:keyboard', (event, wanted) => {
   if (!fromXeni(event) || typeof wanted !== 'boolean') return;
   if (wanted) {
-    if (!win.isFocused()) focus.rememberForeground(win.getNativeWindowHandle());
+    if (!win.isFocused()) focus().rememberForeground(win.getNativeWindowHandle());
     win.setFocusable(true);
     win.focus();
     return;
@@ -428,9 +443,9 @@ ipcMain.on('xeni:keyboard', (event, wanted) => {
   const hadFocus = win.isFocused();
   win.setFocusable(false);
   if (hadFocus) {
-    focus.restoreForeground();
+    focus().restoreForeground();
   } else {
-    focus.forgetForeground();
+    focus().forgetForeground();
   }
 });
 
@@ -611,9 +626,13 @@ ipcMain.on('xeni:go-home', (event) => {
   if (sameBounds(bounds, small.bounds)) {
     goHome();
   } else {
-    // Shrink to the circle first and travel only once the resize is done.
+    // Shrink to the circle first and travel only once the resize is done. If that resize is
+    // cancelled, the trip is called off: the renderer is told, so it stops waiting ("settling")
+    // at once instead of on its fallback timer.
     circleInWindow = small.circleInWindow;
-    applyLayout(small, null, goHome);
+    applyLayout(small, null, goHome, () => {
+      win.webContents.send('xeni:layout', { ...view, settle: null, id: ++layoutSeq, swap: false, rejected: true });
+    });
   }
 });
 
@@ -633,8 +652,8 @@ ipcMain.on('xeni:menu-space', (event, size) => {
   const b = win.getBounds();
   const circle = { x: b.x + view.panelLeft + view.cx, y: b.y + view.panelTop + view.cy };
   const wa = displayNearest(circle).workArea;
-  const menuW = Math.min(toInt(size.width), wa.width - 2 * MENU_MARGIN);
-  const menuH = Math.min(toInt(size.height), wa.height - 2 * R - MENU_GAP - 2 * MENU_MARGIN);
+  const menuW = Math.max(0, Math.min(toInt(size.width), wa.width - 2 * MENU_MARGIN));
+  const menuH = Math.max(0, Math.min(toInt(size.height), wa.height - 2 * R - MENU_GAP - 2 * MENU_MARGIN));
   const width = Math.max(b.width, menuW + 2 * MENU_MARGIN);
   const x = clamp(circle.x - width / 2, wa.x, wa.x + wa.width - width);
   const top = Math.max(wa.y, circle.y - R - MENU_GAP - menuH - MENU_MARGIN);

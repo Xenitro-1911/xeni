@@ -569,7 +569,8 @@ function endDrag() {
   window.xeni.dragEnd();
 }
 
-// Main turned the drag down: drop it and keep whatever layout main sent back.
+// Main turned down a drag, or called off a return home whose resize was cancelled: drop it,
+// stop settling, and keep whatever layout main sent back.
 function abortDrag() {
   if (dragState && document.body.hasPointerCapture(dragState.pointerId)) {
     document.body.releasePointerCapture(dragState.pointerId);
@@ -629,9 +630,10 @@ function clearLock() {
 // Opens beside the cursor and stays inside the window. At the bottom dock the window is only
 // the circle, so main first grows it to fit the menu above the circle (see runSettle).
 
-// Menu items: add more entries here. `quits` items skip closing the menu first.
+// Menu items: add more entries here. Every item closes the menu first, which gives the
+// keyboard back (and focus to the previous window) before the action runs, Quit included.
 const MENU_ITEMS = [
-  { label: 'Quit Xeni', quits: true, action: () => window.xeni.quit() },
+  { label: 'Quit Xeni', action: () => window.xeni.quit() },
 ];
 const MENU_GAP_PX = 4;
 const MENU_CIRCLE_GAP_PX = 6;
@@ -647,7 +649,7 @@ for (const item of MENU_ITEMS) {
   row.setAttribute('role', 'menuitem');
   row.textContent = item.label;
   row.addEventListener('click', () => {
-    if (!item.quits) closeMenu();
+    closeMenu();
     item.action();
   });
   menu.append(row);

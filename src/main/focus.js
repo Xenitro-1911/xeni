@@ -1,10 +1,11 @@
 // Hands keyboard focus back to the exact window that had it before Xeni took it (for the
 // context menu or a text field), instead of letting Windows pick the next window in z-order.
 //
-// Uses koffi to call exactly four user32.dll functions, and nothing else:
+// Uses koffi to call exactly five user32.dll functions, and nothing else:
 //   GetForegroundWindow  which window has focus right now (only its handle is kept)
 //   IsWindow             whether that window still exists
 //   IsWindowVisible      whether it is visible
+//   IsIconic             whether it is minimized (then it is left alone)
 //   SetForegroundWindow  give it focus back
 // It never reads window contents, titles or processes, and never moves, resizes or closes
 // any window. If koffi or user32 is unavailable, every call here quietly does nothing.
@@ -21,6 +22,7 @@ try {
       GetForegroundWindow: lib.func('__stdcall', 'GetForegroundWindow', HWND, []),
       IsWindow: lib.func('__stdcall', 'IsWindow', 'int', [HWND]),
       IsWindowVisible: lib.func('__stdcall', 'IsWindowVisible', 'int', [HWND]),
+      IsIconic: lib.func('__stdcall', 'IsIconic', 'int', [HWND]),
       SetForegroundWindow: lib.func('__stdcall', 'SetForegroundWindow', 'int', [HWND]),
     };
   }
@@ -48,14 +50,15 @@ function rememberForeground(ownHandle) {
   }
 }
 
-// Give focus back to the remembered window if it still exists and is visible. Returns
-// whether it was handed back. Forgets the window either way.
+// Give focus back to the remembered window if it still exists, is visible and is not
+// minimized (a minimized window would be activated without being shown). Returns whether it
+// was handed back. Forgets the window either way.
 function restoreForeground() {
   const target = previous;
   previous = null;
   if (!user32 || target === null) return false;
   try {
-    if (!user32.IsWindow(target) || !user32.IsWindowVisible(target)) return false;
+    if (!user32.IsWindow(target) || !user32.IsWindowVisible(target) || user32.IsIconic(target)) return false;
     return user32.SetForegroundWindow(target) !== 0;
   } catch {
     return false;
