@@ -360,6 +360,22 @@ html, body {
   pointer-events: none;
 }
 
+/* The collapsed notch mascot (100, 8) in panel coords, relative to the hit area at x 88. Only
+   this opens the panel on hover; the rest of the pill just makes the window clickable. In the
+   circle the whole hit area is the mascot, so this isn't needed. */
+.mascot-hit {
+  position: absolute;
+  left: 12px;
+  top: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.mode-circle .mascot-hit {
+  display: none;
+}
+
 /*
  * Expanded-only decoration: dark panel, green glow and a 1px highlight on the sides and bottom
  * (all four sides when docked). Kept off the shape pieces (they scale); this layer only fades.
@@ -672,6 +688,63 @@ html, body {
   transition: transform 180ms ease-out 354ms, opacity 180ms ease-out 354ms;
 }
 
+/*
+ * Lock badge (top-right of the mascot, mirroring the status light). Hidden unless .locked.
+ *   lock:   the badge springs in (scale 0 -> 1.12 -> 1 by ~240ms); the shackle starts raised
+ *           and drops shut as the badge settles, and the badge gives a small squash when it
+ *           clicks shut (~300ms).
+ *   unlock: (.unlocking) the shackle lifts (120ms), then the badge scales out and fades (160ms).
+ */
+.lock-badge {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0);
+  opacity: 0;
+}
+
+.lock-shackle {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+.locked .lock-badge {
+  transform: none;
+  opacity: 1;
+  animation: lock-badge-in 380ms ease-out;
+}
+
+.locked .lock-shackle {
+  animation: lock-shackle-in 380ms ease-in;
+}
+
+@keyframes lock-badge-in {
+  0%   { transform: scale(0); opacity: 0; }
+  20%  { opacity: 1; }
+  45%  { transform: scale(1.12); }
+  63%  { transform: scale(1); }
+  80%  { transform: scale(1.06, 0.94); }
+  100% { transform: none; opacity: 1; }
+}
+
+@keyframes lock-shackle-in {
+  0%, 60% { transform: translateY(-1.8px); }
+  80%     { transform: none; }
+  100%    { transform: none; }
+}
+
+.locked.unlocking .lock-badge {
+  transform: scale(0);
+  opacity: 0;
+  animation: none;
+  transition: transform 160ms ease-in 120ms, opacity 160ms ease-in 120ms;
+}
+
+.locked.unlocking .lock-shackle {
+  transform: translateY(-1.8px);
+  animation: none;
+  transition: transform 120ms ease-out;
+}
+
 /* --- Context menu ---------------------------------------------------------------------
    Positioned in window coords by app.js; scales in from the corner nearest the cursor. */
 .menu {
@@ -726,6 +799,22 @@ html, body {
   }
 
   .morph-in .mascot-wrap {
+    transition: none;
+  }
+
+  /* Lock badge: a plain fade in and out. */
+  .lock-badge,
+  .locked .lock-badge,
+  .locked.unlocking .lock-badge {
+    transform: none;
+    animation: none;
+    transition: opacity 120ms ease-out;
+  }
+
+  .locked .lock-shackle,
+  .locked.unlocking .lock-shackle {
+    transform: none;
+    animation: none;
     transition: none;
   }
 

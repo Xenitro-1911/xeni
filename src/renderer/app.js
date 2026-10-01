@@ -7,6 +7,7 @@ const body = document.getElementById('body');
 const dockH = document.getElementById('dock-h');
 const surface = document.getElementById('surface');
 const hitArea = document.getElementById('hit-area');
+const mascotHit = document.getElementById('mascot-hit');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 let collapseTimer = null;
@@ -53,9 +54,9 @@ function release() {
 }
 
 // Not while something still needs the mouse: the open panel, a drag, the menu, or the cursor
-// resting on the bottom-docked circle (which acts on click, so it must be clickable).
+// resting on the collapsed shape (clicks and right-drags there must land on Xeni).
 function goClickThrough() {
-  if (isExpanded() || dragState || menuOpen || (hoveringCircle && isBottomDocked())) return;
+  if (isExpanded() || dragState || menuOpen || hoveringShape) return;
   window.xeni.setInteractive(false);
 }
 
@@ -64,26 +65,30 @@ function isBottomDocked() {
   return stage.classList.contains('mode-circle') && stage.dataset.edge === 'bottom';
 }
 
-let hoveringCircle = false;
+// Only hovering the mascot opens the panel: in the notch that is the mascot inside the pill
+// (hovering the island does nothing), docked it is the whole circle. Docked at the bottom it
+// never opens. Anywhere on the collapsed shape, the window becomes clickable.
+let hoveringShape = false;
 
 hitArea.addEventListener('mouseenter', () => {
-  hoveringCircle = true;
-  if (isBottomDocked()) {
-    window.xeni.setInteractive(true); // clickable, but never expanded
-  } else if (!suppressHover) {
-    expand();
-  }
+  hoveringShape = true;
+  window.xeni.setInteractive(true);
+  if (stage.classList.contains('mode-circle') && !isBottomDocked() && !suppressHover) expand();
 });
 
 hitArea.addEventListener('mouseleave', () => {
-  hoveringCircle = false;
-  if (isBottomDocked()) goClickThrough();
+  hoveringShape = false;
+  goClickThrough();
+});
+
+mascotHit.addEventListener('mouseenter', () => {
+  if (!suppressHover) expand();
 });
 
 surface.addEventListener('mouseenter', expand);
 
 surface.addEventListener('mouseleave', () => {
-  if (!isExpanded() || dragState) return;
+  if (!isExpanded() || dragState || locked) return;
   cancelPending();
   collapseTimer = setTimeout(collapse, COLLAPSE_DELAY_MS);
 });
@@ -276,8 +281,8 @@ window.xeni.getLayout().then((initial) => {
 });
 
 // --- Drag and context menu ------------------------------------------------------------
-// Left button: press on the mascot and move > 5px to drag. Released without moving on the
-// bottom-docked circle: sends it home to the notch.
+// Left button: press on the mascot and move > 5px to drag. Released without moving: on the
+// bottom-docked circle, sends it home to the notch; on the open panel's mascot, toggles the lock.
 // Right button: press anywhere on the shape and move > 5px to drag; release on the mascot
 // without moving to open the context menu. The collapsed docked circle counts as the mascot.
 // During a drag the renderer sends the cursor's screen position from pointermove (pointer
@@ -356,7 +361,41 @@ function endPointer(event) {
     openMenu(event.clientX, event.clientY);
   } else if (button === 0 && isBottomDocked() && !isExpanded()) {
     goHome();
+  } else if (button === 0 && isExpanded()) {
+    toggleLock();
   }
+}
+
+// --- Lock -----------------------------------------------------------------------------
+// Left click on the open panel's mascot locks it open (mouse-leave no longer collapses it);
+// a second click unlocks and collapses. Never saved: Xeni always starts unlocked.
+
+const UNLOCK_MS = 280; // shackle lifts (120ms), then the badge scales out (160ms)
+const UNLOCK_REDUCED_MS = 120; // plain fade
+
+let locked = false;
+let unlockTimer = null;
+
+function toggleLock() {
+  if (unlockTimer) return; // already unlocking
+  if (!locked) {
+    locked = true;
+    cancelPending();
+    stage.classList.add('locked');
+    return;
+  }
+  stage.classList.add('unlocking');
+  unlockTimer = setTimeout(() => {
+    clearLock();
+    collapse();
+  }, reducedMotion.matches ? UNLOCK_REDUCED_MS : UNLOCK_MS);
+}
+
+function clearLock() {
+  clearTimeout(unlockTimer);
+  unlockTimer = null;
+  locked = false;
+  stage.classList.remove('locked', 'unlocking');
 }
 
 // Main snaps the circle back to the notch and it stretches into the pill. Nothing animates
@@ -376,6 +415,7 @@ document.body.addEventListener('lostpointercapture', endPointer);
 
 function startDrag(event) {
   dragState.active = true;
+  clearLock();
   cancelPending();
   clearTimeout(settleTimer);
   window.xeni.setInteractive(true);
