@@ -1,23 +1,42 @@
-const { app, BrowserWindow, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
 
-const PILL_WIDTH = 360;
-const PILL_HEIGHT = 40;
+// Window is sized for the expanded pill; the transparent area is click-through.
+const WIN_WIDTH = 560;
+const WIN_HEIGHT = 200;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => {
+    // Diagnostic: confirm hardware acceleration is active (expect "enabled" for gpu_compositing).
+    console.log('[xeni] GPU feature status:', app.getGPUFeatureStatus());
+    createWindow();
+  });
   app.on('window-all-closed', () => app.quit());
 }
+
+function setInteractive(win, interactive) {
+  if (interactive) {
+    win.setIgnoreMouseEvents(false);
+  } else {
+    win.setIgnoreMouseEvents(true, { forward: true });
+  }
+}
+
+ipcMain.on('xeni:set-interactive', (event, interactive) => {
+  if (typeof interactive !== 'boolean') return;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) setInteractive(win, interactive);
+});
 
 function createWindow() {
   const { x, width } = screen.getPrimaryDisplay().bounds;
 
   const win = new BrowserWindow({
-    width: PILL_WIDTH,
-    height: PILL_HEIGHT,
-    x: Math.round(x + (width - PILL_WIDTH) / 2),
+    width: WIN_WIDTH,
+    height: WIN_HEIGHT,
+    x: Math.round(x + (width - WIN_WIDTH) / 2),
     y: 0,
     frame: false,
     transparent: true,
@@ -39,6 +58,7 @@ function createWindow() {
 
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true);
+  setInteractive(win, false);
   win.once('ready-to-show', () => win.showInactive());
   win.loadFile(path.join(__dirname, '../renderer/index.html'));
 }
