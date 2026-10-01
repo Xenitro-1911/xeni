@@ -62,6 +62,12 @@ html, body {
   --mascot-top: 20px;
 }
 
+/* Resize handshake: hidden (no transition) while the window changes size; see app.js. */
+.swapping body {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
 /* app.js applies layout changes under .instant so they jump instead of animating. */
 .instant,
 .instant * {
@@ -550,6 +556,7 @@ html, body {
 
 .mode-circle .island-pill {
   opacity: 0;
+  transform: scale(0.92);
   transition: opacity 100ms ease-out;
 }
 
@@ -647,6 +654,24 @@ html, body {
   transition: opacity 150ms ease-out 156ms;
 }
 
+/*
+ * Circle -> notch pill (.morph-in, added by app.js for the length of the morph):
+ *   1. the background grows from the circle into the pill    0-220ms
+ *   2. the mascot moves and scales to its spot, from ~70%     154-354ms
+ *   3. the island fades and grows in, once the mascot is set  354-534ms
+ */
+.morph-in .notch-piece {
+  transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 100ms ease-out;
+}
+
+.morph-in .mascot-wrap {
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1) 154ms;
+}
+
+.morph-in .island-pill {
+  transition: transform 180ms ease-out 354ms, opacity 180ms ease-out 354ms;
+}
+
 /* --- Context menu ---------------------------------------------------------------------
    Positioned in window coords by app.js; scales in from the corner nearest the cursor. */
 .menu {
@@ -694,8 +719,18 @@ html, body {
   .mode-circle .dock-piece,
   .mode-circle.expanded .dock-piece,
   .mode-circle .dock-edge,
-  .mode-circle.expanded .dock-edge {
+  .mode-circle.expanded .dock-edge,
+  .morph-in .notch-piece,
+  .morph-in .island-pill {
     transition: opacity 120ms ease-out;
+  }
+
+  .morph-in .mascot-wrap {
+    transition: none;
+  }
+
+  .mode-circle .island-pill {
+    transform: none;
   }
 
   /* Islands: plain fades in place, no growth. */

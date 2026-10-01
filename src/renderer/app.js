@@ -26,6 +26,7 @@ function cancelPending() {
 
 function expand() {
   if (dragState?.active || settling || menuOpen) return;
+  stage.classList.remove('morph-in');
   cancelPending();
   clearTimeout(settleTimer);
   window.xeni.setInteractive(true);
@@ -143,36 +144,102 @@ function instantly(apply) {
   stage.classList.remove('instant');
 }
 
+// Lay out for a view from main, as a jump. When settling into the notch, start as the circle
+// at the pill's centre; morphIntoNotch() then grows it into the pill.
 function applyLayout(next) {
-  if (!next) return;
-  if (next.settle === 'notch') {
-    // Start as the circle at the pill's centre, then stretch back into the pill.
-    instantly(() => {
-      setPanel(next.panelLeft, next.panelTop);
-      setCircle(next.cx, next.cy);
-      setMode('circle');
-      setMirrored(next);
-      stage.dataset.edge = 'none';
-    });
-    requestAnimationFrame(() => {
-      onMascotStateChange(false);
-      setMode('notch');
-      settleDone();
-    });
-    return;
-  }
+  const intoNotch = next.settle === 'notch';
   instantly(() => {
     setPanel(next.panelLeft, next.panelTop);
     setCircle(next.cx, next.cy);
-    setMode(next.mode);
+    setMode(intoNotch ? 'circle' : next.mode);
     setMirrored(next);
-    stage.dataset.edge = next.edge || 'none';
+    stage.dataset.edge = intoNotch ? 'none' : next.edge || 'none';
   });
-  if (next.settle === 'dock') {
+}
+
+// The settle animation after a drop or return home, once the window has its final bounds.
+function runSettle(next) {
+  if (next.settle === 'notch') {
+    morphIntoNotch();
+    settleDone();
+  } else if (next.settle === 'dock') {
     squash();
     settleDone();
   }
 }
+
+// Circle -> notch pill in three stages (timed in styles.css under .morph-in): the background
+// grows into the pill, the mascot follows from ~70% of that, then the island fades and grows in.
+const MORPH_IN_MS = 560;
+let morphTimer = null;
+
+function morphIntoNotch() {
+  onMascotStateChange(false);
+  stage.classList.add('morph-in');
+  setMode('notch');
+  clearTimeout(morphTimer);
+  morphTimer = setTimeout(() => stage.classList.remove('morph-in'), MORPH_IN_MS);
+}
+
+// Resize handshake with main (see applyLayout in main). While the window changes size the
+// content is hidden, so no frame can show the page laid out for the wrong bounds.
+const SWAP_FALLBACK_MS = 80;
+let swap = null; // { id, next, boundsApplied, resized, timer }
+
+function handleLayout(next) {
+  if (!next) return;
+  if (!next.swap) {
+    applyLayout(next);
+    runSettle(next);
+    return;
+  }
+  finishSwap(); // an older swap can't be left hidden
+  document.documentElement.classList.add('swapping');
+  applyLayout(next);
+  swap = {
+    id: next.id,
+    next,
+    boundsApplied: false,
+    resized: !next.resize, // a move without a resize fires no resize event
+    timer: setTimeout(finishSwap, SWAP_FALLBACK_MS),
+  };
+  afterFrame(() => {
+    if (swap?.id === next.id) window.xeni.layoutReady(next.id);
+  });
+}
+
+function afterFrame(callback) {
+  requestAnimationFrame(callback);
+}
+
+function maybeFinishSwap() {
+  if (!swap || !swap.boundsApplied || !swap.resized) return;
+  const { id } = swap;
+  afterFrame(() => {
+    if (swap?.id === id) finishSwap();
+  });
+}
+
+function finishSwap() {
+  if (!swap) return;
+  const { next, timer } = swap;
+  swap = null;
+  clearTimeout(timer);
+  document.documentElement.classList.remove('swapping');
+  runSettle(next);
+}
+
+window.xeni.onBoundsApplied((id) => {
+  if (swap?.id !== id) return;
+  swap.boundsApplied = true;
+  maybeFinishSwap();
+});
+
+window.addEventListener('resize', () => {
+  if (!swap) return;
+  swap.resized = true;
+  maybeFinishSwap();
+});
 
 function squash() {
   if (reducedMotion.matches) return;
@@ -202,9 +269,9 @@ function clearHoverSuppression(event) {
   document.removeEventListener('mousemove', clearHoverSuppression);
 }
 
-window.xeni.onLayout(applyLayout);
+window.xeni.onLayout(handleLayout);
 window.xeni.getLayout().then((initial) => {
-  applyLayout(initial);
+  if (initial) applyLayout(initial);
   requestAnimationFrame(() => window.xeni.ready());
 });
 

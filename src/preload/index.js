@@ -14,4 +14,9 @@ contextBridge.exposeInMainWorld('xeni', {
   onLayout: (callback) => {
     ipcRenderer.on('xeni:layout', (_event, layout) => callback(layout));
   },
+  // Resize handshake: the renderer is laid out for the new bounds and hidden.
+  layoutReady: (id) => ipcRenderer.send('xeni:layout-ready', Number(id)),
+  onBoundsApplied: (callback) => {
+    ipcRenderer.on('xeni:bounds-applied', (_event, id) => callback(id));
+  },
 });

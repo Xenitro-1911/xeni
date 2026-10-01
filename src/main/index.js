@@ -31,6 +31,8 @@ const SNAP_MS_PER_PX = 0.15;
 // Sample faster than the display so a late timer tick doesn't show as a stalled frame;
 // unchanged positions are skipped.
 const TICK_MS = 8;
+// Resize handshake: if the renderer hasn't confirmed it is ready by then, resize anyway.
+const SWAP_FALLBACK_MS = 80;
 
 let win = null;
 let placement = { mode: 'notch' }; // or { mode: 'dock', displayId, edge, along }
@@ -38,6 +40,8 @@ let view = null; // layout last sent to the renderer
 let circleInWindow = null; // circle centre in window coords while dragging and snapping
 let drag = null; // { x, y, width, height }: the drag window's current bounds
 let tween = null;
+let layoutSeq = 0;
+let pendingLayout = null; // a resize waiting for the renderer: { id, bounds, timer, onCommit }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -201,16 +205,53 @@ function placementLayout() {
 }
 
 // settle: null (instant), 'dock' (squash against the edge) or 'notch' (stretch into the pill).
-function applyLayout(layout, settle = null) {
+//
+// Resize handshake, so the page and the window never disagree for a frame: main sends the
+// layout for the new bounds; the renderer hides its content, lays out for the new size (the
+// mascot keeps its screen position) and replies ready a frame later; main resizes and says
+// so; the renderer shows the content again a frame after the resize. onCommit runs once
+// the window has its new bounds.
+function applyLayout(layout, settle = null, onCommit = null) {
   view = layout.view;
-  win.webContents.send('xeni:layout', { ...view, settle });
-  setWindowBounds(layout.bounds);
+  const id = ++layoutSeq;
+  const current = win.getBounds();
+  const unchanged = ['x', 'y', 'width', 'height'].every((key) => current[key] === toInt(layout.bounds[key]));
+  if (unchanged) {
+    win.webContents.send('xeni:layout', { ...view, settle, id, swap: false });
+    onCommit?.();
+    return;
+  }
+  commitPendingLayout(); // never leave an older resize hanging
+  const resize = current.width !== toInt(layout.bounds.width) || current.height !== toInt(layout.bounds.height);
+  pendingLayout = {
+    id,
+    bounds: layout.bounds,
+    onCommit,
+    timer: setTimeout(() => commitPendingLayout(id), SWAP_FALLBACK_MS),
+  };
+  win.webContents.send('xeni:layout', { ...view, settle, id, swap: true, resize });
 }
+
+// Apply the pending resize (only the one with this id, when given).
+function commitPendingLayout(id) {
+  if (!pendingLayout || (id !== undefined && pendingLayout.id !== id)) return;
+  const { id: committedId, bounds, timer, onCommit } = pendingLayout;
+  pendingLayout = null;
+  clearTimeout(timer);
+  // While dragging, the window follows the cursor: use where the drag has got to.
+  setWindowBounds(drag ? { ...bounds, x: drag.x, y: drag.y } : bounds);
+  win.webContents.send('xeni:bounds-applied', committedId);
+  onCommit?.();
+}
+
+ipcMain.on('xeni:layout-ready', (event, id) => {
+  if (fromXeni(event) && Number.isInteger(id)) commitPendingLayout(id);
+});
 
 // Only when the bounds actually change: a no-op re-layout would still cut any running
 // animation short (layouts are applied without transitions).
 function reflow() {
-  if (!win || drag || tween) return;
+  if (!win || drag || tween || pendingLayout) return;
   const layout = placementLayout();
   const current = win.getBounds();
   const unchanged = ['x', 'y', 'width', 'height'].every((key) => current[key] === layout.bounds[key]);
@@ -322,11 +363,12 @@ ipcMain.on('xeni:drag-move', (event, point) => {
   if (x === drag.x && y === drag.y) return;
   drag.x = x;
   drag.y = y;
-  setWindowPosition(x, y);
+  if (!pendingLayout) setWindowPosition(x, y);
 });
 
 ipcMain.on('xeni:drag-end', (event) => {
   if (!fromXeni(event) || !drag) return;
+  commitPendingLayout(); // a very short flick can end before the drag window is in place
   const dropped = { x: drag.x + circleInWindow.x, y: drag.y + circleInWindow.y };
   drag = null;
 
@@ -366,17 +408,22 @@ ipcMain.on('xeni:go-home', (event) => {
   const circle = { x: bounds.x + view.panelLeft + view.cx, y: bounds.y + view.panelTop + view.cy };
   const display = displayNearest(circle);
   circleInWindow = { x: view.panelLeft + view.cx, y: view.panelTop + view.cy };
+  const goHome = () => settleAt(notchLayout(display), { mode: 'notch', displayId: display.id });
   if (bounds.width !== DRAG_WINDOW || bounds.height !== DRAG_WINDOW) {
+    // Shrink to the circle first and travel only once the resize is done.
     const small = dragLayout(circle);
     circleInWindow = small.circleInWindow;
-    applyLayout(small);
+    applyLayout(small, null, goHome);
+  } else {
+    goHome();
   }
-  settleAt(notchLayout(display), { mode: 'notch', displayId: display.id });
 });
 
 ipcMain.on('xeni:quit', (event) => {
   if (!fromXeni(event)) return;
   stopTween();
+  clearTimeout(pendingLayout?.timer);
+  pendingLayout = null;
   drag = null;
   app.quit();
 });
@@ -437,6 +484,8 @@ function createWindow() {
   win.once('ready-to-show', () => setTimeout(show, 500));
   win.on('closed', () => {
     stopTween();
+    clearTimeout(pendingLayout?.timer);
+    pendingLayout = null;
     drag = null;
     win = null;
   });
