@@ -40,6 +40,8 @@ const HIT_GRACE_MS = 300;
 // Context menu at the bottom dock: the window grows to fit it above the circle.
 const MENU_MARGIN = 8;
 const MENU_GAP = 6;
+// The focus helper is loaded this long after startup (see focusRestore()).
+const FOCUS_PRELOAD_MS = 2000;
 
 let win = null;
 let quitting = false;
@@ -67,6 +69,11 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
     createWindow();
+    // Load the focus helper (koffi + user32) in the background, so the first context menu
+    // doesn't pause on it. focusRestore() still loads it on demand if this hasn't run yet.
+    setTimeout(() => {
+      if (!quitting) focusRestore();
+    }, FOCUS_PRELOAD_MS);
     screen.on('display-added', reflow);
     screen.on('display-removed', reflow);
     screen.on('display-metrics-changed', reflow);
@@ -415,11 +422,12 @@ ipcMain.handle('xeni:cursor-over-panel', (event) => {
 });
 
 // --- Keyboard focus on demand ---------------------------------------------------------------
-// focus.js (koffi + user32) is loaded on first use only, so a second launch, which exits
-// straight away, never loads native code.
+// focus.js (koffi + user32) is loaded only in the instance holding the single-instance lock:
+// in the background shortly after startup, or here on first use if that hasn't happened yet.
+// A second launch, which exits straight away, never loads native code.
 let focusHelper = null;
 
-function focus() {
+function focusRestore() {
   if (!focusHelper) focusHelper = require('./focus');
   return focusHelper;
 }
@@ -434,7 +442,7 @@ function focus() {
 ipcMain.on('xeni:keyboard', (event, wanted) => {
   if (!fromXeni(event) || typeof wanted !== 'boolean') return;
   if (wanted) {
-    if (!win.isFocused()) focus().rememberForeground(win.getNativeWindowHandle());
+    if (!win.isFocused()) focusRestore().rememberForeground(win.getNativeWindowHandle());
     win.setFocusable(true);
     win.focus();
     return;
@@ -443,9 +451,9 @@ ipcMain.on('xeni:keyboard', (event, wanted) => {
   const hadFocus = win.isFocused();
   win.setFocusable(false);
   if (hadFocus) {
-    focus().restoreForeground();
+    focusRestore().restoreForeground();
   } else {
-    focus().forgetForeground();
+    focusRestore().forgetForeground();
   }
 });
 
@@ -554,8 +562,9 @@ function nearestEdge(wa, circle) {
 ipcMain.on('xeni:drag-start', (event) => {
   if (!fromXeni(event)) return;
   if (drag || quitting) {
-    // Rejected: hand the current layout back so the renderer doesn't stay a lone circle.
-    win.webContents.send('xeni:layout', { ...view, settle: null, id: ++layoutSeq, swap: false, rejected: true });
+    // Turned down: hand the current layout back, marked cancelled, so the renderer drops the
+    // drag instead of staying a lone circle.
+    win.webContents.send('xeni:layout', { ...view, settle: null, id: ++layoutSeq, swap: false, cancelled: true });
     return;
   }
   stopTween();
@@ -627,11 +636,11 @@ ipcMain.on('xeni:go-home', (event) => {
     goHome();
   } else {
     // Shrink to the circle first and travel only once the resize is done. If that resize is
-    // cancelled, the trip is called off: the renderer is told, so it stops waiting ("settling")
-    // at once instead of on its fallback timer.
+    // cancelled, the trip is called off: the renderer gets the layout marked cancelled, so it
+    // stops waiting ("settling") at once instead of on its fallback timer.
     circleInWindow = small.circleInWindow;
     applyLayout(small, null, goHome, () => {
-      win.webContents.send('xeni:layout', { ...view, settle: null, id: ++layoutSeq, swap: false, rejected: true });
+      win.webContents.send('xeni:layout', { ...view, settle: null, id: ++layoutSeq, swap: false, cancelled: true });
     });
   }
 });
@@ -654,7 +663,7 @@ ipcMain.on('xeni:menu-space', (event, size) => {
   const wa = displayNearest(circle).workArea;
   const menuW = Math.max(0, Math.min(toInt(size.width), wa.width - 2 * MENU_MARGIN));
   const menuH = Math.max(0, Math.min(toInt(size.height), wa.height - 2 * R - MENU_GAP - 2 * MENU_MARGIN));
-  const width = Math.max(b.width, menuW + 2 * MENU_MARGIN);
+  const width = Math.min(Math.max(b.width, menuW + 2 * MENU_MARGIN), wa.width);
   const x = clamp(circle.x - width / 2, wa.x, wa.x + wa.width - width);
   const top = Math.max(wa.y, circle.y - R - MENU_GAP - menuH - MENU_MARGIN);
   const bottom = b.y + b.height;

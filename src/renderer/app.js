@@ -357,7 +357,7 @@ let swap = null; // { id, next, boundsApplied, resized, timer }
 
 function handleLayout(next) {
   if (!next) return;
-  if (next.rejected) abortDrag();
+  if (next.cancelled) abortPending();
   if (!next.swap) {
     // Replaces any resize still in progress (main dropped it too): no settle animation for it.
     dropSwap();
@@ -569,9 +569,10 @@ function endDrag() {
   window.xeni.dragEnd();
 }
 
-// Main turned down a drag, or called off a return home whose resize was cancelled: drop it,
-// stop settling, and keep whatever layout main sent back.
-function abortDrag() {
+// Main sent a layout marked cancelled: it turned down a drag, or called off a return home
+// whose resize was cancelled. Drop whichever is pending, stop settling, and keep the layout
+// main sent back.
+function abortPending() {
   if (dragState && document.body.hasPointerCapture(dragState.pointerId)) {
     document.body.releasePointerCapture(dragState.pointerId);
   }
@@ -738,9 +739,12 @@ function closeMenu() {
   // The panel ignored mouse-leave while the menu was open: collapse now unless the cursor is
   // really still over it.
   if (isExpanded() && !locked) {
-    window.xeni.cursorOverPanel().then((over) => {
-      if (!over && isExpanded() && !locked && !menuOpen) scheduleCollapse();
-    });
+    window.xeni
+      .cursorOverPanel()
+      .then((over) => {
+        if (!over && isExpanded() && !locked && !menuOpen) scheduleCollapse();
+      })
+      .catch(() => {}); // no answer if Xeni quits first (Quit from the menu)
   }
 }
 
