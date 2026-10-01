@@ -1,19 +1,16 @@
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const G = require('../shared/geometry');
 
-// Geometry shared with styles.css: the expanded panel, and the 44px circle it docks as.
-const PANEL_WIDTH = 572;
-const PANEL_HEIGHT = 176;
-const CIRCLE_RADIUS = 22;
+const R = G.radius;
 
-// Notch: the panel hangs from the top edge, with 8px of overshoot headroom on the sides and
-// bottom plus a little slack. The transparent area is click-through.
-const NOTCH_WINDOW = { width: 596, height: 192 };
-const NOTCH_PANEL = { left: 12, top: 0 };
+// Notch: the panel hangs from the top edge, with overshoot headroom on the sides and below.
+const NOTCH_SIDE_PAD = 12;
+const NOTCH_BOTTOM_PAD = 16;
 // Docked top/left/right: the window is sized once, when docking, for the expanded panel plus
-// this headroom on every side (the far side travels far, so its overshoot needs room). Hover
-// never resizes or moves it.
+// this headroom (the far side travels far, so its overshoot needs room). Left/right docks
+// have none on the side touching the screen edge. Hover never resizes or moves the window.
 const DOCK_PAD = 20;
 // Dragging, travelling and docked at the bottom (never expands): just the circle (lifted to
 // 1.06) and its glow, plus padding.
@@ -33,8 +30,14 @@ const SNAP_MS_PER_PX = 0.15;
 const TICK_MS = 8;
 // Resize handshake: if the renderer hasn't confirmed it is ready by then, resize anyway.
 const SWAP_FALLBACK_MS = 80;
+// Click-through follows the real cursor, checked this often while it matters.
+const HIT_POLL_MS = 60;
+// Context menu at the bottom dock: the window grows to fit it above the circle.
+const MENU_MARGIN = 8;
+const MENU_GAP = 6;
 
 let win = null;
+let quitting = false;
 let placement = { mode: 'notch' }; // or { mode: 'dock', displayId, edge, along }
 let view = null; // layout last sent to the renderer
 let circleInWindow = null; // circle centre in window coords while dragging and snapping
@@ -42,27 +45,42 @@ let drag = null; // { x, y, width, height }: the drag window's current bounds
 let tween = null;
 let layoutSeq = 0;
 let pendingLayout = null; // a resize waiting for the renderer: { id, bounds, timer, onCommit }
+let ui = { expanded: false, menu: null, pressed: false }; // reported by the renderer
+let clickable = null;
+let hitPoll = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  // Launched again: Xeni stays where it is and the mascot wakes up.
+  app.on('second-instance', () => {
+    if (win) win.webContents.send('xeni:wake');
+  });
   app.whenReady().then(() => {
-    // Diagnostic: confirm hardware acceleration is active (expect "enabled" for gpu_compositing).
-    console.log('[xeni] GPU feature status:', app.getGPUFeatureStatus());
     createWindow();
+    screen.on('display-added', reflow);
     screen.on('display-removed', reflow);
     screen.on('display-metrics-changed', reflow);
   });
+  app.on('before-quit', shutdown);
   app.on('window-all-closed', () => app.quit());
 }
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
+// TEMP DEBUG: drag / click-through tracing. Remove once the drag regression is confirmed fixed.
+const debug = (...args) => console.log('[xeni-debug]', ...args);
+
 // Integers for native window and screen APIs. `|| 0` matters: Math.round(-0.4) is -0, and V8
-// won't convert -0 to an int, so Electron throws "conversion failure" (this crashed setPosition
-// when a fractional cursor position put the window's top within half a pixel of y = 0).
+// won't convert -0 to an int, so Electron throws "conversion failure".
 const toInt = (value) => Math.round(value) || 0;
 const allFinite = (...values) => values.every(Number.isFinite);
+
+// Bounds compare with 1px tolerance: at fractional display scaling, getBounds() can come
+// back a pixel off from what was set.
+function sameBounds(a, b) {
+  return ['x', 'y', 'width', 'height'].every((key) => Math.abs(toInt(a[key]) - toInt(b[key])) <= 1);
+}
 
 function setWindowPosition(x, y) {
   if (!allFinite(x, y)) {
@@ -88,94 +106,101 @@ function fromXeni(event) {
   return win !== null && event.sender === win.webContents;
 }
 
-function setInteractive(win, interactive) {
-  if (interactive) {
-    win.setIgnoreMouseEvents(false);
-  } else {
-    win.setIgnoreMouseEvents(true, { forward: true });
-  }
+function panelSize(vertical) {
+  return vertical ? { w: G.panelHeight, h: G.panelWidth } : { w: G.panelWidth, h: G.panelHeight };
 }
 
 // --- Layouts: window bounds plus the view the renderer lays itself out from -----------
+// view: panelLeft/Top and cx/cy (the circle centre in the panel) are in design units; the
+// renderer scales its content by `scale`, so window px = design units x scale.
 
 function notchLayout(display) {
-  const { x, y, width } = display.bounds;
-  const bounds = { x: toInt(x + (width - NOTCH_WINDOW.width) / 2), y, ...NOTCH_WINDOW };
-  const cx = PANEL_WIDTH / 2;
-  const cy = CIRCLE_RADIUS;
-  return {
-    bounds,
-    // Where the circle sits just before it stretches back into the pill.
-    circle: { x: bounds.x + NOTCH_PANEL.left + cx, y: bounds.y + NOTCH_PANEL.top + cy },
-    view: {
-      mode: 'notch',
-      panelLeft: NOTCH_PANEL.left,
-      panelTop: NOTCH_PANEL.top,
-      cx,
-      cy,
-      edge: null,
-      vertical: false,
-      flat: null,
-    },
+  const { w, h } = panelSize(false);
+  const width = w + 2 * NOTCH_SIDE_PAD;
+  const height = h + NOTCH_BOTTOM_PAD;
+  const bounds = { x: toInt(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height };
+  const view = {
+    mode: 'notch',
+    panelLeft: NOTCH_SIDE_PAD,
+    panelTop: 0,
+    cx: w / 2,
+    cy: R,
+    edge: null,
+    vertical: false,
+    flat: null,
+    scale: 1,
   };
+  // Where the circle sits just before it stretches back into the pill.
+  return { bounds, circle: { x: bounds.x + view.panelLeft + view.cx, y: bounds.y + view.cy }, view };
 }
 
 // `along` is the circle centre's distance from the work area's left (top/bottom edges) or
 // top (left/right edges).
-//   left/right: the vertical panel (176x572), flush against the edge (that side is flat),
-//               centred vertically on the circle and clamped inside the work area
+//   left/right: the vertical panel, flush against the edge (that side is flat), centred
+//               vertically on the circle and clamped inside the work area
 //   top:        the horizontal top panel, centred on the circle where it fits
 //   bottom:     never expands, so just the small circle window
+// If the work area is too small for the panel, everything (circle included) is scaled down.
 function dockLayout(display, edge, along) {
   const wa = display.workArea;
   const right = wa.x + wa.width;
   const bottom = wa.y + wa.height;
-  const inset = EDGE_MARGIN + CIRCLE_RADIUS;
   const vertical = edge === 'left' || edge === 'right';
+
+  if (edge === 'bottom') {
+    const inset = EDGE_MARGIN + R;
+    const circle = { x: toInt(clamp(wa.x + along, wa.x + inset, right - inset)), y: toInt(bottom - inset) };
+    const small = dragLayout(circle);
+    return { ...small, circle, along: circle.x - wa.x, view: { ...small.view, edge } };
+  }
+
+  const { w, h } = panelSize(vertical);
+  const needed = (vertical ? h : w) + 2 * EDGE_MARGIN;
+  const available = vertical ? wa.height : wa.width;
+  const scale = Math.min(1, available / needed);
+  const panelW = w * scale;
+  const panelH = h * scale;
+  const inset = EDGE_MARGIN + R * scale;
 
   const circle = vertical
     ? { x: edge === 'left' ? wa.x + inset : right - inset, y: clamp(wa.y + along, wa.y + inset, bottom - inset) }
-    : { x: clamp(wa.x + along, wa.x + inset, right - inset), y: edge === 'top' ? wa.y + inset : bottom - inset };
+    : { x: clamp(wa.x + along, wa.x + inset, right - inset), y: wa.y + inset };
   circle.x = toInt(circle.x);
   circle.y = toInt(circle.y);
-  const savedAlong = vertical ? circle.y - wa.y : circle.x - wa.x;
 
-  if (edge === 'bottom') {
-    const small = dragLayout(circle);
-    return { ...small, circle, along: savedAlong, view: { ...small.view, edge } };
-  }
-
-  const panelWidth = vertical ? PANEL_HEIGHT : PANEL_WIDTH;
-  const panelHeight = vertical ? PANEL_WIDTH : PANEL_HEIGHT;
   const panelX = toInt(
     vertical
-      ? edge === 'left' ? wa.x : right - panelWidth
-      : clamp(circle.x - panelWidth / 2, wa.x + EDGE_MARGIN, right - EDGE_MARGIN - panelWidth)
+      ? edge === 'left' ? wa.x : right - panelW
+      : clamp(circle.x - panelW / 2, wa.x + EDGE_MARGIN, right - EDGE_MARGIN - panelW)
   );
   const panelY = toInt(
-    vertical
-      ? clamp(circle.y - panelHeight / 2, wa.y + EDGE_MARGIN, bottom - EDGE_MARGIN - panelHeight)
-      : wa.y + EDGE_MARGIN
+    vertical ? clamp(circle.y - panelH / 2, wa.y + EDGE_MARGIN, bottom - EDGE_MARGIN - panelH) : wa.y + EDGE_MARGIN
   );
+
+  // Headroom, except on the side against the screen edge for left/right docks.
+  const pad = toInt(DOCK_PAD * scale);
+  const padLeft = edge === 'left' ? 0 : pad;
+  const padRight = edge === 'right' ? 0 : pad;
 
   return {
     bounds: {
-      x: panelX - DOCK_PAD,
-      y: panelY - DOCK_PAD,
-      width: panelWidth + 2 * DOCK_PAD,
-      height: panelHeight + 2 * DOCK_PAD,
+      x: panelX - padLeft,
+      y: panelY - pad,
+      width: toInt(panelW) + padLeft + padRight,
+      height: toInt(panelH) + 2 * pad,
     },
     circle,
-    along: savedAlong,
+    along: vertical ? circle.y - wa.y : circle.x - wa.x,
     view: {
       mode: 'circle',
-      panelLeft: DOCK_PAD,
-      panelTop: DOCK_PAD,
-      cx: circle.x - panelX,
-      cy: circle.y - panelY,
+      panelLeft: padLeft / scale,
+      panelTop: pad / scale,
+      cx: (circle.x - panelX) / scale,
+      cy: (circle.y - panelY) / scale,
       edge,
       vertical,
       flat: vertical ? edge : null,
+      scale,
     },
   };
 }
@@ -187,13 +212,14 @@ function dragLayout(circle) {
     circleInWindow: { x: half, y: half },
     view: {
       mode: 'circle',
-      panelLeft: half - CIRCLE_RADIUS,
-      panelTop: half - CIRCLE_RADIUS,
-      cx: CIRCLE_RADIUS,
-      cy: CIRCLE_RADIUS,
+      panelLeft: half - R,
+      panelTop: half - R,
+      cx: R,
+      cy: R,
       edge: null,
       vertical: false,
       flat: null,
+      scale: 1,
     },
   };
 }
@@ -215,14 +241,15 @@ function applyLayout(layout, settle = null, onCommit = null) {
   view = layout.view;
   const id = ++layoutSeq;
   const current = win.getBounds();
-  const unchanged = ['x', 'y', 'width', 'height'].every((key) => current[key] === toInt(layout.bounds[key]));
-  if (unchanged) {
+  if (sameBounds(current, layout.bounds)) {
     win.webContents.send('xeni:layout', { ...view, settle, id, swap: false });
     onCommit?.();
+    updateHitTest();
     return;
   }
   commitPendingLayout(); // never leave an older resize hanging
-  const resize = current.width !== toInt(layout.bounds.width) || current.height !== toInt(layout.bounds.height);
+  const resize =
+    Math.abs(current.width - toInt(layout.bounds.width)) > 1 || Math.abs(current.height - toInt(layout.bounds.height)) > 1;
   pendingLayout = {
     id,
     bounds: layout.bounds,
@@ -242,6 +269,7 @@ function commitPendingLayout(id) {
   setWindowBounds(drag ? { ...bounds, x: drag.x, y: drag.y } : bounds);
   win.webContents.send('xeni:bounds-applied', committedId);
   onCommit?.();
+  updateHitTest();
 }
 
 ipcMain.on('xeni:layout-ready', (event, id) => {
@@ -249,14 +277,130 @@ ipcMain.on('xeni:layout-ready', (event, id) => {
 });
 
 // Only when the bounds actually change: a no-op re-layout would still cut any running
-// animation short (layouts are applied without transitions).
+// animation short (layouts are applied without transitions). Also brings Xeni back to its
+// saved spot when that display is reconnected.
 function reflow() {
-  if (!win || drag || tween || pendingLayout) return;
+  if (!win || quitting || drag || tween || pendingLayout || view?.menuSpace) return;
   const layout = placementLayout();
-  const current = win.getBounds();
-  const unchanged = ['x', 'y', 'width', 'height'].every((key) => current[key] === layout.bounds[key]);
-  if (!unchanged) applyLayout(layout);
+  if (!sameBounds(win.getBounds(), layout.bounds)) applyLayout(layout);
 }
+
+// --- Click-through follows the real cursor ------------------------------------------------
+// The window is clickable only while the cursor is over what Xeni actually shows (pill,
+// circle, open panel, open menu); everywhere else it is click-through with mouse moves
+// forwarded, so hover still works. Checked after every move/resize, when the renderer
+// reports the cursor arriving or its state changing, and every HIT_POLL_MS while the cursor
+// is over the window, the panel is open, the menu is open or a drag is running.
+
+function setClickable(value, reason) {
+  if (value === clickable) return;
+  debug(`click-through ${value ? 'OFF (clickable)' : 'ON'}: ${reason}`); // TEMP DEBUG
+  clickable = value;
+  if (value) {
+    win.setIgnoreMouseEvents(false);
+  } else {
+    win.setIgnoreMouseEvents(true, { forward: true });
+  }
+}
+
+function cursorInWindow() {
+  const cursor = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  const x = cursor.x - b.x;
+  const y = cursor.y - b.y;
+  return { inside: x >= 0 && y >= 0 && x < b.width && y < b.height, x, y };
+}
+
+// x, y in window px -> panel coords in design units.
+function toPanel(x, y) {
+  const scale = view.scale || 1;
+  return { x: x / scale - view.panelLeft, y: y / scale - view.panelTop };
+}
+
+function overPanel(x, y) {
+  const p = toPanel(x, y);
+  const { w, h } = panelSize(view.vertical);
+  return p.x >= 0 && p.y >= 0 && p.x <= w && p.y <= h;
+}
+
+function overVisibleShape(x, y) {
+  const menu = ui.menu;
+  if (menu && x >= menu.x && y >= menu.y && x <= menu.x + menu.width && y <= menu.y + menu.height) return true;
+  if (ui.expanded) return overPanel(x, y);
+  const p = toPanel(x, y);
+  if (view.mode === 'notch') {
+    const left = (G.panelWidth - G.pillWidth) / 2;
+    return p.x >= left && p.x <= left + G.pillWidth && p.y >= 0 && p.y <= G.pillHeight;
+  }
+  return Math.hypot(p.x - view.cx, p.y - view.cy) <= R;
+}
+
+// A press or drag in progress keeps the window clickable no matter where the cursor is: going
+// click-through mid-press makes Windows drop the mouse capture, which ends the drag.
+function updateHitTest() {
+  if (!win || quitting) return;
+  const { inside, x, y } = cursorInWindow();
+  if (drag) {
+    setClickable(true, 'drag in progress');
+  } else if (ui.pressed) {
+    setClickable(true, 'button pressed on Xeni');
+  } else if (!inside) {
+    setClickable(false, 'cursor outside window');
+  } else if (overVisibleShape(x, y)) {
+    setClickable(true, 'cursor over visible shape');
+  } else {
+    setClickable(false, 'cursor over transparent area');
+  }
+  if (drag || ui.pressed || ui.expanded || ui.menu || inside) {
+    if (!hitPoll) hitPoll = setInterval(updateHitTest, HIT_POLL_MS);
+  } else {
+    stopHitPolling();
+  }
+}
+
+function stopHitPolling() {
+  if (!hitPoll) return;
+  clearInterval(hitPoll);
+  hitPoll = null;
+  // The renderer reports the cursor again on its next forwarded mouse move.
+  if (win && !quitting) win.webContents.send('xeni:pointer-away');
+}
+
+const isRect = (r) => r !== null && typeof r === 'object' && allFinite(r.x, r.y, r.width, r.height);
+
+ipcMain.on('xeni:ui-state', (event, state) => {
+  if (!fromXeni(event) || state === null || typeof state !== 'object') return;
+  if (typeof state.expanded !== 'boolean' || typeof state.pressed !== 'boolean') return;
+  if (state.menu !== null && !isRect(state.menu)) return;
+  ui = { expanded: state.expanded, menu: state.menu, pressed: state.pressed };
+  updateHitTest();
+});
+
+ipcMain.on('xeni:pointer-in', (event) => {
+  if (fromXeni(event)) updateHitTest();
+});
+
+ipcMain.handle('xeni:cursor-over-panel', (event) => {
+  if (!fromXeni(event)) return false;
+  const { inside, x, y } = cursorInWindow();
+  return inside && overPanel(x, y);
+});
+
+// --- Keyboard focus on demand ---------------------------------------------------------------
+// The window is created non-focusable, so clicks never take focus from the user's app. The
+// renderer asks for the keyboard (context menu, fields marked data-needs-keyboard) and gives
+// it back when done; giving it back blurs, so Windows returns focus to the previous app.
+
+ipcMain.on('xeni:keyboard', (event, wanted) => {
+  if (!fromXeni(event) || typeof wanted !== 'boolean') return;
+  if (wanted) {
+    win.setFocusable(true);
+    win.focus();
+  } else if (win.isFocusable()) {
+    win.setFocusable(false);
+    win.blur();
+  }
+});
 
 // --- Placement persistence ---------------------------------------------------------------
 
@@ -278,16 +422,38 @@ function loadPlacement() {
   return { mode: 'notch' };
 }
 
+// One write at a time, each to a temp file renamed over the real one, so a crash or two
+// quick drops can't leave a half-written file. A save during a write only queues the latest.
+let saving = false;
+let queuedSave = null;
+
 function savePlacement() {
-  fs.promises
-    .writeFile(placementFile(), JSON.stringify(placement))
-    .catch((err) => console.error('[xeni] could not save placement:', err));
+  queuedSave = JSON.stringify(placement);
+  if (!saving) flushSaves();
+}
+
+async function flushSaves() {
+  saving = true;
+  const file = placementFile();
+  const temp = `${file}.tmp`;
+  while (queuedSave !== null) {
+    const data = queuedSave;
+    queuedSave = null;
+    try {
+      await fs.promises.writeFile(temp, data);
+      await fs.promises.rename(temp, file);
+    } catch (err) {
+      console.error('[xeni] could not save placement:', err);
+    }
+  }
+  saving = false;
 }
 
 // --- Drag, drop and snap -----------------------------------------------------------------
-// The renderer drives the drag from its pointermove events; main only moves the window.
-// Moves use setPosition (no size, so no resize path) and only when the rounded spot changes;
-// the window's exact size is re-applied by the layout that ends every drag and snap.
+// The renderer signals drag start/move/end from its pointer events; main reads the real
+// cursor (consistent across monitors with different scaling) and moves the window, keeping
+// the circle centred under the cursor. Moves use setPosition and only when the rounded spot
+// changes; the exact size is re-applied by the layout that ends every drag and snap.
 
 function stopTween() {
   clearInterval(tween);
@@ -338,28 +504,30 @@ function nearestEdge(wa, circle) {
   return EDGES.reduce((best, edge) => (distance[edge] < distance[best] ? edge : best));
 }
 
-function isPoint(p, channel) {
-  if (p !== null && typeof p === 'object' && allFinite(p.x, p.y)) return true;
-  console.warn(`[xeni] ${channel}: ignored invalid point from renderer:`, p);
-  return false;
-}
-
-// point: the cursor in screen coords; the circle is centred under it for the whole drag.
-// The window shrinks to the drag size once, here.
-ipcMain.on('xeni:drag-start', (event, point) => {
-  if (!fromXeni(event) || drag || !isPoint(point, 'drag-start')) return;
+ipcMain.on('xeni:drag-start', (event) => {
+  debug('drag-start received'); // TEMP DEBUG
+  if (!fromXeni(event)) return;
+  if (drag || quitting) {
+    debug(`drag-start REJECTED: ${drag ? 'a drag is already running' : 'quitting'}`); // TEMP DEBUG
+    // Rejected: hand the current layout back so the renderer doesn't stay a lone circle.
+    win.webContents.send('xeni:layout', { ...view, settle: null, id: ++layoutSeq, swap: false, rejected: true });
+    return;
+  }
   stopTween();
-  const layout = dragLayout(point);
+  // The window shrinks to the drag size once, here, with the circle under the cursor.
+  const layout = dragLayout(screen.getCursorScreenPoint());
   circleInWindow = layout.circleInWindow;
   drag = { ...layout.bounds };
+  debug('drag-start accepted'); // TEMP DEBUG
+  updateHitTest(); // clickable for the whole drag, starting now
   applyLayout(layout);
 });
 
-// point: the cursor in screen coords. Only moves the window when the rounded spot changes.
-ipcMain.on('xeni:drag-move', (event, point) => {
-  if (!fromXeni(event) || !drag || !isPoint(point, 'drag-move')) return;
-  const x = toInt(point.x - circleInWindow.x);
-  const y = toInt(point.y - circleInWindow.y);
+ipcMain.on('xeni:drag-move', (event) => {
+  if (!fromXeni(event) || !drag) return;
+  const cursor = screen.getCursorScreenPoint();
+  const x = toInt(cursor.x - circleInWindow.x);
+  const y = toInt(cursor.y - circleInWindow.y);
   if (x === drag.x && y === drag.y) return;
   drag.x = x;
   drag.y = y;
@@ -367,6 +535,7 @@ ipcMain.on('xeni:drag-move', (event, point) => {
 });
 
 ipcMain.on('xeni:drag-end', (event) => {
+  debug(`drag-end received (drag ${drag ? 'running' : 'not running'})`); // TEMP DEBUG
   if (!fromXeni(event) || !drag) return;
   commitPendingLayout(); // a very short flick can end before the drag window is in place
   const dropped = { x: drag.x + circleInWindow.x, y: drag.y + circleInWindow.y };
@@ -405,46 +574,71 @@ function settleAt(target, next) {
 ipcMain.on('xeni:go-home', (event) => {
   if (!fromXeni(event) || drag || tween || placement.mode !== 'dock') return;
   const bounds = win.getBounds();
-  const circle = { x: bounds.x + view.panelLeft + view.cx, y: bounds.y + view.panelTop + view.cy };
+  const scale = view.scale || 1;
+  circleInWindow = { x: (view.panelLeft + view.cx) * scale, y: (view.panelTop + view.cy) * scale };
+  const circle = { x: bounds.x + circleInWindow.x, y: bounds.y + circleInWindow.y };
   const display = displayNearest(circle);
-  circleInWindow = { x: view.panelLeft + view.cx, y: view.panelTop + view.cy };
   const goHome = () => settleAt(notchLayout(display), { mode: 'notch', displayId: display.id });
-  if (bounds.width !== DRAG_WINDOW || bounds.height !== DRAG_WINDOW) {
+  const small = dragLayout(circle);
+  if (sameBounds(bounds, small.bounds)) {
+    goHome();
+  } else {
     // Shrink to the circle first and travel only once the resize is done.
-    const small = dragLayout(circle);
     circleInWindow = small.circleInWindow;
     applyLayout(small, null, goHome);
-  } else {
-    goHome();
   }
 });
 
-ipcMain.on('xeni:quit', (event) => {
-  if (!fromXeni(event)) return;
-  stopTween();
-  clearTimeout(pendingLayout?.timer);
-  pendingLayout = null;
-  drag = null;
-  app.quit();
+// --- Context menu at the bottom dock ----------------------------------------------------
+// The bottom dock window is only the circle, so while the menu is open it grows (upward,
+// and sideways as needed, inside the work area) to fit the menu above the circle. The
+// circle keeps its screen position through the resize handshake.
+
+const isSize = (s) => s !== null && typeof s === 'object' && allFinite(s.width, s.height) && s.width > 0 && s.height > 0;
+
+ipcMain.on('xeni:menu-space', (event, size) => {
+  if (!fromXeni(event) || !isSize(size) || view.edge !== 'bottom' || view.menuSpace || drag || tween) return;
+  const b = win.getBounds();
+  const circle = { x: b.x + view.panelLeft + view.cx, y: b.y + view.panelTop + view.cy };
+  const wa = displayNearest(circle).workArea;
+  const width = Math.max(b.width, toInt(size.width) + 2 * MENU_MARGIN);
+  const x = clamp(circle.x - width / 2, wa.x, wa.x + wa.width - width);
+  const top = Math.max(wa.y, circle.y - R - MENU_GAP - toInt(size.height) - MENU_MARGIN);
+  const bottom = b.y + b.height;
+  const bounds = { x: toInt(x), y: toInt(top), width: toInt(width), height: toInt(bottom - top) };
+  const cx = circle.x - bounds.x;
+  const cy = circle.y - bounds.y;
+  applyLayout({ bounds, view: { ...view, panelLeft: cx - R, panelTop: cy - R, cx: R, cy: R, menuSpace: true } });
 });
 
-// The context menu needs keyboard focus so Escape (and losing focus) can close it.
-ipcMain.on('xeni:focus', (event) => {
-  if (fromXeni(event)) win.focus();
+ipcMain.on('xeni:menu-closed', (event) => {
+  if (fromXeni(event) && view.menuSpace && !drag && !tween) applyLayout(placementLayout());
 });
 
 // --- Window ------------------------------------------------------------------------------
 
-ipcMain.on('xeni:set-interactive', (event, interactive) => {
-  if (typeof interactive !== 'boolean') return;
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win) setInteractive(win, interactive);
+function shutdown() {
+  quitting = true;
+  stopTween();
+  clearTimeout(pendingLayout?.timer);
+  pendingLayout = null;
+  clearInterval(hitPoll);
+  hitPoll = null;
+  drag = null;
+}
+
+ipcMain.on('xeni:quit', (event) => {
+  if (!fromXeni(event)) return;
+  shutdown();
+  app.quit();
 });
 
 ipcMain.handle('xeni:get-layout', (event) => (fromXeni(event) ? { ...view, settle: null } : null));
 
 function show() {
-  if (win && !win.isVisible()) win.showInactive();
+  if (!win || win.isVisible()) return;
+  win.showInactive();
+  updateHitTest();
 }
 
 // The renderer reports ready once it has laid itself out for the restored placement.
@@ -467,6 +661,7 @@ function createWindow() {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
+    focusable: false,
     skipTaskbar: true,
     hasShadow: false,
     show: false,
@@ -474,19 +669,23 @@ function createWindow() {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.setAlwaysOnTop(true, 'screen-saver');
-  win.setVisibleOnAllWorkspaces(true);
-  setInteractive(win, false);
+  setClickable(false, 'startup');
+  // TEMP DEBUG: surface the renderer's [xeni-debug] console lines in this terminal.
+  win.webContents.on('console-message', (event, level, message) => {
+    const text = typeof message === 'string' ? message : event.message;
+    if (typeof text === 'string' && text.startsWith('[xeni-debug]')) console.log(text);
+  });
   // Fallback in case the renderer never reports ready.
   win.once('ready-to-show', () => setTimeout(show, 500));
   win.on('closed', () => {
-    stopTween();
-    clearTimeout(pendingLayout?.timer);
-    pendingLayout = null;
-    drag = null;
+    shutdown();
     win = null;
   });
   win.loadFile(path.join(__dirname, '../renderer/index.html'));
