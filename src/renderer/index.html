@@ -8,18 +8,50 @@
   <script src="app.js" defer></script>
 </head>
 <body>
-  <div id="notch">
+  <div id="stage" class="mode-notch">
     <div class="shape">
-      <div class="piece body" id="body"></div>
-      <div class="piece strip"></div>
-      <div class="piece corner corner-left"></div>
-      <div class="piece corner corner-right"></div>
+      <div class="piece notch-piece body" id="body"></div>
+      <div class="piece notch-piece strip"></div>
+      <div class="piece notch-piece corner corner-left"></div>
+      <div class="piece notch-piece corner corner-right"></div>
+      <div class="piece dock-piece dock-h" id="dock-h"></div>
+      <div class="piece dock-piece dock-v"></div>
+      <div class="piece dock-piece dock-corner dock-tl"></div>
+      <div class="piece dock-piece dock-corner dock-tr"></div>
+      <div class="piece dock-piece dock-corner dock-bl"></div>
+      <div class="piece dock-piece dock-corner dock-br"></div>
+      <div class="piece dock-piece dock-edge"></div>
     </div>
     <div class="surface" id="surface">
-      <div class="label">Xeni</div>
-      <div class="content"></div>
+      <div class="decor"></div>
+      <div class="mascot-wrap" id="mascot-wrap" data-status="idle">
+        <div class="glow mascot-glow"></div>
+        <div class="glow status-glow"></div>
+        <svg class="mascot" id="mascot" width="72" height="72" viewBox="0 0 72 72" aria-hidden="true">
+          <defs>
+            <linearGradient id="mascot-shade" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0.45" stop-color="#ffffff"/>
+              <stop offset="1" stop-color="#dfe3ea"/>
+            </linearGradient>
+          </defs>
+          <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#mascot-shade)"/>
+          <g class="eyes" id="eyes" fill="#141518">
+            <ellipse class="eye" cx="30.5" cy="42" rx="3.4" ry="5"/>
+            <ellipse class="eye" cx="43.5" cy="42" rx="3.4" ry="5"/>
+          </g>
+          <circle cx="13" cy="14" r="9" fill="#000"/>
+          <circle class="status-light" cx="13" cy="14" r="7"/>
+          <g class="status-glyph"><!-- reserved for a future "!" glyph (attention/error) --></g>
+        </svg>
+      </div>
+      <!-- Islands: module slots. The pill-island is the collapsed form; slots 1 and 2 are the
+           expanded islands, each with an empty container that modules mount into. -->
+      <div class="island island-pill" aria-hidden="true"></div>
+      <div class="island island-slot island-1" data-slot="1"><div class="island-content"></div></div>
+      <div class="island island-slot island-2" data-slot="2"><div class="island-content"></div></div>
     </div>
     <div class="hit-area" id="hit-area"></div>
   </div>
+  <div class="menu" id="menu" role="menu"></div>
 </body>
 </html>

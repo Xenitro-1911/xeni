@@ -9,21 +9,63 @@ html, body {
 }
 
 /*
- * Geometry (px, relative to #notch). The expanded shape is 520x160 at x=8, leaving 8px of
- * headroom on the sides and bottom for the spring overshoot. Radius is a fixed 22px.
- *   collapsed: 360x40  -> 80px in from each side, 120px up from the bottom
- *   expanded:  520x160
- * Every piece is drawn at its expanded size and only transformed, so animation runs on the
- * compositor with no layout or paint. Neighbouring pieces overlap by 1px to hide seams.
+ * #stage is the 572x176 expanded panel box. Main tells app.js where it sits in the window
+ * (--panel-left/top) and where the 44px circle's centre sits inside it (--cx/--cy).
+ * Defaults are the notch. Radius is a fixed 22px everywhere.
+ *
+ * Two collapsed forms, each drawn at full size and only transformed (no layout or paint):
+ *   .mode-notch:  396x44 pill hanging from the top edge, 88px in from each side
+ *   .mode-circle: 44px circle at (--cx, --cy); expanded it becomes a rounded panel
+ *                 (572x176, or 176x572 with .vertical). Docked left/right (.flat-left /
+ *                 .flat-right) the side against the screen edge is flat.
+ * Neighbouring pieces overlap by 1px to hide seams.
  */
-#notch {
+#stage {
+  --panel-left: 12px;
+  --panel-top: 0px;
+  --cx: 286px;
+  --cy: 22px;
+  /* Panel size as plain numbers (for scale ratios); .vertical swaps them. */
+  --pw: 572;
+  --ph: 176;
+  /* Expanded mascot's top-left; .mirrored and .vertical move it. */
+  --mascot-left: 20px;
+  --mascot-top: 52px;
+  /* Circle centre relative to the panel centre, and corner offsets from the centre. */
+  --dx: calc(var(--cx) - var(--pw) * 0.5px);
+  --dy: calc(var(--cy) - var(--ph) * 0.5px);
+  --hx: calc(var(--pw) * 0.5px - 22px);
+  --hy: calc(var(--ph) * 0.5px - 22px);
   position: absolute;
-  top: 0;
-  left: calc(50% - 268px);
-  width: 536px;
-  height: 168px;
+  left: var(--panel-left);
+  top: var(--panel-top);
+  width: calc(var(--pw) * 1px);
+  height: calc(var(--ph) * 1px);
   font: 600 14px 'Segoe UI', sans-serif;
   color: #fff;
+  transform-origin: var(--cx) var(--cy);
+  transition: transform 150ms ease-out;
+}
+
+/* These carry #stage so they outrank the defaults above (an ID beats a class). */
+
+/* Docked top, toward the right: mascot on the right, islands to its left. */
+#stage.mirrored {
+  --mascot-left: 480px;
+}
+
+/* Docked left or right: the same layout transposed into a 176x572 column, mascot at the top. */
+#stage.vertical {
+  --pw: 176;
+  --ph: 572;
+  --mascot-left: 52px;
+  --mascot-top: 20px;
+}
+
+/* app.js applies layout changes under .instant so they jump instead of animating. */
+.instant,
+.instant * {
+  transition: none !important;
 }
 
 .shape {
@@ -34,116 +76,685 @@ html, body {
   position: absolute;
   background: #000;
   will-change: transform;
-  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* --- Notch pieces ------------------------------------------------------------------- */
+
+.notch-piece {
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 100ms ease-out;
 }
 
 /* Expand: slight spring, one small overshoot that settles without wobbling back. */
-.expanded .piece {
-  transition: transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1);
+.mode-notch.expanded .notch-piece {
+  transform: none;
+  transition:
+    transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1),
+    opacity 100ms ease-out;
 }
 
-/* Everything above the corners, plus 1px into the corner row. 520x139 -> 360x19. */
+/* As a circle the pill shrinks horizontally to 44px at --cx and fades out behind the dock
+   pieces (which fade in first, so the shape never looks see-through). */
+.mode-circle .notch-piece {
+  opacity: 0;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 100ms ease-in 100ms;
+}
+
+/* Everything above the corners, plus 1px into the corner row. 572x155 -> 396x23. */
 .body {
-  left: 8px;
+  left: 0;
   top: 0;
-  width: 520px;
-  height: 139px;
+  width: 572px;
+  height: 155px;
   transform-origin: 50% 0;
-  transform: scale(calc(360 / 520), calc(19 / 139));
+  transform: scale(calc(396 / 572), calc(23 / 155));
 }
 
-/* Between the corners, 1px into each. 478 wide -> 318 wide, and 120px up. */
+.mode-circle .body {
+  transform: translateX(var(--dx)) scale(calc(44 / 572), calc(23 / 155));
+}
+
+/* Between the corners, 1px into each. 530 wide -> 354 wide (2 as a circle), and 132px up. */
 .strip {
-  left: 29px;
-  top: 138px;
-  width: 478px;
+  left: 21px;
+  top: 154px;
+  width: 530px;
   height: 22px;
   transform-origin: 50% 50%;
-  transform: translateY(-120px) scaleX(calc(318 / 478));
+  transform: translateY(-132px) scaleX(calc(354 / 530));
+}
+
+.mode-circle .strip {
+  transform: translate(var(--dx), -132px) scaleX(calc(2 / 530));
 }
 
 .corner {
-  top: 138px;
+  top: 154px;
   width: 22px;
   height: 22px;
 }
 
 .corner-left {
-  left: 8px;
+  left: 0;
   border-bottom-left-radius: 22px;
-  transform: translate(80px, -120px);
+  transform: translate(88px, -132px);
+}
+
+.mode-circle .corner-left {
+  transform: translate(calc(264px + var(--dx)), -132px);
 }
 
 .corner-right {
-  left: 506px;
+  left: 550px;
   border-bottom-right-radius: 22px;
-  transform: translate(-80px, -120px);
+  transform: translate(-88px, -132px);
 }
 
-.expanded .piece {
+.mode-circle .corner-right {
+  transform: translate(calc(-264px + var(--dx)), -132px);
+}
+
+/* --- Dock pieces: a fully rounded rectangle; at 44x44 the four corners form the circle --- */
+
+.dock-piece {
+  opacity: 0;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 100ms ease-in 100ms;
+}
+
+.mode-circle .dock-piece {
+  opacity: 1;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 100ms ease-out;
+}
+
+.mode-circle.expanded .dock-piece {
   transform: none;
+  transition:
+    transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1),
+    opacity 100ms ease-out;
 }
 
-/* Invisible 520x160 expanded outline; owns hover (mouseleave) and module content. */
+/* Full width, between the top and bottom corners (+1px each). Shrinks to 44x2. */
+.dock-h {
+  left: 0;
+  top: 21px;
+  width: calc(var(--pw) * 1px);
+  height: calc((var(--ph) - 42) * 1px);
+  transform: translate(var(--dx), var(--dy)) scale(calc(44 / var(--pw)), calc(2 / (var(--ph) - 42)));
+}
+
+/* Full height, between the left and right corners (+1px each). Shrinks to 2x44. */
+.dock-v {
+  left: 21px;
+  top: 0;
+  width: calc((var(--pw) - 42) * 1px);
+  height: calc(var(--ph) * 1px);
+  transform: translate(var(--dx), var(--dy)) scale(calc(2 / (var(--pw) - 42)), calc(44 / var(--ph)));
+}
+
+/* Quarter circles, moved only, by --hx/--hy (half the panel minus the radius). */
+.dock-corner {
+  width: 22px;
+  height: 22px;
+}
+
+.dock-tl {
+  left: 0;
+  top: 0;
+  border-top-left-radius: 22px;
+  transform: translate(calc(var(--dx) + var(--hx)), calc(var(--dy) + var(--hy)));
+}
+
+.dock-tr {
+  left: calc((var(--pw) - 22) * 1px);
+  top: 0;
+  border-top-right-radius: 22px;
+  transform: translate(calc(var(--dx) - var(--hx)), calc(var(--dy) + var(--hy)));
+}
+
+.dock-bl {
+  left: 0;
+  top: calc((var(--ph) - 22) * 1px);
+  border-bottom-left-radius: 22px;
+  transform: translate(calc(var(--dx) + var(--hx)), calc(var(--dy) - var(--hy)));
+}
+
+.dock-br {
+  left: calc((var(--pw) - 22) * 1px);
+  top: calc((var(--ph) - 22) * 1px);
+  border-bottom-right-radius: 22px;
+  transform: translate(calc(var(--dx) - var(--hx)), calc(var(--dy) - var(--hy)));
+}
+
+/*
+ * Flat side (left/right docks): a 22px strip down the edge side that covers the two rounded
+ * corners there. It moves and scales with the other pieces but only shows while expanded:
+ * it fades in once the panel is mostly open and out at the start of the collapse, so the
+ * collapsed circle stays round.
+ */
+.dock-edge {
+  display: none;
+  top: 0;
+  width: 22px;
+  height: calc(var(--ph) * 1px);
+}
+
+.flat-left .dock-edge,
+.flat-right .dock-edge {
+  display: block;
+}
+
+.flat-left .dock-edge {
+  left: 0;
+  transform: translate(calc(var(--dx) + var(--hx)), var(--dy)) scaleY(calc(44 / var(--ph)));
+}
+
+.flat-right .dock-edge {
+  left: calc((var(--pw) - 22) * 1px);
+  transform: translate(calc(var(--dx) - var(--hx)), var(--dy)) scaleY(calc(44 / var(--ph)));
+}
+
+.mode-circle .dock-edge {
+  opacity: 0;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 60ms ease-in;
+}
+
+.mode-circle.expanded .dock-edge {
+  opacity: 1;
+  transition:
+    transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1),
+    opacity 80ms ease-out 140ms;
+}
+
+/* --- Lift while dragging, squash on docking ------------------------------------------ */
+
+.dragging {
+  transform: scale(1.06);
+}
+
+/* Squashed against the edge it docked to, then springs back to round. The origin rules
+   carry #stage so they outrank #stage's own transform-origin. */
+.squash {
+  animation: squash-x 320ms ease-out;
+}
+
+.squash[data-edge="top"],
+.squash[data-edge="bottom"] {
+  animation-name: squash-y;
+}
+
+#stage.squash[data-edge="left"]   { transform-origin: calc(var(--cx) - 22px) var(--cy); }
+#stage.squash[data-edge="right"]  { transform-origin: calc(var(--cx) + 22px) var(--cy); }
+#stage.squash[data-edge="top"]    { transform-origin: var(--cx) calc(var(--cy) - 22px); }
+#stage.squash[data-edge="bottom"] { transform-origin: var(--cx) calc(var(--cy) + 22px); }
+
+@keyframes squash-x {
+  0%   { transform: none; }
+  35%  { transform: scale(0.86, 1.1); }
+  70%  { transform: scale(1.03, 0.98); }
+  100% { transform: none; }
+}
+
+@keyframes squash-y {
+  0%   { transform: none; }
+  35%  { transform: scale(1.1, 0.86); }
+  70%  { transform: scale(0.98, 1.03); }
+  100% { transform: none; }
+}
+
+/* --- Hover targets -------------------------------------------------------------------- */
+
+/* Invisible expanded outline; owns hover (mouseleave) and module content. */
 .surface {
   position: absolute;
-  left: 8px;
+  left: 0;
   top: 0;
-  width: 520px;
-  height: 160px;
+  width: calc(var(--pw) * 1px);
+  height: calc(var(--ph) * 1px);
   border-radius: 0 0 22px 22px;
   display: flex;
   flex-direction: column;
   pointer-events: none;
 }
 
+.mode-circle .surface {
+  border-radius: 22px;
+}
+
+.flat-left .surface {
+  border-radius: 0 22px 22px 0;
+}
+
+.flat-right .surface {
+  border-radius: 22px 0 0 22px;
+}
+
 .expanded .surface {
   pointer-events: auto;
 }
 
-/* Invisible stand-in for the collapsed shape; catches hover while collapsed. */
+/* Invisible stand-in for the collapsed shape; catches hover while collapsed and is the
+   grab zone for dragging. */
 .hit-area {
   position: absolute;
   left: 88px;
   top: 0;
-  width: 360px;
-  height: 40px;
+  width: 396px;
+  height: 44px;
   border-radius: 0 0 22px 22px;
+}
+
+.mode-circle .hit-area {
+  left: calc(var(--cx) - 22px);
+  top: calc(var(--cy) - 22px);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
 }
 
 .expanded .hit-area {
   pointer-events: none;
 }
 
-/* Fixed in the top 40px; never transformed. */
-.label {
-  flex: 0 0 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* Placeholder for future modules. Collapse: fade out alongside the shrink. */
-.content {
-  flex: 1;
-  margin: 0 16px 16px;
+/*
+ * Expanded-only decoration: dark panel, green glow and a 1px highlight on the sides and bottom
+ * (all four sides when docked). Kept off the shape pieces (they scale); this layer only fades.
+ */
+.decor {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  /* Deep-green glow behind the mascot (centred on its expanded spot), fading to black. */
+  background:
+    radial-gradient(165px 120px at calc(var(--mascot-left) + 36px) calc(var(--mascot-top) + 36px), rgba(40, 120, 90, 0.25), rgba(40, 120, 90, 0)),
+    #000;
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.06),
+    inset -1px 0 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  pointer-events: none;
   opacity: 0;
-  transform: translateY(-4px);
-  transition: opacity 80ms ease-in, transform 80ms ease-in;
+  will-change: opacity;
+  /* Collapse: fade out alongside the islands and the shrink. */
+  transition: opacity 80ms ease-in;
 }
 
-/* Expand: fade in once the shape is ~60% open (60% of 260ms). */
-.expanded .content {
+.mode-circle .decor {
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.06),
+    inset -1px 0 0 rgba(255, 255, 255, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/*
+ * Mascot. Drawn at its expanded size (72px) and scaled down when collapsed, so it is crisp
+ * in both states. Rest positions, relative to the 572x176 panel:
+ *   expanded:  72px at (20, 52)          -> 20px from the left (480 mirrored), centred in 176px;
+ *              (52, 20) when .vertical   -> centred across 176px, 20px from the top
+ *   notch:     ~28px at (100, 8.1)       -> 12px inside the collapsed pill, centred in 44px
+ *   circle:    ~28px centred on (--cx, --cy)
+ * Only transform animates; app.js adds .animating (will-change) for the duration.
+ */
+.mascot-wrap {
+  position: absolute;
+  left: var(--mascot-left);
+  top: var(--mascot-top);
+  width: 72px;
+  height: 72px;
+  transform-origin: 0 0;
+  transform: translate(80px, -43.86px) scale(0.385);
+  /* Collapse: smooth ease-in-out, no squash. */
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 13.86 = half the scaled mascot. */
+.mode-circle .mascot-wrap {
+  transform: translate(calc(var(--cx) - 13.86px - var(--mascot-left)), calc(var(--cy) - 13.86px - var(--mascot-top))) scale(0.385);
+}
+
+.mascot-wrap.animating {
+  will-change: transform;
+}
+
+.expanded .mascot-wrap {
+  transform: none;
+  /* Expand: same spring as the shape. */
+  transition: transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1);
+}
+
+.mascot {
+  position: relative; /* above the glows */
+  display: block;
+  transform-origin: 50% 100%;
+}
+
+/*
+ * Glows: soft radial-gradient circles behind the SVG instead of filter/box-shadow, so they are
+ * painted once, then only scaled (with the wrap) and faded. Both take --status-color, like
+ * the light. Stronger when expanded and while dragging.
+ */
+.glow {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.6;
+  transition: opacity 200ms ease-out;
+}
+
+.expanded .glow,
+.dragging .glow {
+  opacity: 1;
+}
+
+/* Around the body, centred on it (37, 38). */
+.mascot-glow {
+  left: -23px;
+  top: -22px;
+  width: 120px;
+  height: 120px;
+  background: radial-gradient(closest-side,
+    color-mix(in srgb, var(--status-color, #3ddc84) 30%, transparent) 50%,
+    color-mix(in srgb, var(--status-color, #3ddc84) 10%, transparent) 75%,
+    transparent 100%);
+}
+
+/* Around the status light (13, 14). */
+.status-glow {
+  left: -4px;
+  top: -3px;
+  width: 34px;
+  height: 34px;
+  background: radial-gradient(closest-side,
+    color-mix(in srgb, var(--status-color, #3ddc84) 55%, transparent) 30%,
+    color-mix(in srgb, var(--status-color, #3ddc84) 18%, transparent) 65%,
+    transparent 100%);
+}
+
+/* One-shot squash as it lands, then settles; restarts each time .expanded is added. */
+.expanded .mascot {
+  animation: mascot-land 360ms ease-out;
+}
+
+@keyframes mascot-land {
+  0%, 45% { transform: none; }
+  65%     { transform: scale(1.06, 0.92); }
+  100%    { transform: none; }
+}
+
+/* Status colour by data-status on .mascot-wrap; drives the light and both glows.
+   Only idle is defined for now. */
+.mascot-wrap[data-status="idle"] {
+  --status-color: #3ddc84;
+}
+/* .mascot-wrap[data-status="ok"]        { --status-color: ...; } */
+/* .mascot-wrap[data-status="attention"] { --status-color: ...; } */
+/* .mascot-wrap[data-status="error"]     { --status-color: ...; } */
+
+.status-light {
+  fill: var(--status-color, #3ddc84);
+}
+
+/* Glance and cursor-follow offsets come from app.js, in SVG units (1 unit = 1px expanded). */
+.eyes {
+  transform: translate(calc(var(--glance-x, 0px) + var(--follow-x, 0px)), var(--follow-y, 0px));
+  transition: transform 150ms ease-out;
+}
+
+.eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 60ms ease-in-out;
+}
+
+.blink .eye {
+  transform: scaleY(0.1);
+}
+
+/*
+ * Islands: separate layers on the black pill, laid out beside the expanded mascot.
+ *   collapsed pill-island: 342x32 at (136, 6)  -> 8px after the mascot, 6px before the pill's end
+ *   expanded slots:        221x152 at (108, 12) and (339, 12)
+ *                          -> 16px after the mascot (92), 10px apart, 12px padding top/right/bottom
+ *   mirrored slots:        slot 1 at (243, 12), slot 2 at (12, 12)
+ *   vertical slots:        152x221 at (12, 108) and (12, 339)
+ *                          -> 16px below the mascot (92), 10px apart, 12px padding left/right/bottom
+ * Each is drawn at its real size and only transformed (FLIP). Slot 1 grows out of the
+ * pill-island with the shape's own curves; the two cross-fade in the first 60ms so the
+ * stretched corner radius never shows. Slot 2 splits off 60ms later.
+ */
+.island {
+  position: absolute;
+  box-sizing: border-box;
+  background: #161616;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 2px 6px rgba(0, 0, 0, 0.7);
+  will-change: transform, opacity;
+}
+
+.island-pill {
+  left: 136px;
+  top: 6px;
+  width: 342px;
+  height: 32px;
+  border-radius: 16px;
+  transform-origin: 0 0;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 60ms ease-out;
+}
+
+/* Expanded: stretched onto slot 1's rect and faded out early. */
+.mode-notch.expanded .island-pill {
+  opacity: 0;
+  transform: translate(-28px, 6px) scale(calc(221 / 342), calc(152 / 32));
+  transition: transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1), opacity 60ms ease-in;
+}
+
+.mode-circle .island-pill {
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+
+.island-slot {
+  top: 12px;
+  width: 221px;
+  height: 152px;
+  border-radius: 18px;
+}
+
+/* Slot 1, collapsed: squeezed onto the pill-island's rect, hidden. */
+.island-1 {
+  left: 108px;
+  opacity: 0;
+  transform-origin: 0 0;
+  transform: translate(28px, -6px) scale(calc(342 / 221), calc(32 / 152));
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 60ms ease-out;
+}
+
+.mode-notch.expanded .island-1 {
   opacity: 1;
   transform: none;
-  transition: opacity 150ms ease-out 156ms, transform 150ms ease-out 156ms;
+  transition: transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1), opacity 60ms ease-out;
+}
+
+/* Slot 2: splits off 60ms after slot 1; on collapse it goes first. */
+.island-2 {
+  left: 339px;
+  opacity: 0;
+  transform: scale(0.92);
+  transition: transform 100ms ease-in, opacity 100ms ease-in;
+}
+
+.expanded .island-2 {
+  opacity: 1;
+  transform: none;
+  transition: transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1) 60ms, opacity 150ms ease-out 60ms;
+}
+
+/* Docked: no pill-island to grow from, so slot 1 scales and fades like slot 2. */
+.mode-circle .island-1 {
+  transform-origin: 50% 50%;
+  transform: scale(0.92);
+  transition: transform 100ms ease-in, opacity 100ms ease-in;
+}
+
+.mode-circle.expanded .island-1 {
+  opacity: 1;
+  transform: none;
+  transition: transform 260ms linear(0, 0.18 8%, 0.5 20%, 0.78 33%, 0.95 46%, 1.025 60%, 1.03 68%, 1.015 82%, 1), opacity 150ms ease-out;
+}
+
+.mirrored .island-1 {
+  left: 243px;
+}
+
+.mirrored .island-2 {
+  left: 12px;
+}
+
+.vertical .island-slot {
+  left: 12px;
+  width: 152px;
+  height: 221px;
+}
+
+.vertical .island-1 {
+  top: 108px;
+}
+
+.vertical .island-2 {
+  top: 339px;
+}
+
+/* Module content: hidden collapsed, fades in once its island has finished growing. */
+.island-content {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 60ms ease-in;
+}
+
+.expanded .island-1 .island-content {
+  opacity: 1;
+  transition: opacity 120ms ease-out 260ms;
+}
+
+.expanded .island-2 .island-content {
+  opacity: 1;
+  transition: opacity 120ms ease-out 320ms;
+}
+
+.expanded .decor {
+  opacity: 1;
+  transition: opacity 150ms ease-out 156ms;
+}
+
+/* --- Context menu ---------------------------------------------------------------------
+   Positioned in window coords by app.js; scales in from the corner nearest the cursor. */
+.menu {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 10;
+  min-width: 160px;
+  box-sizing: border-box;
+  padding: 4px;
+  background: rgba(31, 31, 31, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  font: 400 13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  color: #fff;
+  opacity: 0;
+  transform: scale(0.96);
+  pointer-events: none;
+  transition: opacity 120ms ease-out, transform 120ms ease-out;
+}
+
+.menu.open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.menu-item {
+  padding: 5px 10px;
+  border-radius: 6px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.menu-item:hover {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .piece,
-  .expanded .piece,
-  .content,
-  .expanded .content {
+  /* Shapes swap with a plain cross-fade; no travel, spring, lift or squash. */
+  .notch-piece,
+  .dock-piece,
+  .mode-notch.expanded .notch-piece,
+  .mode-circle .notch-piece,
+  .mode-circle .dock-piece,
+  .mode-circle.expanded .dock-piece,
+  .mode-circle .dock-edge,
+  .mode-circle.expanded .dock-edge {
+    transition: opacity 120ms ease-out;
+  }
+
+  /* Islands: plain fades in place, no growth. */
+  .island-pill,
+  .mode-notch.expanded .island-pill,
+  .mode-circle .island-pill,
+  .island-1,
+  .mode-notch.expanded .island-1,
+  .mode-circle .island-1,
+  .mode-circle.expanded .island-1,
+  .island-2,
+  .expanded .island-2 {
+    transition: opacity 120ms ease-out;
+  }
+
+  .mode-notch.expanded .island-pill,
+  .island-1,
+  .mode-circle .island-1,
+  .island-2 {
+    transform: none;
+  }
+
+  #stage,
+  .decor,
+  .expanded .decor,
+  .mascot-wrap,
+  .expanded .mascot-wrap,
+  .eyes,
+  .eye {
     transition: none;
   }
+
+  .dragging {
+    transform: none;
+  }
+
+  .menu {
+    transform: none;
+  }
+
+  .squash,
+  .squash[data-edge] {
+    animation: none;
+  }
+
+  /* No travel or squash: the mascot jumps to its new spot and fades in there. */
+  .expanded .mascot {
+    animation: none;
+  }
+
+  .mascot-wrap {
+    animation: mascot-fade-a 160ms ease-out;
+  }
+
+  /* A different name so the fade restarts on every state change. */
+  .expanded .mascot-wrap {
+    animation: mascot-fade-b 160ms ease-out;
+  }
+
+  @keyframes mascot-fade-a { from { opacity: 0; } }
+  @keyframes mascot-fade-b { from { opacity: 0; } }
 }
