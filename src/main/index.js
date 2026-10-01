@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const G = require('../shared/geometry');
+const focus = require('./focus');
 
 const R = G.radius;
 
@@ -9,8 +10,9 @@ const R = G.radius;
 const NOTCH_SIDE_PAD = 12;
 const NOTCH_BOTTOM_PAD = 16;
 // Docked top/left/right: the window is sized once, when docking, for the expanded panel plus
-// this headroom (the far side travels far, so its overshoot needs room). Left/right docks
-// have none on the side touching the screen edge. Hover never resizes or moves the window.
+// this headroom (the far side travels far, so its overshoot needs room). There is none on the
+// side touching the screen edge (the panel never overshoots toward it). Hover never resizes
+// or moves the window.
 const DOCK_PAD = 20;
 // Dragging, travelling and docked at the bottom (never expands): just the circle (lifted to
 // 1.06) and its glow, plus padding.
@@ -28,10 +30,14 @@ const SNAP_MS_PER_PX = 0.15;
 // Sample faster than the display so a late timer tick doesn't show as a stalled frame;
 // unchanged positions are skipped.
 const TICK_MS = 8;
-// Resize handshake: if the renderer hasn't confirmed it is ready by then, resize anyway.
-const SWAP_FALLBACK_MS = 80;
-// Click-through follows the real cursor, checked this often while it matters.
+// Resize handshake: if the renderer hasn't confirmed it is ready by then, resize anyway. The
+// renderer's own fallback (RENDERER_SWAP_FALLBACK_MS, 160) is longer, so it normally shows
+// its content again only after main has confirmed the resize.
+const MAIN_SWAP_FALLBACK_MS = 80;
+// Click-through follows the real cursor, checked this often while it matters, and for this
+// long after the window moves, resizes or changes layout (it may now be under the cursor).
 const HIT_POLL_MS = 60;
+const HIT_GRACE_MS = 300;
 // Context menu at the bottom dock: the window grows to fit it above the circle.
 const MENU_MARGIN = 8;
 const MENU_GAP = 6;
@@ -48,6 +54,7 @@ let pendingLayout = null; // a resize waiting for the renderer: { id, bounds, ti
 let ui = { expanded: false, menu: null, pressed: false }; // reported by the renderer
 let clickable = null;
 let hitPoll = null;
+let hitGraceUntil = 0;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -57,6 +64,9 @@ if (!app.requestSingleInstanceLock()) {
     if (win) win.webContents.send('xeni:wake');
   });
   app.whenReady().then(() => {
+    // Xeni needs no web permissions (camera, notifications, ...): deny every request.
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+    session.defaultSession.setPermissionCheckHandler(() => false);
     createWindow();
     screen.on('display-added', reflow);
     screen.on('display-removed', reflow);
@@ -67,9 +77,6 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
-
-// TEMP DEBUG: drag / click-through tracing. Remove once the drag regression is confirmed fixed.
-const debug = (...args) => console.log('[xeni-debug]', ...args);
 
 // Integers for native window and screen APIs. `|| 0` matters: Math.round(-0.4) is -0, and V8
 // won't convert -0 to an int, so Electron throws "conversion failure".
@@ -88,6 +95,7 @@ function setWindowPosition(x, y) {
     return;
   }
   win.setPosition(toInt(x), toInt(y));
+  noteWindowChanged();
 }
 
 function setWindowBounds({ x, y, width, height }) {
@@ -96,6 +104,7 @@ function setWindowBounds({ x, y, width, height }) {
     return;
   }
   win.setBounds({ x: toInt(x), y: toInt(y), width: toInt(width), height: toInt(height) });
+  noteWindowChanged();
 }
 
 function displayNearest(point) {
@@ -177,24 +186,25 @@ function dockLayout(display, edge, along) {
     vertical ? clamp(circle.y - panelH / 2, wa.y + EDGE_MARGIN, bottom - EDGE_MARGIN - panelH) : wa.y + EDGE_MARGIN
   );
 
-  // Headroom, except on the side against the screen edge for left/right docks.
+  // Headroom, except on the side against the screen edge.
   const pad = toInt(DOCK_PAD * scale);
   const padLeft = edge === 'left' ? 0 : pad;
   const padRight = edge === 'right' ? 0 : pad;
+  const padTop = edge === 'top' ? 0 : pad;
 
   return {
     bounds: {
       x: panelX - padLeft,
-      y: panelY - pad,
+      y: panelY - padTop,
       width: toInt(panelW) + padLeft + padRight,
-      height: toInt(panelH) + 2 * pad,
+      height: toInt(panelH) + padTop + pad,
     },
     circle,
     along: vertical ? circle.y - wa.y : circle.x - wa.x,
     view: {
       mode: 'circle',
       panelLeft: padLeft / scale,
-      panelTop: pad / scale,
+      panelTop: padTop / scale,
       cx: (circle.x - panelX) / scale,
       cy: (circle.y - panelY) / scale,
       edge,
@@ -241,7 +251,11 @@ function applyLayout(layout, settle = null, onCommit = null) {
   view = layout.view;
   const id = ++layoutSeq;
   const current = win.getBounds();
+  noteWindowChanged();
   if (sameBounds(current, layout.bounds)) {
+    // A newer layout that needs no resize replaces any resize still pending: that one is
+    // dropped (the renderer drops its settle animation too), so only the latest animates.
+    cancelPendingLayout();
     win.webContents.send('xeni:layout', { ...view, settle, id, swap: false });
     onCommit?.();
     updateHitTest();
@@ -254,7 +268,7 @@ function applyLayout(layout, settle = null, onCommit = null) {
     id,
     bounds: layout.bounds,
     onCommit,
-    timer: setTimeout(() => commitPendingLayout(id), SWAP_FALLBACK_MS),
+    timer: setTimeout(() => commitPendingLayout(id), MAIN_SWAP_FALLBACK_MS),
   };
   win.webContents.send('xeni:layout', { ...view, settle, id, swap: true, resize });
 }
@@ -270,6 +284,12 @@ function commitPendingLayout(id) {
   win.webContents.send('xeni:bounds-applied', committedId);
   onCommit?.();
   updateHitTest();
+}
+
+function cancelPendingLayout() {
+  if (!pendingLayout) return;
+  clearTimeout(pendingLayout.timer);
+  pendingLayout = null;
 }
 
 ipcMain.on('xeni:layout-ready', (event, id) => {
@@ -288,13 +308,14 @@ function reflow() {
 // --- Click-through follows the real cursor ------------------------------------------------
 // The window is clickable only while the cursor is over what Xeni actually shows (pill,
 // circle, open panel, open menu); everywhere else it is click-through with mouse moves
-// forwarded, so hover still works. Checked after every move/resize, when the renderer
-// reports the cursor arriving or its state changing, and every HIT_POLL_MS while the cursor
-// is over the window, the panel is open, the menu is open or a drag is running.
+// forwarded, so hover still works. Checked when the renderer reports the cursor arriving or
+// its state changing, and every HIT_POLL_MS only while the cursor is inside the window, a
+// button is held on Xeni, a drag is running, or for HIT_GRACE_MS after the window moved,
+// resized or changed layout. With the cursor outside the window there is no polling; the
+// next forwarded move over the window starts it again (also for an open or locked panel).
 
-function setClickable(value, reason) {
+function setClickable(value) {
   if (value === clickable) return;
-  debug(`click-through ${value ? 'OFF (clickable)' : 'ON'}: ${reason}`); // TEMP DEBUG
   clickable = value;
   if (value) {
     win.setIgnoreMouseEvents(false);
@@ -340,22 +361,23 @@ function overVisibleShape(x, y) {
 function updateHitTest() {
   if (!win || quitting) return;
   const { inside, x, y } = cursorInWindow();
-  if (drag) {
-    setClickable(true, 'drag in progress');
-  } else if (ui.pressed) {
-    setClickable(true, 'button pressed on Xeni');
-  } else if (!inside) {
-    setClickable(false, 'cursor outside window');
-  } else if (overVisibleShape(x, y)) {
-    setClickable(true, 'cursor over visible shape');
-  } else {
-    setClickable(false, 'cursor over transparent area');
-  }
-  if (drag || ui.pressed || ui.expanded || ui.menu || inside) {
-    if (!hitPoll) hitPoll = setInterval(updateHitTest, HIT_POLL_MS);
+  setClickable(Boolean(drag) || ui.pressed || (inside && overVisibleShape(x, y)));
+  if (drag || ui.pressed || inside || performance.now() < hitGraceUntil) {
+    startHitPolling();
   } else {
     stopHitPolling();
   }
+}
+
+function startHitPolling() {
+  if (!hitPoll && win && !quitting) hitPoll = setInterval(updateHitTest, HIT_POLL_MS);
+}
+
+// The window moved, resized or changed layout: it may now be under (or away from) a cursor
+// that isn't moving, so keep checking for a moment.
+function noteWindowChanged() {
+  hitGraceUntil = performance.now() + HIT_GRACE_MS;
+  startHitPolling();
 }
 
 function stopHitPolling() {
@@ -389,16 +411,26 @@ ipcMain.handle('xeni:cursor-over-panel', (event) => {
 // --- Keyboard focus on demand ---------------------------------------------------------------
 // The window is created non-focusable, so clicks never take focus from the user's app. The
 // renderer asks for the keyboard (context menu, fields marked data-needs-keyboard) and gives
-// it back when done; giving it back blurs, so Windows returns focus to the previous app.
+// it back when done. Right before taking focus, the window that had it is remembered (see
+// focus.js); giving it back focuses exactly that window again, and only if Xeni still has
+// focus. If the user already clicked another app, Xeni just becomes non-focusable again.
+// Never blur(): Windows would pick the next window in z-order, often not the previous app.
 
 ipcMain.on('xeni:keyboard', (event, wanted) => {
   if (!fromXeni(event) || typeof wanted !== 'boolean') return;
   if (wanted) {
+    if (!win.isFocused()) focus.rememberForeground(win.getNativeWindowHandle());
     win.setFocusable(true);
     win.focus();
-  } else if (win.isFocusable()) {
-    win.setFocusable(false);
-    win.blur();
+    return;
+  }
+  if (!win.isFocusable()) return;
+  const hadFocus = win.isFocused();
+  win.setFocusable(false);
+  if (hadFocus) {
+    focus.restoreForeground();
+  } else {
+    focus.forgetForeground();
   }
 });
 
@@ -505,10 +537,8 @@ function nearestEdge(wa, circle) {
 }
 
 ipcMain.on('xeni:drag-start', (event) => {
-  debug('drag-start received'); // TEMP DEBUG
   if (!fromXeni(event)) return;
   if (drag || quitting) {
-    debug(`drag-start REJECTED: ${drag ? 'a drag is already running' : 'quitting'}`); // TEMP DEBUG
     // Rejected: hand the current layout back so the renderer doesn't stay a lone circle.
     win.webContents.send('xeni:layout', { ...view, settle: null, id: ++layoutSeq, swap: false, rejected: true });
     return;
@@ -518,7 +548,6 @@ ipcMain.on('xeni:drag-start', (event) => {
   const layout = dragLayout(screen.getCursorScreenPoint());
   circleInWindow = layout.circleInWindow;
   drag = { ...layout.bounds };
-  debug('drag-start accepted'); // TEMP DEBUG
   updateHitTest(); // clickable for the whole drag, starting now
   applyLayout(layout);
 });
@@ -535,7 +564,6 @@ ipcMain.on('xeni:drag-move', (event) => {
 });
 
 ipcMain.on('xeni:drag-end', (event) => {
-  debug(`drag-end received (drag ${drag ? 'running' : 'not running'})`); // TEMP DEBUG
   if (!fromXeni(event) || !drag) return;
   commitPendingLayout(); // a very short flick can end before the drag window is in place
   const dropped = { x: drag.x + circleInWindow.x, y: drag.y + circleInWindow.y };
@@ -597,13 +625,19 @@ ipcMain.on('xeni:go-home', (event) => {
 const isSize = (s) => s !== null && typeof s === 'object' && allFinite(s.width, s.height) && s.width > 0 && s.height > 0;
 
 ipcMain.on('xeni:menu-space', (event, size) => {
-  if (!fromXeni(event) || !isSize(size) || view.edge !== 'bottom' || view.menuSpace || drag || tween) return;
+  if (!fromXeni(event) || !isSize(size) || drag || tween) return;
+  // A just-closed menu may still be shrinking the window back: finish that first, so the
+  // bounds read below match the current layout.
+  commitPendingLayout();
+  if (view.edge !== 'bottom' || view.menuSpace) return;
   const b = win.getBounds();
   const circle = { x: b.x + view.panelLeft + view.cx, y: b.y + view.panelTop + view.cy };
   const wa = displayNearest(circle).workArea;
-  const width = Math.max(b.width, toInt(size.width) + 2 * MENU_MARGIN);
+  const menuW = Math.min(toInt(size.width), wa.width - 2 * MENU_MARGIN);
+  const menuH = Math.min(toInt(size.height), wa.height - 2 * R - MENU_GAP - 2 * MENU_MARGIN);
+  const width = Math.max(b.width, menuW + 2 * MENU_MARGIN);
   const x = clamp(circle.x - width / 2, wa.x, wa.x + wa.width - width);
-  const top = Math.max(wa.y, circle.y - R - MENU_GAP - toInt(size.height) - MENU_MARGIN);
+  const top = Math.max(wa.y, circle.y - R - MENU_GAP - menuH - MENU_MARGIN);
   const bottom = b.y + b.height;
   const bounds = { x: toInt(x), y: toInt(top), width: toInt(width), height: toInt(bottom - top) };
   const cx = circle.x - bounds.x;
@@ -676,12 +710,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.setAlwaysOnTop(true, 'screen-saver');
-  setClickable(false, 'startup');
-  // TEMP DEBUG: surface the renderer's [xeni-debug] console lines in this terminal.
-  win.webContents.on('console-message', (event, level, message) => {
-    const text = typeof message === 'string' ? message : event.message;
-    if (typeof text === 'string' && text.startsWith('[xeni-debug]')) console.log(text);
-  });
+  setClickable(false);
   // Fallback in case the renderer never reports ready.
   win.once('ready-to-show', () => setTimeout(show, 500));
   win.on('closed', () => {

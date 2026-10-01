@@ -349,15 +349,19 @@ stage.addEventListener('animationend', (event) => {
 });
 
 // Resize handshake with main (see applyLayout in main). While the window changes size the
-// content is hidden, so no frame can show the page laid out for the wrong bounds. The
-// fallback is longer than main's, so normally content only reappears after main confirms.
-const SWAP_FALLBACK_MS = 160;
+// content is hidden, so no frame can show the page laid out for the wrong bounds. This
+// fallback is longer than main's (MAIN_SWAP_FALLBACK_MS, 80), so normally content only
+// reappears after main has confirmed the resize.
+const RENDERER_SWAP_FALLBACK_MS = 160;
 let swap = null; // { id, next, boundsApplied, resized, timer }
 
 function handleLayout(next) {
   if (!next) return;
   if (next.rejected) abortDrag();
   if (!next.swap) {
+    // Replaces any resize still in progress (main dropped it too): no settle animation for it.
+    dropSwap();
+    document.documentElement.classList.remove('swapping');
     applyLayout(next);
     runSettle(next);
     return;
@@ -370,7 +374,7 @@ function handleLayout(next) {
     next,
     boundsApplied: false,
     resized: !next.resize, // a move without a resize fires no resize event
-    timer: setTimeout(finishSwap, SWAP_FALLBACK_MS),
+    timer: setTimeout(finishSwap, RENDERER_SWAP_FALLBACK_MS),
   };
   afterFrame(() => {
     if (swap?.id === next.id) window.xeni.layoutReady(next.id);
@@ -453,9 +457,6 @@ window.xeni.getLayout().then((initial) => {
 
 const DRAG_THRESHOLD_PX = 5;
 
-// TEMP DEBUG: drag tracing, forwarded to the terminal by main. Remove once confirmed fixed.
-const debug = (...args) => console.log('[xeni-debug]', ...args);
-
 let dragState = null; // { pointerId, button, startX, startY, onMascot, active }
 
 function within(rect, event) {
@@ -481,13 +482,9 @@ document.body.addEventListener('pointerdown', (event) => {
     if (!menu.contains(event.target)) closeMenu();
     return;
   }
-  if (dragState || settling) {
-    debug(`pointerdown ignored: ${dragState ? 'press already active' : 'settling'}`); // TEMP DEBUG
-    return;
-  }
+  if (dragState || settling) return;
   const pressedOnMascot = onMascot(event);
   const canStart = (event.button === 0 && pressedOnMascot) || (event.button === 2 && onShape(event));
-  debug(`pointerdown button=${event.button} onMascot=${pressedOnMascot} onShape=${onShape(event)} canStart=${canStart}`); // TEMP DEBUG
   if (!canStart) return;
   dragState = {
     pointerId: event.pointerId,
@@ -497,8 +494,15 @@ document.body.addEventListener('pointerdown', (event) => {
     onMascot: pressedOnMascot,
     active: false,
   };
-  // Capture so moves and the release keep arriving even outside the window.
-  document.body.setPointerCapture(event.pointerId);
+  // Capture so moves and the release keep arriving even outside the window. If that fails,
+  // forget the press at once (and tell main), so it can't block later presses.
+  try {
+    document.body.setPointerCapture(event.pointerId);
+  } catch {
+    dragState = null;
+    reportUiState();
+    return;
+  }
   reportUiState(); // pressed: stay clickable until the release
 });
 
@@ -509,16 +513,12 @@ document.body.addEventListener('pointermove', (event) => {
     return;
   }
   const moved = Math.hypot(event.clientX - dragState.startX, event.clientY - dragState.startY);
-  if (moved > DRAG_THRESHOLD_PX) {
-    debug(`drag threshold passed (${moved.toFixed(1)}px)`); // TEMP DEBUG
-    startDrag(event);
-  }
+  if (moved > DRAG_THRESHOLD_PX) startDrag(event);
 });
 
 function endPointer(event) {
   if (!dragState || event.pointerId !== dragState.pointerId) return;
   const { active, button, onMascot: pressedOnMascot } = dragState;
-  debug(`${event.type} (drag ${active ? 'active' : 'not started'})`); // TEMP DEBUG
   dragState = null;
   reportUiState(); // released
   if (active) {
@@ -558,7 +558,6 @@ function startDrag(event) {
   });
   stage.classList.add('dragging'); // lift + stronger glow: the only transitions during a drag
   window.xeni.dragStart();
-  debug('drag-start sent'); // TEMP DEBUG
   reportUiState();
 }
 
@@ -575,7 +574,6 @@ function abortDrag() {
   if (dragState && document.body.hasPointerCapture(dragState.pointerId)) {
     document.body.releasePointerCapture(dragState.pointerId);
   }
-  debug('drag aborted: main rejected the start'); // TEMP DEBUG
   dragState = null;
   stage.classList.remove('dragging');
   settling = false;

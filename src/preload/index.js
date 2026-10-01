@@ -3,7 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 // Sandboxed preload: only 'electron' can be required here. Every call is a narrow wrapper;
 // ipcRenderer itself is never exposed.
 contextBridge.exposeInMainWorld('xeni', {
-  // What Xeni shows, for main's click-through check: { expanded, menu: rect | null }.
+  // State for main's click-through check: { expanded: boolean, menu: { x, y, width, height }
+  // (window px) | null, pressed: boolean (a button held on Xeni, so the window must stay
+  // clickable until it is released) }.
   uiState: (state) => ipcRenderer.send('xeni:ui-state', state),
   // The cursor moved over the window (forwarded move): main re-checks click-through.
   pointerIn: () => ipcRenderer.send('xeni:pointer-in'),
