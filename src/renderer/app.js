@@ -169,14 +169,17 @@ function isBottomDocked() {
   return isCircle() && stage.dataset.edge === 'bottom';
 }
 
+// The pending collapse is part of the state main gates its raises on (see reportUiState).
 function cancelCollapse() {
   clearTimeout(collapseTimer);
   collapseTimer = null;
+  reportUiState();
 }
 
 function scheduleCollapse() {
   cancelCollapse();
   collapseTimer = setTimeout(collapse, COLLAPSE_DELAY_MS);
+  reportUiState();
 }
 
 function expand() {
@@ -186,7 +189,7 @@ function expand() {
   if (isExpanded()) return;
   onMascotStateChange(true);
   markShapeAnimating();
-  rdiag(`expand animation start (${isCircle() ? 'circle' : 'notch'})`); // TEMP DIAG
+  startShapeAnimation('expand');
   stage.classList.add('expanded');
   reportUiState();
   shelfPanelShown(); // shelf.js: re-check stored files and lay the dots out for this panel
@@ -198,17 +201,51 @@ function collapse() {
   releaseFieldFocus();
   onMascotStateChange(false);
   markShapeAnimating();
-  rdiag(`collapse animation start (${isCircle() ? 'circle' : 'notch'})`); // TEMP DIAG
+  startShapeAnimation('collapse');
   stage.classList.remove('expanded');
   reportUiState();
 }
 
-// TEMP DIAG: the end of the shape's expand/collapse animation (the notch body piece, or the
-// docked panel's horizontal bar).
+// The expand/collapse animation in progress, reported to main (it raises Xeni only while idle).
+// It ends when the shape's transform transition ends (the notch body piece, or the docked
+// panel's horizontal bar), or after SHAPE_ANIM_MAX_MS at the latest, so a lost transitionend
+// can't block raises for good. With reduced motion the shape changes instantly: not tracked.
+const SHAPE_ANIM_MAX_MS = 3000;
+const SHAPE_ANIM_STALL_MS = 700; // TEMP DIAG
+let shapeAnimation = null; // { name, startedAt, maxTimer, stallTimer }
+
+function startShapeAnimation(name) {
+  endShapeAnimation(null);
+  if (reducedMotion.matches) return;
+  const startedAt = performance.now();
+  shapeAnimation = {
+    name,
+    startedAt,
+    maxTimer: setTimeout(() => endShapeAnimation('timed out'), SHAPE_ANIM_MAX_MS),
+    // TEMP DIAG: an animation that hasn't ended by now is stalled.
+    stallTimer: setTimeout(() => {
+      window.xeni.diag(`[xeni-diag] animation stalled: ${name} ${Math.round(performance.now() - startedAt)}`);
+    }, SHAPE_ANIM_STALL_MS),
+  };
+  rdiag(`${name} animation start (${isCircle() ? 'circle' : 'notch'})`); // TEMP DIAG
+  reportUiState();
+}
+
+// reason: what ended it, for the log; null when a newer animation replaces it.
+function endShapeAnimation(reason) {
+  if (!shapeAnimation) return;
+  const { name, startedAt, maxTimer, stallTimer } = shapeAnimation;
+  clearTimeout(maxTimer);
+  clearTimeout(stallTimer);
+  shapeAnimation = null;
+  if (reason) rdiag(`${name} animation end (${reason}, ${Math.round(performance.now() - startedAt)} ms)`); // TEMP DIAG
+  reportUiState();
+}
+
 for (const piece of [document.getElementById('body'), document.querySelector('.dock-h')]) {
   piece.addEventListener('transitionend', (event) => {
     if (event.target !== piece || event.propertyName !== 'transform') return;
-    rdiag(`${isExpanded() ? 'expand' : 'collapse'} animation end (${piece.id || 'dock-h'})`);
+    endShapeAnimation(piece.id || 'dock-h');
   });
 }
 
@@ -269,6 +306,8 @@ function reportUiState() {
     menu: open ? { x: menu.offsetLeft, y: menu.offsetTop, width: menu.offsetWidth, height: menu.offsetHeight } : null,
     pressed: dragState !== null || shelfPanning(),
     dragOut: shelfDraggingOut(),
+    animating: shapeAnimation !== null,
+    collapsePending: collapseTimer !== null,
   };
   const key = JSON.stringify(state);
   if (key === reportedState) return;

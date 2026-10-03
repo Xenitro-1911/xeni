@@ -56,7 +56,9 @@ let drag = null; // { x, y, width, height }: the drag window's current bounds
 let tween = null;
 let layoutSeq = 0;
 let pendingLayout = null; // a resize waiting for the renderer: { id, bounds, timer, onCommit, onCancel }
-let ui = { expanded: false, menu: null, pressed: false, dragOut: false }; // reported by the renderer
+// Reported by the renderer. animating: an expand/collapse animation is running;
+// collapsePending: the panel's collapse timer is waiting.
+let ui = { expanded: false, menu: null, pressed: false, dragOut: false, animating: false, collapsePending: false };
 let clickable = null;
 let hitPoll = null;
 let hitGraceUntil = 0;
@@ -471,7 +473,15 @@ ipcMain.on('xeni:ui-state', (event, state) => {
   if (!fromXeni(event) || state === null || typeof state !== 'object') return;
   if (typeof state.expanded !== 'boolean' || typeof state.pressed !== 'boolean') return;
   if (typeof state.dragOut !== 'boolean' || (state.menu !== null && !isRect(state.menu))) return;
-  ui = { expanded: state.expanded, menu: state.menu, pressed: state.pressed, dragOut: state.dragOut };
+  if (typeof state.animating !== 'boolean' || typeof state.collapsePending !== 'boolean') return;
+  ui = {
+    expanded: state.expanded,
+    menu: state.menu,
+    pressed: state.pressed,
+    dragOut: state.dragOut,
+    animating: state.animating,
+    collapsePending: state.collapsePending,
+  };
   updateHitTest();
 });
 
@@ -868,17 +878,41 @@ function raiseIfCovered() {
 }
 
 // ontop.js found real windows above Xeni: raise it (moveTop only, never focusing it).
-function raiseXeni(count) {
-  if (!win || win.isDestroyed()) return;
+// Xeni may only be raised (or have its topmost/click-through state re-applied) while idle: not
+// expanded, no expand/collapse animation, no collapse pending, and the cursor not over its
+// window. Reordering it mid-animation was seen to stall the collapse for ~2 s. Callers simply
+// skip when busy; ontop.js retries on its next check.
+let diagLastSkipLog = 0; // TEMP DIAG
+
+function isXeniIdle() {
+  if (!win || win.isDestroyed()) return false;
+  const reason = ui.expanded ? 'expanded'
+    : ui.animating ? 'animating'
+    : ui.collapsePending ? 'collapse-pending'
+    : cursorInWindow().inside ? 'cursor-over'
+    : null;
+  if (reason === null) return true;
+  const now = performance.now();
+  if (now - diagLastSkipLog >= 1000) { // TEMP DIAG: at most once per second
+    diagLastSkipLog = now;
+    diag(`raise skipped: not idle (${reason})`);
+  }
+  return false;
+}
+
+// covering: TEMP DIAG description of the nearest window above Xeni.
+function raiseXeni(count, covering) {
+  if (!isXeniIdle()) return;
   win.moveTop();
   reapplyClickThrough();
-  diag(`raised Xeni (${count} window(s) above)`);
+  if (!win.webContents.isDestroyed()) win.webContents.invalidate(); // repaint after the raise
+  diag(`raised Xeni (${count} window(s) above; nearest: ${covering})`);
 }
 
 let restoringTopmost = false;
 
 function restoreTopmost() {
-  if (!win || win.isDestroyed() || restoringTopmost) return;
+  if (!win || win.isDestroyed() || restoringTopmost || !isXeniIdle()) return; // retried in 2 s
   restoringTopmost = true;
   try {
     win.setAlwaysOnTop(true, 'screen-saver');
@@ -894,7 +928,7 @@ function restoreTopmost() {
 // hover-to-expand depends on, in case Windows has silently dropped it (see below). Both calls
 // run back to back, so no click can land in between.
 function reapplyClickThrough() {
-  if (!win || win.isDestroyed() || clickable === null) return;
+  if (!win || win.isDestroyed() || clickable === null || !isXeniIdle()) return;
   ignoreMouseEvents(false, null, 'reapplyClickThrough');
   if (!clickable) ignoreMouseEvents(true, { forward: true }, 'reapplyClickThrough');
 }
@@ -906,7 +940,7 @@ let topmostCheck = null;
 function startTopmostCheck() {
   if (!win) return;
   topmostCheck = require('./ontop');
-  topmostCheck.start(win, { onLost: restoreTopmost, onRaise: raiseXeni });
+  topmostCheck.start(win, { onLost: restoreTopmost, onRaise: raiseXeni, isIdle: isXeniIdle });
 }
 
 // --- Window ------------------------------------------------------------------------------

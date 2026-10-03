@@ -5,7 +5,9 @@
 // 2. Every ABOVE_MS (and on demand, checkAboveNow), look for real windows above Xeni. If there
 //    are any, main raises Xeni (onRaise: moveTop only, never focusing it), at most once per
 //    RAISE_MIN_INTERVAL_MS. This also catches a window that grows over Xeni without becoming
-//    the foreground (e.g. an app being maximized).
+//    the foreground (e.g. an app being maximized). Nothing happens unless main says Xeni is
+//    idle (isIdle): not expanded, not animating, no collapse pending, cursor not over it. The
+//    next check retries, so a covered Xeni is raised as soon as it goes idle.
 // 3. If the same window is still above Xeni on the next two checks after a raise, the raise
 //    didn't work for it: log it, try SetWindowPos(HWND_TOPMOST) on Xeni's own window once, log
 //    the result, and leave that window alone until it is no longer above Xeni.
@@ -19,8 +21,9 @@
 //           GetWindowRect, SetWindowPos (Xeni's own window only, never activating it)
 //   dwmapi  DwmGetWindowAttribute (DWMWA_CLOAKED)
 // For other apps' windows only their style, visibility, cloaked state and rectangle are read,
-// plus (TEMP DIAG) the class name and title of a window a raise failed against, for the one
-// "raise ineffective" log line. If koffi or user32 is unavailable, nothing runs.
+// plus (TEMP DIAG) the class name and title of the window a raise is for (the "raised Xeni"
+// line) or failed against (the "raise ineffective" line). If koffi or user32 is unavailable,
+// nothing runs.
 
 const CHECK_MS = 2000;
 const ABOVE_MS = 500;
@@ -151,22 +154,28 @@ function readText(fn, hwnd) {
   return length > 0 ? buffer.toString('utf16le', 0, length * 2) : '';
 }
 
-function logIneffective(hwnd) {
+function describeWindow(hwnd) {
   try {
     const className = readText(user32.GetClassNameW, hwnd);
     const title = readText(user32.GetWindowTextW, hwnd).slice(0, DIAG_TITLE_CHARS);
-    diag(`raise ineffective: class=${JSON.stringify(className)} title=${JSON.stringify(title)} rect=${rectText(windowRect(hwnd))}`);
+    return `class=${JSON.stringify(className)} title=${JSON.stringify(title)}`;
   } catch {
-    diag('raise ineffective: (window details unreadable)');
+    return '(window details unreadable)';
   }
+}
+
+function logIneffective(hwnd) {
+  diag(`raise ineffective: ${describeWindow(hwnd)} rect=${rectText(windowRect(hwnd))}`);
 }
 
 // --- Polls ---------------------------------------------------------------------------------------
 
 // win: Xeni's BrowserWindow.
 // onLost: called when its topmost style is missing (2 s check, or checkNow()).
-// onRaise(count): called when real windows are above Xeni; main raises it (moveTop).
-function start(win, { onLost, onRaise }) {
+// onRaise(count, covering): called when real windows are above Xeni; main raises it (moveTop).
+//   covering: TEMP DIAG description of the nearest one.
+// isIdle(): whether Xeni may be raised now (main logs why not).
+function start(win, { onLost, onRaise, isIdle }) {
   if (checkTimer || !user32) return;
   ownHwnd = handleValue(win.getNativeWindowHandle());
 
@@ -192,7 +201,7 @@ function start(win, { onLost, onRaise }) {
   let lastRaiseAt = -Infinity;
 
   checkAbove = () => {
-    if (win.isDestroyed()) return;
+    if (win.isDestroyed() || !isIdle()) return; // busy: the next check retries
     const above = windowsAboveHandles();
     const aboveKeys = new Set(above.map(String));
     for (const key of [...checksSinceRaise.keys()]) if (!aboveKeys.has(key)) checksSinceRaise.delete(key);
@@ -222,7 +231,7 @@ function start(win, { onLost, onRaise }) {
     const now = performance.now();
     if (now - lastRaiseAt < RAISE_MIN_INTERVAL_MS) return;
     lastRaiseAt = now;
-    onRaise(toRaiseFor.length);
+    onRaise(toRaiseFor.length, describeWindow(toRaiseFor[0]));
     for (const hwnd of toRaiseFor) {
       const key = String(hwnd);
       if (!checksSinceRaise.has(key)) checksSinceRaise.set(key, 0);
