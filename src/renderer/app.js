@@ -361,19 +361,6 @@ window.xeni.onPointerAway(() => {
   pointerReported = false;
 });
 
-// TEMP DIAG: report the first real mouseenter/mousemove after main made the window interactive.
-let diagArmed = false;
-window.xeni.onDiagArmed((armed) => {
-  diagArmed = armed;
-});
-for (const type of ['mouseover', 'mousemove']) {
-  document.addEventListener(type, () => {
-    if (!diagArmed) return;
-    diagArmed = false;
-    window.xeni.diagInput(type === 'mouseover' ? 'mouseenter' : 'mousemove');
-  }, true);
-}
-
 // --- Keyboard focus on demand -------------------------------------------------------------
 // The window never takes focus on a click. The context menu and any element marked
 // data-needs-keyboard ask for it; it is given back (and focus returns to the previous app)

@@ -6,9 +6,6 @@ const shelf = require('./shelf');
 const media = require('./media');
 const { describeError } = require('./errors');
 
-// TEMP DIAG: elevated-window investigation. No window titles, class names, file names or media.
-const diag = (...args) => console.log('[xeni-diag]', new Date().toISOString(), ...args);
-
 // A failure somewhere must not take Xeni down: log it (without paths) and keep running. The
 // media helper is killed on an uncaught exception (it restarts per its own rules) and whenever
 // this process exits.
@@ -448,8 +445,6 @@ function runPendingReflow() {
 function setClickable(value) {
   if (value === clickable) return;
   clickable = value;
-  diag(`setIgnoreMouseEvents(${!value})`); // TEMP DIAG
-  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('xeni:diag-armed', value); // TEMP DIAG
   if (value) {
     win.setIgnoreMouseEvents(false);
   } else {
@@ -565,40 +560,34 @@ function rearmCursorAway() {
   startCursorAwayTimer();
 }
 
-// reason: TEMP DIAG, what asked for this check ('check' = main's cursor watch, 'pointerIn' =
-// the renderer, from a forwarded move).
-function updateHitTest(reason = 'state') {
+function updateHitTest() {
   if (!win || quitting) return;
   const { inside, x, y } = cursorInWindow();
   const over = inside && overVisibleShape(x, y);
   setClickable(forcedClickable() || over);
   trackCursorAway(!over);
   if (forcedClickable() || inside || performance.now() < hitGraceUntil) {
-    startHitPolling(reason);
+    startHitPolling();
   } else {
     stopHitPolling();
   }
 }
 
-function startHitPolling(reason = 'state') {
-  if (!hitPoll && win && !quitting) {
-    diag(`hit poll started (${reason})`); // TEMP DIAG
-    hitPoll = setInterval(updateHitTest, HIT_POLL_MS);
-  }
+function startHitPolling() {
+  if (!hitPoll && win && !quitting) hitPoll = setInterval(updateHitTest, HIT_POLL_MS);
 }
 
 // The window moved, resized or changed layout: it may now be under (or away from) a cursor
 // that isn't moving, so keep checking for a moment.
 function noteWindowChanged() {
   hitGraceUntil = performance.now() + HIT_GRACE_MS;
-  startHitPolling('window change');
+  startHitPolling();
 }
 
 function stopHitPolling() {
   if (!hitPoll) return;
   clearInterval(hitPoll);
   hitPoll = null;
-  diag('hit poll stopped (cursor left the window)'); // TEMP DIAG
   // The renderer reports the cursor again on its next forwarded mouse move (and main's cursor
   // watch notices it too).
   if (win && !quitting) win.webContents.send('xeni:pointer-away');
@@ -621,7 +610,6 @@ const CURSOR_SHAPE_MARGIN = 6;
 const systemPaused = { suspended: false, locked: false };
 let cursorWatchTimer = null;
 let cursorWatchLast = null; // { x, y } at the last check
-let cursorWatchOver = null; // TEMP DIAG: the last "near" answer, logged on change
 
 function startCursorWatch() {
   scheduleCursorWatch(CURSOR_WATCH_MS);
@@ -649,11 +637,7 @@ function cursorWatchTick() {
       cursorWatchLast = cursor;
       if (moved || !hitPoll) {
         const over = overVisibleShape(cursor.x - b.x, cursor.y - b.y, CURSOR_SHAPE_MARGIN);
-        if (over !== cursorWatchOver) {
-          cursorWatchOver = over;
-          diag(`cursor near Xeni: ${over ? 'yes' : 'no'}`); // TEMP DIAG
-        }
-        if (over && !hitPoll) updateHitTest('check');
+        if (over && !hitPoll) updateHitTest();
       }
     }
   } catch {
@@ -691,12 +675,7 @@ ipcMain.on('xeni:ui-state', (event, state) => {
 });
 
 ipcMain.on('xeni:pointer-in', (event) => {
-  if (fromXeni(event)) updateHitTest('pointerIn');
-});
-
-// TEMP DIAG: the first real mouse event the page received after the window became interactive.
-ipcMain.on('xeni:diag-input', (event, type) => {
-  if (fromXeni(event) && typeof type === 'string') diag(`page received ${type.slice(0, 20)} after becoming interactive`);
+  if (fromXeni(event)) updateHitTest();
 });
 
 ipcMain.handle('xeni:cursor-over-panel', (event) => {
@@ -1053,7 +1032,6 @@ function cancelDropGrace() {
 function setLeftButton(down) {
   if (down === leftButtonDown) return;
   leftButtonDown = down;
-  diag(`left button ${down ? 'down' : 'up'}`); // TEMP DIAG
   if (win && !quitting) win.webContents.send('xeni:left-button', down);
 }
 

@@ -73,6 +73,14 @@ An optional `"id"` is echoed back.
 `ok` is the player's own answer (Windows' `Try...Async` result). Other errors: `unknown cmd`,
 `timeout` (the player didn't answer within 3 s), `player error`.
 
+### stdout: fatal (then the helper exits)
+
+    {"type":"fatal","error":"TypeLoadException"}
+
+Printed once, right at start, when the Windows media session API can't be used (for example
+Windows older than 10 1809); `error` is the exception's type name. The helper then exits with
+code 1. Xeni treats that exit like a crash (it retries, then turns media off for the run).
+
 ## Behaviour
 
 - Event-driven only: `CurrentSessionChanged`, `SessionsChanged`, and on the current session

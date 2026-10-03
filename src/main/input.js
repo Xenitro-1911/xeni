@@ -1,13 +1,15 @@
-// Watches the left mouse button for the shelf: while it is held near Xeni (an item being
-// dragged in or out), main keeps the window able to receive the drag, and when it is released
-// main finishes a drag-out. Other code listens for 'hold' (every poll while the button is
-// down) and 'release' (once, when it comes back up).
+// Watches the left mouse button, for drag-and-drop only: while it is held near Xeni (an item
+// being dragged in or out), main keeps the window able to receive the drag (drop hover, the
+// mascot's eating, the hover guard), and when it is released main finishes a drag-out. Other
+// code listens for 'hold' (every poll while the button is down) and 'release' (once, when it
+// comes back up). Hover, clicks, moving Xeni and the menu don't depend on it.
 //
 // Uses koffi to call exactly one user32.dll function, and nothing else:
 //   GetAsyncKeyState(VK_LBUTTON)  whether the left mouse button is down right now
 // It only reads that one button's state. It never reads other keys, never hooks or changes
-// input, and never touches any window. The cursor position comes from Electron
-// (screen.getCursorScreenPoint), read by main only while the button is held.
+// input, and never touches any window. It reads nothing about the cursor: main reads the
+// cursor position itself (screen.getCursorScreenPoint), in its cursor watch and hit poll.
+// While an elevated window is active, Windows reports the button as up to Xeni.
 // If koffi or user32 is unavailable, nothing is polled and the button reads as up.
 
 const { EventEmitter } = require('events');
