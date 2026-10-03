@@ -2,12 +2,11 @@
 //
 // 1. Safety net: every CHECK_MS, read Xeni's own window style and report when Windows has
 //    dropped its topmost flag (onLost); only then does main call setAlwaysOnTop again.
-// 2. Every ABOVE_MS (and on demand, checkAboveNow), look for real windows above Xeni. If there
-//    are any, main raises Xeni (onRaise: moveTop only, never focusing it), at most once per
-//    RAISE_MIN_INTERVAL_MS. This also catches a window that grows over Xeni without becoming
-//    the foreground (e.g. an app being maximized). Nothing happens unless main says Xeni is
-//    idle (isIdle): not expanded, not animating, no collapse pending, cursor not over it. The
-//    next check retries, so a covered Xeni is raised as soon as it goes idle.
+// 2. Look for real windows above Xeni: right away when the foreground window changes (read
+//    every FOREGROUND_MS, one cheap call), and every ABOVE_MS regardless (a window can grow over
+//    Xeni without becoming the foreground, e.g. an app being maximized). If there are any, main
+//    raises Xeni (onRaise: moveTop only, never focusing it), at most once per
+//    RAISE_MIN_INTERVAL_MS, whatever Xeni is doing (expanded, animating, hovered).
 // 3. If the same window is still above Xeni on the next two checks after a raise, the raise
 //    didn't work for it: log it, try SetWindowPos(HWND_TOPMOST) on Xeni's own window once, log
 //    the result, and leave that window alone until it is no longer above Xeni.
@@ -17,17 +16,19 @@
 // windows (Start, Search, input experience), which are topmost or cloaked.
 //
 // Calls (the only window ever changed is Xeni's own):
-//   user32  GetWindowLongW (window style), GetWindow (GW_HWNDPREV), IsWindowVisible, IsIconic,
-//           GetWindowRect, SetWindowPos (Xeni's own window only, never activating it)
+//   user32  GetWindowLongW (window style), GetForegroundWindow, GetWindow (GW_HWNDPREV),
+//           IsWindowVisible, IsIconic, GetWindowRect, SetWindowPos (Xeni's own window only,
+//           never activating it)
 //   dwmapi  DwmGetWindowAttribute (DWMWA_CLOAKED)
 // For other apps' windows only their style, visibility, cloaked state and rectangle are read,
-// plus (TEMP DIAG) the class name and title of the window a raise is for (the "raised Xeni"
-// line) or failed against (the "raise ineffective" line). If koffi or user32 is unavailable,
-// nothing runs.
+// plus (TEMP DIAG) the class name and title of windows named in the [xeni-diag] lines (the
+// window a raise is for or failed against, and the foreground window in a stall report).
+// If koffi or user32 is unavailable, nothing runs.
 
 const CHECK_MS = 2000;
 const ABOVE_MS = 500;
-const RAISE_MIN_INTERVAL_MS = 1000;
+const FOREGROUND_MS = 100;
+const RAISE_MIN_INTERVAL_MS = 300;
 const INEFFECTIVE_AFTER_CHECKS = 2;
 const GWL_EXSTYLE = -20;
 const WS_EX_TOPMOST = 0x8;
@@ -41,6 +42,7 @@ const ABOVE_WALK_LIMIT = 1000; // windows inspected per check, at most
 const ABOVE_MAX_ENTRIES = 15; // windows above Xeni collected per check, at most
 const DIAG_TEXT_BUFFER_CHARS = 256; // TEMP DIAG
 const DIAG_TITLE_CHARS = 60; // TEMP DIAG
+const DIAG_COVERED_LOG_MS = 1000; // TEMP DIAG
 
 let user32 = null;
 let getCloaked = null;
@@ -53,13 +55,14 @@ try {
     const RECT = koffi.struct('XeniOnTopRect', { left: 'int', top: 'int', right: 'int', bottom: 'int' });
     user32 = {
       GetWindowLongW: lib.func('__stdcall', 'GetWindowLongW', 'int', ['void *', 'int']),
+      GetForegroundWindow: lib.func('__stdcall', 'GetForegroundWindow', 'void *', []),
       GetWindow: lib.func('__stdcall', 'GetWindow', 'void *', ['void *', 'uint']),
       IsWindowVisible: lib.func('__stdcall', 'IsWindowVisible', 'int', ['void *']),
       IsIconic: lib.func('__stdcall', 'IsIconic', 'int', ['void *']),
       GetWindowRect: lib.func('__stdcall', 'GetWindowRect', 'int', ['void *', koffi.out(koffi.pointer(RECT))]),
       // Xeni's own window only. hWndInsertAfter is a pseudo-handle (HWND_TOPMOST = -1).
       SetWindowPos: lib.func('__stdcall', 'SetWindowPos', 'int', ['void *', 'intptr_t', 'int', 'int', 'int', 'int', 'uint']),
-      // TEMP DIAG: only for the "raise ineffective" log line.
+      // TEMP DIAG: only for naming windows in [xeni-diag] lines.
       GetClassNameW: lib.func('__stdcall', 'GetClassNameW', 'int', ['void *', '_Out_ uint16_t *', 'int']),
       GetWindowTextW: lib.func('__stdcall', 'GetWindowTextW', 'int', ['void *', '_Out_ uint16_t *', 'int']),
     };
@@ -82,6 +85,7 @@ try {
 
 let checkTimer = null;
 let aboveTimer = null;
+let foregroundTimer = null;
 let ownHwnd = null;
 let checkTopmost = () => {};
 let checkAbove = () => {};
@@ -100,10 +104,16 @@ function windowRect(hwnd) {
   return user32.GetWindowRect(hwnd, rect) ? rect : null;
 }
 
+function readForeground() {
+  const fg = user32.GetForegroundWindow();
+  return fg ? BigInt(fg) : null;
+}
+
 const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const rectText = (r) => (r ? `${r.left},${r.top} ${r.right - r.left}x${r.bottom - r.top}` : '?');
 
-// The real windows above Xeni (see the rules at the top), as BigInt handles. [] if unknown.
+// The real windows above Xeni (see the rules at the top), nearest first, as BigInt handles.
+// [] if unknown.
 function windowsAboveHandles() {
   if (!user32 || ownHwnd === null) return [];
   try {
@@ -133,6 +143,7 @@ function windowsAbove() {
 const diag = (...args) => console.log('[xeni-diag]', new Date().toISOString(), ...args);
 
 let lastState = null;
+let lastCoveredLog = -Infinity;
 
 function logStateIfChanged(win, topmost, label) {
   const b = win.getBounds();
@@ -155,6 +166,7 @@ function readText(fn, hwnd) {
 }
 
 function describeWindow(hwnd) {
+  if (hwnd === null || hwnd === undefined) return '(none)';
   try {
     const className = readText(user32.GetClassNameW, hwnd);
     const title = readText(user32.GetWindowTextW, hwnd).slice(0, DIAG_TITLE_CHARS);
@@ -168,14 +180,33 @@ function logIneffective(hwnd) {
   diag(`raise ineffective: ${describeWindow(hwnd)} rect=${rectText(windowRect(hwnd))}`);
 }
 
+function logCovered(above) {
+  const now = performance.now();
+  if (now - lastCoveredLog < DIAG_COVERED_LOG_MS) return;
+  lastCoveredLog = now;
+  diag(`covered: ${above.length} window(s) above, nearest ${describeWindow(above[0])}`);
+}
+
+// For main's stall report: what is above Xeni and what is in the foreground right now.
+function diagContext() {
+  if (!user32 || ownHwnd === null) return { covered: 0, nearest: '(unavailable)', foreground: '(unavailable)' };
+  const above = windowsAboveHandles();
+  let foreground = null;
+  try {
+    foreground = readForeground();
+  } catch {
+    // Diagnostics only.
+  }
+  return { covered: above.length, nearest: describeWindow(above[0]), foreground: describeWindow(foreground) };
+}
+
 // --- Polls ---------------------------------------------------------------------------------------
 
 // win: Xeni's BrowserWindow.
 // onLost: called when its topmost style is missing (2 s check, or checkNow()).
 // onRaise(count, covering): called when real windows are above Xeni; main raises it (moveTop).
 //   covering: TEMP DIAG description of the nearest one.
-// isIdle(): whether Xeni may be raised now (main logs why not).
-function start(win, { onLost, onRaise, isIdle }) {
+function start(win, { onLost, onRaise }) {
   if (checkTimer || !user32) return;
   ownHwnd = handleValue(win.getNativeWindowHandle());
 
@@ -200,14 +231,17 @@ function start(win, { onLost, onRaise, isIdle }) {
   const gaveUp = new Set(); // handles a raise doesn't work against, until they leave
   let lastRaiseAt = -Infinity;
 
+  // The walk comes first; everything after is decided from what it found.
   checkAbove = () => {
-    if (win.isDestroyed() || !isIdle()) return; // busy: the next check retries
+    if (win.isDestroyed()) return;
     const above = windowsAboveHandles();
     const aboveKeys = new Set(above.map(String));
     for (const key of [...checksSinceRaise.keys()]) if (!aboveKeys.has(key)) checksSinceRaise.delete(key);
     for (const key of [...gaveUp]) if (!aboveKeys.has(key)) gaveUp.delete(key);
+    if (!above.length) return;
+    logCovered(above); // TEMP DIAG
 
-    // Raised for it twice-checked ago and still above: the raise isn't working for this one.
+    // Raised for it, and still above two checks later: the raise isn't working for this one.
     for (const hwnd of above) {
       const key = String(hwnd);
       if (!checksSinceRaise.has(key)) continue;
@@ -238,14 +272,28 @@ function start(win, { onLost, onRaise, isIdle }) {
     }
   };
 
+  let lastForeground = null;
   try {
     logStateIfChanged(win, isTopmost(ownHwnd), 'startup state'); // TEMP DIAG
+    lastForeground = readForeground();
   } catch {
     // Diagnostics only.
   }
 
   checkTimer = setInterval(checkTopmost, CHECK_MS);
   aboveTimer = setInterval(checkAbove, ABOVE_MS);
+  foregroundTimer = setInterval(() => {
+    if (win.isDestroyed()) return;
+    let fg;
+    try {
+      fg = readForeground();
+    } catch {
+      return;
+    }
+    if (fg === lastForeground) return;
+    lastForeground = fg;
+    checkAbove(); // another window came forward: check now, not on the next 500 ms tick
+  }, FOREGROUND_MS);
 }
 
 // Run the topmost style check now (e.g. Electron reported always-on-top turned off).
@@ -261,7 +309,8 @@ function checkAboveNow() {
 function stop() {
   clearInterval(checkTimer);
   clearInterval(aboveTimer);
-  checkTimer = aboveTimer = null;
+  clearInterval(foregroundTimer);
+  checkTimer = aboveTimer = foregroundTimer = null;
 }
 
-module.exports = { start, stop, checkNow, checkAboveNow, windowsAbove };
+module.exports = { start, stop, checkNow, checkAboveNow, windowsAbove, diagContext };

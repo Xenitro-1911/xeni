@@ -4,6 +4,17 @@ const path = require('path');
 const G = require('../shared/geometry');
 const shelf = require('./shelf');
 
+// Chromium stops rendering a window it calculates as covered by other windows (native window
+// occlusion). For an always-on-top, mostly transparent overlay that guess can be wrong and
+// stall Xeni's animations, so turn it off (merged into any existing disable-features value).
+// Must run before the app is ready.
+{
+  const existing = app.commandLine.getSwitchValue('disable-features');
+  const features = new Set(existing ? existing.split(',').filter(Boolean) : []);
+  features.add('CalculateNativeWinOcclusion');
+  app.commandLine.appendSwitch('disable-features', [...features].join(','));
+}
+
 const R = G.radius;
 
 // Notch: the panel hangs from the top edge, with overshoot headroom on the sides and below.
@@ -859,6 +870,23 @@ function finishShelfDragOut() {
 // TEMP DIAG: "Xeni goes behind other windows" investigation. Remove with every [xeni-diag] line.
 const diag = (...args) => console.log('[xeni-diag]', new Date().toISOString(), ...args);
 
+// Stall watchdog: the renderer reports an expand/collapse animation that hasn't ended 500 ms
+// after it started. Force a repaint; if it still hasn't ended 300 ms later, force another.
+const STALL_RECHECK_MS = 300;
+
+ipcMain.on('xeni:anim-stall', (event, name, elapsed) => {
+  if (!fromXeni(event) || typeof name !== 'string' || !Number.isFinite(elapsed) || !win || win.isDestroyed()) return;
+  win.webContents.invalidate();
+  // TEMP DIAG: what the window situation looks like during the stall.
+  const context = topmostCheck?.diagContext() ?? { covered: '?', nearest: '?', foreground: '?' };
+  diag(`stall context: ${name.slice(0, 20)} ${Math.round(elapsed)} ms, covered=${context.covered}, nearest=${context.nearest}, visible=${win.isVisible()}, foreground=${context.foreground}`);
+  setTimeout(() => {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed() || !ui.animating) return;
+    win.webContents.invalidate();
+    diag(`stall: still animating ${STALL_RECHECK_MS} ms later, repainted again`); // TEMP DIAG
+  }, STALL_RECHECK_MS);
+});
+
 // TEMP DIAG: the renderer's hover and expand/collapse lines, in this same log.
 ipcMain.on('xeni:diag', (event, text) => {
   if (fromXeni(event) && typeof text === 'string') diag(`renderer ${text.slice(0, 300)}`);
@@ -878,11 +906,20 @@ function raiseIfCovered() {
 }
 
 // ontop.js found real windows above Xeni: raise it (moveTop only, never focusing it).
-// Xeni may only be raised (or have its topmost/click-through state re-applied) while idle: not
-// expanded, no expand/collapse animation, no collapse pending, and the cursor not over its
-// window. Reordering it mid-animation was seen to stall the collapse for ~2 s. Callers simply
-// skip when busy; ontop.js retries on its next check.
+// The raise itself (moveTop) runs whatever Xeni is doing. Two things wait instead:
+//  - the click-through off/on toggle (reapplyClickThrough), while the cursor is over Xeni's
+//    window or an expand/collapse animation is running, because the toggle can produce a fake
+//    mouseleave in the page;
+//  - the topmost style re-apply (restoreTopmost), until Xeni is idle: not expanded, not
+//    animating, no collapse pending, cursor not over it. The 2 s safety net retries.
 let diagLastSkipLog = 0; // TEMP DIAG
+
+function logSkip(what, reason) {
+  const now = performance.now();
+  if (now - diagLastSkipLog < 1000) return; // TEMP DIAG: at most once per second
+  diagLastSkipLog = now;
+  diag(`${what} skipped: ${reason}`);
+}
 
 function isXeniIdle() {
   if (!win || win.isDestroyed()) return false;
@@ -892,17 +929,21 @@ function isXeniIdle() {
     : cursorInWindow().inside ? 'cursor-over'
     : null;
   if (reason === null) return true;
-  const now = performance.now();
-  if (now - diagLastSkipLog >= 1000) { // TEMP DIAG: at most once per second
-    diagLastSkipLog = now;
-    diag(`raise skipped: not idle (${reason})`);
-  }
+  logSkip('topmost re-apply', `not idle (${reason})`);
+  return false;
+}
+
+function canToggleClickThrough() {
+  if (!win || win.isDestroyed()) return false;
+  const reason = ui.animating ? 'animating' : cursorInWindow().inside ? 'cursor-over' : null;
+  if (reason === null) return true;
+  logSkip('click-through re-apply', reason);
   return false;
 }
 
 // covering: TEMP DIAG description of the nearest window above Xeni.
 function raiseXeni(count, covering) {
-  if (!isXeniIdle()) return;
+  if (!win || win.isDestroyed()) return;
   win.moveTop();
   reapplyClickThrough();
   if (!win.webContents.isDestroyed()) win.webContents.invalidate(); // repaint after the raise
@@ -928,7 +969,7 @@ function restoreTopmost() {
 // hover-to-expand depends on, in case Windows has silently dropped it (see below). Both calls
 // run back to back, so no click can land in between.
 function reapplyClickThrough() {
-  if (!win || win.isDestroyed() || clickable === null || !isXeniIdle()) return;
+  if (!win || win.isDestroyed() || clickable === null || !canToggleClickThrough()) return;
   ignoreMouseEvents(false, null, 'reapplyClickThrough');
   if (!clickable) ignoreMouseEvents(true, { forward: true }, 'reapplyClickThrough');
 }
@@ -940,7 +981,7 @@ let topmostCheck = null;
 function startTopmostCheck() {
   if (!win) return;
   topmostCheck = require('./ontop');
-  topmostCheck.start(win, { onLost: restoreTopmost, onRaise: raiseXeni, isIdle: isXeniIdle });
+  topmostCheck.start(win, { onLost: restoreTopmost, onRaise: raiseXeni });
 }
 
 // --- Window ------------------------------------------------------------------------------
@@ -1002,6 +1043,9 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Keep timers and animations running at full speed even when Chromium thinks the window
+      // is in the background or hidden.
+      backgroundThrottling: false,
     },
   });
 

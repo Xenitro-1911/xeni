@@ -53,6 +53,8 @@ contextBridge.exposeInMainWorld('xeni', {
   onShelf: (callback) => {
     ipcRenderer.on('xeni:shelf', (_event, items) => callback(items));
   },
+  // An expand/collapse animation still running 500 ms after it started (main forces a repaint).
+  animStall: (name, elapsed) => ipcRenderer.send('xeni:anim-stall', String(name), Number(elapsed)),
   // TEMP DIAG: a renderer diagnostic line, printed in main's log.
   diag: (text) => ipcRenderer.send('xeni:diag', String(text).slice(0, 300)),
 });

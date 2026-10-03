@@ -206,12 +206,15 @@ function collapse() {
   reportUiState();
 }
 
-// The expand/collapse animation in progress, reported to main (it raises Xeni only while idle).
-// It ends when the shape's transform transition ends (the notch body piece, or the docked
-// panel's horizontal bar), or after SHAPE_ANIM_MAX_MS at the latest, so a lost transitionend
-// can't block raises for good. With reduced motion the shape changes instantly: not tracked.
+// The expand/collapse animation in progress, reported to main (it holds off the click-through
+// toggle and the topmost re-apply meanwhile). It ends when the shape's transform transition
+// ends (the notch body piece, or the docked panel's horizontal bar), or after
+// SHAPE_ANIM_MAX_MS at the latest, so a lost transitionend can't block those for good. With
+// reduced motion the shape changes instantly: not tracked.
+// Stall watchdog: still running SHAPE_ANIM_STALL_MS after it started, force a layout flush
+// here and tell main, which forces a repaint (and another one if it is still running later).
 const SHAPE_ANIM_MAX_MS = 3000;
-const SHAPE_ANIM_STALL_MS = 700; // TEMP DIAG
+const SHAPE_ANIM_STALL_MS = 500;
 let shapeAnimation = null; // { name, startedAt, maxTimer, stallTimer }
 
 function startShapeAnimation(name) {
@@ -222,9 +225,11 @@ function startShapeAnimation(name) {
     name,
     startedAt,
     maxTimer: setTimeout(() => endShapeAnimation('timed out'), SHAPE_ANIM_MAX_MS),
-    // TEMP DIAG: an animation that hasn't ended by now is stalled.
     stallTimer: setTimeout(() => {
-      window.xeni.diag(`[xeni-diag] animation stalled: ${name} ${Math.round(performance.now() - startedAt)}`);
+      const elapsed = performance.now() - startedAt;
+      void surface.offsetWidth; // force a layout flush
+      window.xeni.animStall(name, elapsed);
+      window.xeni.diag(`[xeni-diag] animation stalled: ${name} ${Math.round(elapsed)}`); // TEMP DIAG
     }, SHAPE_ANIM_STALL_MS),
   };
   rdiag(`${name} animation start (${isCircle() ? 'circle' : 'notch'})`); // TEMP DIAG
