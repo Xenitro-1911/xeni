@@ -825,25 +825,57 @@ function startInputWatch() {
       setLeftButton(true);
     }
     const near = nearDropTarget();
-    if (near !== dropHover) {
-      diag(`dropHover ${near}`); // TEMP DIAG
-      dropHover = near;
-      updateHitTest();
-      if (near) growForEating();
-      else restoreAfterEating();
+    if (near) {
+      cancelDropGrace(true);
+      setDropHover(true);
+    } else if (dropHover && rendererEating) {
+      startDropGrace();
+    } else {
+      cancelDropGrace(false);
+      setDropHover(false);
     }
   });
   inputWatch.on('release', () => {
-    if (dropHover) {
-      diag('dropHover false (button released)'); // TEMP DIAG
-      dropHover = false;
-      updateHitTest();
-    }
+    cancelDropGrace(false);
+    setDropHover(false, 'button released');
     setLeftButton(false);
     restoreAfterEating();
     finishShelfDragOut();
   });
   inputWatch.start();
+}
+
+function setDropHover(near, why = '') {
+  if (near === dropHover) return;
+  diag(`dropHover ${near}${why ? ` (${why})` : ''}`); // TEMP DIAG
+  dropHover = near;
+  updateHitTest();
+  if (near) growForEating();
+  else restoreAfterEating();
+}
+
+// Drop-zone grace: once the renderer has a drag over Xeni, leaving the zone keeps dropHover
+// (and so the window taking the drag) for DROP_GRACE_MS, so a quick pass outside it doesn't
+// end the drag. One timeout, cancelled when the cursor comes back.
+const DROP_GRACE_MS = 400;
+let dropGraceTimer = null;
+let dropGraceSince = 0;
+
+function startDropGrace() {
+  if (dropGraceTimer) return;
+  dropGraceSince = Date.now();
+  dropGraceTimer = setTimeout(() => {
+    dropGraceTimer = null;
+    diag(`drop zone grace: kept ${DROP_GRACE_MS} ms (over)`); // TEMP DIAG
+    setDropHover(false, 'grace over');
+  }, DROP_GRACE_MS);
+}
+
+function cancelDropGrace(cursorBack) {
+  if (!dropGraceTimer) return;
+  clearTimeout(dropGraceTimer);
+  dropGraceTimer = null;
+  if (cursorBack) diag(`drop zone grace: kept ${Date.now() - dropGraceSince} ms (cursor back)`); // TEMP DIAG
 }
 
 // The renderer keeps hover-expand off while the button is down (a drag may be coming in), so
@@ -855,7 +887,8 @@ function setLeftButton(down) {
 }
 
 // The cursor is within DROP_MARGIN of the drop target: the collapsed notch pill, the open
-// panel (top, left or right), or the collapsed docked circle.
+// panel (top, left or right), or the collapsed docked circle; and while the mascot is eating,
+// of the grown mascot too (eatZone), so the drag can go all the way to its mouth.
 function nearDropTarget() {
   if (!win || quitting || drag || tween || !view) return false;
   const scale = view.scale || 1;
@@ -869,48 +902,61 @@ function nearDropTarget() {
     rect = { x: view.panelLeft + view.cx - R, y: view.panelTop + view.cy - R, w: 2 * R, h: 2 * R };
   }
   const { x, y } = cursorInWindow();
-  return (
-    x >= rect.x * scale - DROP_MARGIN && x <= (rect.x + rect.w) * scale + DROP_MARGIN &&
-    y >= rect.y * scale - DROP_MARGIN && y <= (rect.y + rect.h) * scale + DROP_MARGIN
-  );
+  const near = (r) =>
+    x >= r.x - DROP_MARGIN && x <= r.x + r.w + DROP_MARGIN && y >= r.y - DROP_MARGIN && y <= r.y + r.h + DROP_MARGIN;
+  if (near({ x: rect.x * scale, y: rect.y * scale, w: rect.w * scale, h: rect.h * scale })) return true;
+  if (!eatZone) return false;
+  const b = win.getBounds();
+  return near({ x: eatZone.x - b.x, y: eatZone.y - b.y, w: eatZone.width, h: eatZone.height });
 }
 
-// Eating room. Docked as the small circle the window has little or no room around the mascot,
-// so while something may be dropped on it (dropHover) the window is enlarged around the circle,
-// away from the screen edge, just enough for the mascot at G.eatMaxScale (clamped to the
-// display). The view shifts by the same amount, so the circle stays where it is on screen.
-// It goes through applyLayout like any other resize (the page is hidden for the swap and only
-// grows the mascot once it is done). The exact previous bounds and view come back once the
-// drop is over: no drop hover, the button up and the renderer done eating.
+// Eating room. Collapsed (notch pill or docked circle) the window has too little room around
+// the mascot for G.eatMaxScale, so as soon as something may be dropped on it (dropHover) the
+// window is enlarged, away from the screen edge (in the notch: downward only), just enough for
+// the grown mascot plus the drop margin around it, clamped to the display. The view shifts by
+// the same amount, so the pill/circle stays exactly where it is on screen. This resize keeps
+// the page visible (applyLayoutInPlace): only the transparent area changes. The exact previous
+// bounds and view come back once the drop is over: no drop hover, the button up and the
+// renderer done eating.
 let eatRoom = null; // { bounds, view, roomView } while enlarged
 let rendererEating = false;
+let eatZone = null; // the grown mascot, screen px, while eating (see nearDropTarget)
 
 function growForEating() {
-  if (eatRoom || pendingLayout || !view || view.mode !== 'circle' || ui.expanded || view.menuSpace) return;
+  if (eatRoom || pendingLayout || !view || ui.expanded || view.menuSpace) return;
   if (drag || tween || holdOnXeni || ui.pressed || ui.dragOut || shelfDragOutId !== null) return;
   const b = win.getBounds();
+  const notch = view.mode === 'notch';
   const scale = view.scale || 1;
   const k = G.eatMaxScale;
-  const m = G.eatMargin;
-  // The collapsed mascot's box and the point it grows from (as app.js eatOrigin), window px.
+  const m = DROP_MARGIN; // the drop zone around the grown mascot must be inside the window too
+  // The collapsed mascot's centre and size, and the point it grows from (as app.js
+  // eatOrigin: down from the notch, away from the screen edge when docked), window px.
   const s = G.mascotSize * G.mascotScale * scale;
-  const cx = (view.panelLeft + view.cx) * scale;
-  const cy = (view.panelTop + view.cy) * scale;
-  const edge = view.edge;
+  const cx = notch
+    ? (view.panelLeft + (G.panelWidth - G.pillWidth) / 2 + G.mascotPillInset) * scale + s / 2
+    : (view.panelLeft + view.cx) * scale;
+  const cy = notch ? (view.panelTop + G.pillHeight / 2) * scale : (view.panelTop + view.cy) * scale;
+  const edge = notch ? 'top' : view.edge;
   const sideways = edge === 'left' || edge === 'right';
   const ox = edge === 'left' ? cx - s / 2 : edge === 'right' ? cx + s / 2 : cx;
   const oy = sideways ? cy : edge === 'bottom' ? cy + s / 2 : cy - s / 2;
   const d = screen.getDisplayMatching(b).bounds;
-  const left = Math.min(b.x, Math.max(d.x, Math.floor(b.x + ox + (cx - s / 2 - ox) * k - m)));
-  const top = Math.min(b.y, Math.max(d.y, Math.floor(b.y + oy + (cy - s / 2 - oy) * k - m)));
-  const right = Math.max(b.x + b.width, Math.min(d.x + d.width, Math.ceil(b.x + ox + (cx + s / 2 - ox) * k + m)));
+  let left = Math.min(b.x, Math.max(d.x, Math.floor(b.x + ox + (cx - s / 2 - ox) * k - m)));
+  let top = Math.min(b.y, Math.max(d.y, Math.floor(b.y + oy + (cy - s / 2 - oy) * k - m)));
+  let right = Math.max(b.x + b.width, Math.min(d.x + d.width, Math.ceil(b.x + ox + (cx + s / 2 - ox) * k + m)));
   const bottom = Math.max(b.y + b.height, Math.min(d.y + d.height, Math.ceil(b.y + oy + (cy + s / 2 - oy) * k + m)));
+  if (notch) {
+    left = b.x;
+    right = b.x + b.width;
+    top = b.y;
+  }
   const bounds = { x: left, y: top, width: right - left, height: bottom - top };
-  if (sameBounds(b, bounds)) return;
+  if (exactBounds(b, bounds)) return;
   const roomView = { ...view, panelLeft: view.panelLeft + (b.x - left) / scale, panelTop: view.panelTop + (b.y - top) / scale };
   eatRoom = { bounds: b, view, roomView };
-  diag(`eating room: ${b.width}x${b.height} -> ${bounds.width}x${bounds.height}`); // TEMP DIAG
-  applyLayout({ bounds, view: roomView });
+  diag(`eating room: ${fmtBounds(b)} -> ${fmtBounds(bounds)}`); // TEMP DIAG
+  applyLayoutInPlace({ bounds, view: roomView });
 }
 
 function restoreAfterEating() {
@@ -919,13 +965,53 @@ function restoreAfterEating() {
   eatRoom = null;
   // Replaced meanwhile (dragged, docked elsewhere, menu, display change): nothing to restore.
   if (view !== roomView || drag || tween) return;
-  diag('eating room: restored'); // TEMP DIAG
-  applyLayout({ bounds, view: saved });
+  diag(`eating room: restoring ${fmtBounds(bounds)}`); // TEMP DIAG
+  applyLayoutInPlace({ bounds, view: saved });
 }
 
-ipcMain.on('xeni:eating', (event, busy) => {
+const exactBounds = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+const fmtBounds = (b) => `${b.x},${b.y} ${b.width}x${b.height}`;
+
+// A resize that keeps the page visible, for when only the transparent area around what Xeni
+// shows changes. The renderer applies the new layout (offset) in the same frame as the new
+// size (on its resize event), instead of hiding the page for a handshake. The window must end
+// exactly at these bounds: at fractional display scaling setBounds can land a pixel off, so a
+// difference is corrected once with a second setBounds, compensating for it.
+function applyLayoutInPlace({ bounds, view: next }) {
+  commitPendingLayout();
+  view = next;
+  const target = { x: toInt(bounds.x), y: toInt(bounds.y), width: toInt(bounds.width), height: toInt(bounds.height) };
+  win.webContents.send('xeni:layout', {
+    ...view,
+    settle: null,
+    id: ++layoutSeq,
+    swap: false,
+    inPlace: { width: target.width, height: target.height },
+  });
+  setWindowBounds(target);
+  const got = win.getBounds();
+  if (!exactBounds(got, target)) {
+    setWindowBounds({
+      x: 2 * target.x - got.x,
+      y: 2 * target.y - got.y,
+      width: 2 * target.width - got.width,
+      height: 2 * target.height - got.height,
+    });
+    diag(`bounds drift: wanted ${fmtBounds(target)}, got ${fmtBounds(got)}, corrected to ${fmtBounds(win.getBounds())}`); // TEMP DIAG
+  }
+  updateHitTest();
+}
+
+ipcMain.on('xeni:eating', (event, busy, rect) => {
   if (!fromXeni(event) || typeof busy !== 'boolean') return;
   rendererEating = busy;
+  if (!busy) {
+    eatZone = null;
+  } else if (rect !== null && isRect(rect) && win) {
+    const b = win.getBounds();
+    eatZone = { x: b.x + rect.x, y: b.y + rect.y, width: rect.width, height: rect.height };
+    diag(`drop zone extended: ${fmtBounds(eatZone)} (+${DROP_MARGIN} px)`); // TEMP DIAG
+  }
   restoreAfterEating();
 });
 
@@ -1088,6 +1174,7 @@ function shutdown() {
   inputWatch?.stop();
   topmostCheck?.stop();
   clearTimeout(cursorAwayTimer);
+  clearTimeout(dropGraceTimer);
   shelfDragOutId = null;
   shelf.clearTempDir(); // the shelf starts empty every time
 }

@@ -514,6 +514,11 @@ let swap = null; // { id, next, boundsApplied, resized, timer }
 
 function handleLayout(next) {
   if (!next) return;
+  if (next.inPlace) {
+    startInPlace(next);
+    return;
+  }
+  dropInPlace();
   if (next.cancelled) abortPending();
   if (!next.swap) {
     // Replaces any resize still in progress (main dropped it too): no settle animation for it.
@@ -577,10 +582,53 @@ window.xeni.onBoundsApplied((id) => {
 });
 
 window.addEventListener('resize', () => {
+  if (inPlace && inPlaceSized()) finishInPlace();
   if (!swap) return;
   swap.resized = true;
   maybeFinishSwap();
 });
+
+// In-place resize (main's eating room): only the transparent area around what Xeni shows
+// changes, so the page stays visible. The new layout (the offset that keeps the pill/circle
+// still on screen) is applied on the resize event that brings the new size, before the next
+// frame is drawn, or at once if the window already has that size (the IPC can arrive after
+// the resize). RENDERER_SWAP_FALLBACK_MS applies it anyway.
+let inPlace = null; // { next, timer }
+
+function startInPlace(next) {
+  dropSwap();
+  document.documentElement.classList.remove('swapping');
+  finishInPlace(); // an older one still waiting: apply it first
+  inPlace = { next, timer: setTimeout(finishInPlace, RENDERER_SWAP_FALLBACK_MS) };
+  if (inPlaceSized()) finishInPlace();
+}
+
+function inPlaceSized() {
+  const { width, height } = inPlace.next.inPlace;
+  return Math.abs(window.innerWidth - width) <= 1 && Math.abs(window.innerHeight - height) <= 1;
+}
+
+function finishInPlace() {
+  if (!inPlace) return;
+  const { next, timer } = inPlace;
+  inPlace = null;
+  clearTimeout(timer);
+  if (next.panelLeft === layout.panelLeft && next.panelTop === layout.panelTop) {
+    // Nothing on screen moves (the notch grows downward only): no .instant, so a mascot
+    // already growing keeps its transition instead of jumping to its end.
+    setGeometry(next);
+  } else {
+    applyLayout(next);
+  }
+  fitEatingMascot();
+}
+
+// A regular layout replaces a waiting in-place one.
+function dropInPlace() {
+  if (!inPlace) return;
+  clearTimeout(inPlace.timer);
+  inPlace = null;
+}
 
 // After a drop: ignore hover until the cursor has left the shape, so the panel doesn't pop
 // open under a cursor that is still resting where it let go.
@@ -1113,11 +1161,19 @@ function eatState() {
   return `${where}, ${isExpanded() ? 'expanded' : 'collapsed'}`;
 }
 
-// The largest scale (at most 3) that keeps the grown mascot inside the window, with a margin.
+// The point the mascot grows from, in its normal box r.
+function eatOriginPoint(r, from) {
+  return {
+    ox: from === 'left' ? r.left : from === 'right' ? r.right : (r.left + r.right) / 2,
+    oy: from === 'top' ? r.top : from === 'bottom' ? r.bottom : (r.top + r.bottom) / 2,
+  };
+}
+
+// The largest scale (at most EAT_MAX_SCALE) that keeps the grown mascot inside the window,
+// with a margin.
 function eatScale(from) {
   const r = mascotWrap.getBoundingClientRect(); // the SVG's normal box (it fills the wrap)
-  const ox = from === 'left' ? r.left : from === 'right' ? r.right : (r.left + r.right) / 2;
-  const oy = from === 'top' ? r.top : from === 'bottom' ? r.bottom : (r.top + r.bottom) / 2;
+  const { ox, oy } = eatOriginPoint(r, from);
   const room = (space, extent) => (extent > 0 ? space / extent : Infinity);
   const scale = Math.min(
     EAT_MAX_SCALE,
@@ -1147,7 +1203,7 @@ function setMascotEating(open) {
   if (open) {
     // Raised above the islands (and out of hit testing) from the start, not at the drop.
     mascotWrap.classList.add('eating');
-    if (!swap) growEatingMascot();
+    if (!swap && !inPlace) growEatingMascot();
   } else {
     rdiag(`eating shrink (${eatState()})`); // TEMP DIAG
     mascotWrap.classList.remove('eat-big');
@@ -1166,6 +1222,16 @@ function growEatingMascot() {
   mascotWrap.classList.add('eat-big');
   window.xeni.diag(`[xeni-diag] eating scale: ${scale.toFixed(3)} (${eatState()})`); // TEMP DIAG
   startEatFrameWatch(); // TEMP DIAG
+  // Main extends its drop zone to the grown mascot, so the drag can reach its mouth.
+  const r = mascotWrap.getBoundingClientRect();
+  const { ox, oy } = eatOriginPoint(r, from);
+  eatReported = true;
+  window.xeni.eating(true, {
+    x: ox + (r.left - ox) * scale,
+    y: oy + (r.top - oy) * scale,
+    width: r.width * scale,
+    height: r.height * scale,
+  });
 }
 
 // After a resize: grow a mouth-open mascot that waited for it, or re-fit one already big to
@@ -1235,10 +1301,16 @@ function mascotEat(x, y, color) {
   flight.oncancel = done;
 }
 
+// The flight or chew of a drop is in progress (shelf.js holds the count back meanwhile).
+function mascotSwallowing() {
+  return eatCrumb !== null || mascot.classList.contains('chewing');
+}
+
 function mascotSwallow() {
   eatDropped = true;
   if (reducedMotion.matches || !mascotWrap.classList.contains('eat-big')) {
     setMascotEating(false);
+    shelfSwallowed(); // shelf.js: the count and tint now
     return;
   }
   mascot.classList.add('chewing');
@@ -1251,6 +1323,7 @@ function onChewEnd(event) {
   rdiag(`eating chew ${event.type === 'animationend' ? 'end' : 'cancelled'}`); // TEMP DIAG
   mascot.classList.remove('chewing');
   setMascotEating(false);
+  shelfSwallowed(); // shelf.js: the count and tint now
 }
 
 function onEatTransitionEnd(event) {

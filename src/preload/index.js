@@ -57,8 +57,16 @@ contextBridge.exposeInMainWorld('xeni', {
   onLeftButton: (callback) => {
     ipcRenderer.on('xeni:left-button', (_event, down) => callback(down === true));
   },
-  // The mascot started or finished eating (main restores a window enlarged for it).
-  eating: (busy) => ipcRenderer.send('xeni:eating', busy === true),
+  // The mascot started or finished eating (main restores a window enlarged for it). rect: the
+  // grown mascot in window px, when it grows (main extends the drop zone to it).
+  eating: (busy, rect) =>
+    ipcRenderer.send(
+      'xeni:eating',
+      busy === true,
+      rect && typeof rect === 'object'
+        ? { x: Number(rect.x), y: Number(rect.y), width: Number(rect.width), height: Number(rect.height) }
+        : null,
+    ),
   // Lost-mouseleave watchdog: main has seen the cursor away from Xeni for a while.
   onCursorOutside: (callback) => {
     ipcRenderer.on('xeni:cursor-outside', () => callback());

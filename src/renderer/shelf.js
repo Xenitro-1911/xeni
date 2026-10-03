@@ -107,12 +107,18 @@ window.xeni.onShelf((items) => {
     if (!out || (out.kind !== 'text' && out.kind !== 'link')) shelfDraggingOutId = null;
   }
   reportUiState();
-  rdiag(`shelf update: ${shelfItems.length} item(s) (chewing=${mascot.classList.contains('chewing')})`); // TEMP DIAG
-  // Right after a drop the mascot is still chewing: the count and the tint follow once it
-  // swallows, so they don't change at the same moment as the chew and shrink.
-  if (!mascot.classList.contains('chewing')) showShelfCount();
+  rdiag(`shelf update: ${shelfItems.length} item(s) (swallowing=${mascotSwallowing()})`); // TEMP DIAG
+  // Right after a drop the item is still flying in or being chewed: the count and the tint
+  // follow once, when it is swallowed (app.js calls shelfSwallowed).
+  if (mascotSwallowing()) {
+    shelfCountPending = true;
+  } else {
+    showShelfCount();
+  }
   rebuildShelfDots();
 });
+
+let shelfCountPending = false;
 
 // The count in the NI circle slot and the mascot's tint.
 function showShelfCount() {
@@ -122,13 +128,12 @@ function showShelfCount() {
   rdiag(`NI count set: ${count}`); // TEMP DIAG
 }
 
-// Runs after app.js's own chew-end handler (registered first), so 'chewing' is gone by now.
-function onShelfChewEnd(event) {
-  if (event.animationName === 'mascot-chew') showShelfCount();
+// Called by app.js when a dropped item has been swallowed (after the chew).
+function shelfSwallowed() {
+  if (!shelfCountPending) return;
+  shelfCountPending = false;
+  showShelfCount();
 }
-
-mascot.addEventListener('animationend', onShelfChewEnd);
-mascot.addEventListener('animationcancel', onShelfChewEnd);
 
 // The panel opened (app.js expand): re-check stored files and lay the dots out for it.
 function shelfPanelShown() {

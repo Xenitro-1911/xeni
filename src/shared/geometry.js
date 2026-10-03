@@ -32,8 +32,8 @@
     pillIslandEndInset: 6, // before the pill's right end
     pillIslandHeight: 32,
     // Eating (shelf drops): the mascot grows up to this much, keeping this margin (window px)
-    // inside the window. Docked as a small circle, main enlarges the window for it meanwhile.
-    eatMaxScale: 5,
+    // inside the window. Collapsed (notch or docked), main enlarges the window for it meanwhile.
+    eatMaxScale: 7.5,
     eatMargin: 4,
   });
 });
