@@ -1,11 +1,11 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Sandboxed preload: only 'electron' can be required here. Every call is a narrow wrapper;
 // ipcRenderer itself is never exposed.
 contextBridge.exposeInMainWorld('xeni', {
   // State for main's click-through check: { expanded: boolean, menu: { x, y, width, height }
   // (window px) | null, pressed: boolean (a button held on Xeni, so the window must stay
-  // clickable until it is released) }.
+  // clickable until it is released), dragOut: boolean (a shelf item is being dragged out) }.
   uiState: (state) => ipcRenderer.send('xeni:ui-state', state),
   // The cursor moved over the window (forwarded move): main re-checks click-through.
   pointerIn: () => ipcRenderer.send('xeni:pointer-in'),
@@ -37,5 +37,20 @@ contextBridge.exposeInMainWorld('xeni', {
   // Launched again while running.
   onWake: (callback) => {
     ipcRenderer.on('xeni:wake', () => callback());
+  },
+  // Shelf (F1). A dropped File's real path ('' if it has none, e.g. an image from a browser).
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch {
+      return '';
+    }
+  },
+  shelfAdd: (items) => ipcRenderer.send('xeni:shelf-add', items),
+  shelfCheck: (id) => ipcRenderer.send('xeni:shelf-check', id === undefined || id === null ? null : String(id)),
+  shelfStartDrag: (id) => ipcRenderer.send('xeni:shelf-start-drag', String(id)),
+  shelfDragEnd: (id) => ipcRenderer.send('xeni:shelf-drag-end', String(id)),
+  onShelf: (callback) => {
+    ipcRenderer.on('xeni:shelf', (_event, items) => callback(items));
   },
 });

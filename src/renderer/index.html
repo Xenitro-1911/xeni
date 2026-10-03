@@ -2,11 +2,12 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
   <title>Xeni</title>
   <link rel="stylesheet" href="styles.css">
   <script src="../shared/geometry.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="shelf.js" defer></script>
 </head>
 <body>
   <!-- #viewport scales everything down on displays too small for the expanded panel. -->
@@ -38,12 +39,16 @@
               </linearGradient>
             </defs>
             <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#mascot-shade)"/>
+            <!-- Full tummy: shown while the shelf holds something. -->
+            <ellipse class="belly" cx="37" cy="59" rx="19" ry="9.5" fill="#e6eaf0" stroke="#d3d9e2" stroke-width="0.8"/>
             <g class="eyes" id="eyes" fill="#141518">
               <ellipse class="eye" cx="30.5" cy="42" rx="3.4" ry="5"/>
               <ellipse class="eye" cx="43.5" cy="42" rx="3.4" ry="5"/>
             </g>
             <!-- Only shown while yawning (second launch). -->
             <ellipse class="yawn-mouth" cx="37" cy="53" rx="3" ry="3.6" fill="#141518"/>
+            <!-- Open mouth while something is dragged over Xeni. -->
+            <ellipse class="drop-mouth" cx="37" cy="53" rx="3.8" ry="4.4" fill="#141518"/>
             <circle cx="13" cy="14" r="9" fill="#000"/>
             <circle class="status-light" cx="13" cy="14" r="7"/>
             <g class="status-glyph"><!-- reserved for a future "!" glyph (attention/error) --></g>

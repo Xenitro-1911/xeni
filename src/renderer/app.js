@@ -188,6 +188,7 @@ function expand() {
   markShapeAnimating();
   stage.classList.add('expanded');
   reportUiState();
+  shelfPanelShown(); // shelf.js: re-check stored files and lay the dots out for this panel
 }
 
 function collapse() {
@@ -237,9 +238,9 @@ function markShapeAnimating() {
 
 // --- State reported to main ----------------------------------------------------------------
 // Main makes the window clickable only while the real cursor is over what Xeni shows; it
-// needs to know whether the panel is open, where the menu is, and whether a button is held
-// on Xeni (a press or drag must stay clickable wherever the cursor goes, or Windows drops the
-// mouse capture and the drag ends).
+// needs to know whether the panel is open, where the menu is, whether a button is held on
+// Xeni (a press, drag or shelf pan must stay clickable wherever the cursor goes, or Windows
+// drops the mouse capture), and whether a shelf item is being dragged out (shelf.js).
 
 let reportedState = '';
 
@@ -248,7 +249,8 @@ function reportUiState() {
   const state = {
     expanded: isExpanded(),
     menu: open ? { x: menu.offsetLeft, y: menu.offsetTop, width: menu.offsetWidth, height: menu.offsetHeight } : null,
-    pressed: dragState !== null,
+    pressed: dragState !== null || shelfPanning(),
+    dragOut: shelfDraggingOut(),
   };
   const key = JSON.stringify(state);
   if (key === reportedState) return;

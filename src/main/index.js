@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, screen, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const G = require('../shared/geometry');
+const shelf = require('./shelf');
 
 const R = G.radius;
 
@@ -42,6 +43,9 @@ const MENU_MARGIN = 8;
 const MENU_GAP = 6;
 // The focus helper is loaded this long after startup (see focusRestore()).
 const FOCUS_PRELOAD_MS = 2000;
+// Shelf: while the left button is held within this distance of the notch pill or the open
+// panel (something may be dragged onto Xeni), the window is kept able to receive the drag.
+const DROP_MARGIN = 40;
 
 let win = null;
 let quitting = false;
@@ -52,10 +56,12 @@ let drag = null; // { x, y, width, height }: the drag window's current bounds
 let tween = null;
 let layoutSeq = 0;
 let pendingLayout = null; // a resize waiting for the renderer: { id, bounds, timer, onCommit, onCancel }
-let ui = { expanded: false, menu: null, pressed: false }; // reported by the renderer
+let ui = { expanded: false, menu: null, pressed: false, dragOut: false }; // reported by the renderer
 let clickable = null;
 let hitPoll = null;
 let hitGraceUntil = 0;
+let dropHover = false; // left button held near the drop target (see input.js)
+let shelfDragOutId = null; // a file/folder/image being dragged out with startDrag
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -74,6 +80,8 @@ if (!app.requestSingleInstanceLock()) {
     setTimeout(() => {
       if (!quitting) focusRestore();
     }, FOCUS_PRELOAD_MS);
+    shelf.init(sendShelf);
+    startInputWatch();
     screen.on('display-added', reflow);
     screen.on('display-removed', reflow);
     screen.on('display-metrics-changed', reflow);
@@ -371,11 +379,17 @@ function overVisibleShape(x, y) {
 
 // A press or drag in progress keeps the window clickable no matter where the cursor is: going
 // click-through mid-press makes Windows drop the mouse capture, which ends the drag.
+// The same goes for a shelf item being dragged in (dropHover) or out (ui.dragOut for text and
+// links, shelfDragOutId for files, folders and images): the window must take the drag.
+function forcedClickable() {
+  return Boolean(drag) || ui.pressed || ui.dragOut || shelfDragOutId !== null || dropHover;
+}
+
 function updateHitTest() {
   if (!win || quitting) return;
   const { inside, x, y } = cursorInWindow();
-  setClickable(Boolean(drag) || ui.pressed || (inside && overVisibleShape(x, y)));
-  if (drag || ui.pressed || inside || performance.now() < hitGraceUntil) {
+  setClickable(forcedClickable() || (inside && overVisibleShape(x, y)));
+  if (forcedClickable() || inside || performance.now() < hitGraceUntil) {
     startHitPolling();
   } else {
     stopHitPolling();
@@ -406,8 +420,8 @@ const isRect = (r) => r !== null && typeof r === 'object' && allFinite(r.x, r.y,
 ipcMain.on('xeni:ui-state', (event, state) => {
   if (!fromXeni(event) || state === null || typeof state !== 'object') return;
   if (typeof state.expanded !== 'boolean' || typeof state.pressed !== 'boolean') return;
-  if (state.menu !== null && !isRect(state.menu)) return;
-  ui = { expanded: state.expanded, menu: state.menu, pressed: state.pressed };
+  if (typeof state.dragOut !== 'boolean' || (state.menu !== null && !isRect(state.menu))) return;
+  ui = { expanded: state.expanded, menu: state.menu, pressed: state.pressed, dragOut: state.dragOut };
   updateHitTest();
 });
 
@@ -677,6 +691,109 @@ ipcMain.on('xeni:menu-closed', (event) => {
   if (fromXeni(event) && view.menuSpace && !drag && !tween) applyLayout(placementLayout());
 });
 
+// --- Shelf (F1) ------------------------------------------------------------------------------
+// The item list lives in shelf.js; this wires it to the window. Dropping onto Xeni never takes
+// focus (the window stays non-focusable; the keyboard is only ever taken for the menu).
+
+function sendShelf() {
+  if (win && !quitting) win.webContents.send('xeni:shelf', shelf.list());
+}
+
+// input.js (koffi + GetAsyncKeyState) is loaded here, after the single-instance lock, like the
+// focus helper. While the left button is held near the notch pill or the open panel, the
+// window is kept able to receive a drag; on release, a pending drag-out is finished.
+let inputWatch = null;
+
+function startInputWatch() {
+  inputWatch = require('./input');
+  inputWatch.on('hold', () => {
+    const near = nearDropTarget();
+    if (near !== dropHover) {
+      dropHover = near;
+      updateHitTest();
+    }
+  });
+  inputWatch.on('release', () => {
+    if (dropHover) {
+      dropHover = false;
+      updateHitTest();
+    }
+    finishShelfDragOut();
+  });
+  inputWatch.start();
+}
+
+// The cursor is within DROP_MARGIN of the drop target: the collapsed notch pill, or the open
+// panel (top, left or right). The collapsed small circle is not a drop target.
+function nearDropTarget() {
+  if (!win || quitting || drag || !view || (view.mode !== 'notch' && !ui.expanded)) return false;
+  const scale = view.scale || 1;
+  let rect;
+  if (ui.expanded) {
+    const { w, h } = panelSize(view.vertical);
+    rect = { x: view.panelLeft, y: view.panelTop, w, h };
+  } else {
+    rect = { x: view.panelLeft + (G.panelWidth - G.pillWidth) / 2, y: view.panelTop, w: G.pillWidth, h: G.pillHeight };
+  }
+  const { x, y } = cursorInWindow();
+  return (
+    x >= rect.x * scale - DROP_MARGIN && x <= (rect.x + rect.w) * scale + DROP_MARGIN &&
+    y >= rect.y * scale - DROP_MARGIN && y <= (rect.y + rect.h) * scale + DROP_MARGIN
+  );
+}
+
+ipcMain.on('xeni:shelf-add', (event, descriptors) => {
+  // Ignore Xeni's own item being dropped back onto it.
+  if (!fromXeni(event) || !Array.isArray(descriptors) || shelfDragOutId !== null) return;
+  const valid = descriptors.filter(shelf.validDescriptor);
+  if (valid.length) shelf.add(valid);
+});
+
+ipcMain.on('xeni:shelf-check', (event, id) => {
+  if (fromXeni(event) && (id === null || typeof id === 'string')) shelf.check(id);
+});
+
+// Text and links are dragged out by the renderer (a plain HTML drag); this arrives on dragend
+// unless the drop was refused. The item goes only if it was dropped outside Xeni's window.
+ipcMain.on('xeni:shelf-drag-end', (event, id) => {
+  if (!fromXeni(event) || typeof id !== 'string') return;
+  if (!cursorInWindow().inside) shelf.remove(id);
+});
+
+// Files, folders and images are dragged out with startDrag (the original path, or the image's
+// temp copy). startDrag has no end event: the drag is finished on the left button's release,
+// or right away if startDrag only returned once the drop was done (Windows usually does).
+ipcMain.on('xeni:shelf-start-drag', (event, id) => {
+  if (!fromXeni(event) || typeof id !== 'string' || shelfDragOutId !== null) return;
+  const item = shelf.get(id);
+  if (!item || !item.path || !fs.existsSync(item.path)) {
+    shelf.check(id).then(sendShelf); // greys a moved/deleted item; always answers the renderer
+    return;
+  }
+  shelfDragOutId = id;
+  updateHitTest();
+  try {
+    event.sender.startDrag({ file: item.path, icon: shelf.dragIcon(item) });
+  } catch (err) {
+    console.warn('[xeni] shelf: could not start the drag:', err.message);
+  }
+  if (!inputWatch || !inputWatch.isLeftButtonDown()) finishShelfDragOut();
+});
+
+// Remove the dragged-out item only if it was dropped outside Xeni's window; either way the
+// renderer gets the list again (which also ends its drag-out state).
+function finishShelfDragOut() {
+  const id = shelfDragOutId;
+  if (id === null) return;
+  shelfDragOutId = null;
+  if (win && !quitting && !cursorInWindow().inside) {
+    shelf.remove(id);
+  } else {
+    sendShelf();
+  }
+  updateHitTest();
+}
+
 // --- Window ------------------------------------------------------------------------------
 
 function shutdown() {
@@ -687,6 +804,9 @@ function shutdown() {
   clearInterval(hitPoll);
   hitPoll = null;
   drag = null;
+  inputWatch?.stop();
+  shelfDragOutId = null;
+  shelf.clearTempDir(); // the shelf starts empty every time
 }
 
 ipcMain.on('xeni:quit', (event) => {
