@@ -43,6 +43,8 @@ function setStaticGeometry() {
     '--pi-y': PILL_ISLAND.y,
     '--pi-w': PILL_ISLAND.w,
     '--pi-h': PILL_ISLAND.h,
+    // Gap between the pill-island's circle and media parts: the same as its vertical padding.
+    '--ni-gap': PILL_ISLAND.y,
   };
   for (const [name, value] of Object.entries(vars)) stage.style.setProperty(name, value);
 }
@@ -115,6 +117,40 @@ function setGeometry(next) {
 }
 
 setStaticGeometry();
+
+// --- Notch island slots --------------------------------------------------------------------
+// The collapsed pill's island is split into a circle slot (#ni-circle: shelf item count and
+// similar small status) and a media slot (#ni-media), whose left and right halves
+// (#ni-media-left, #ni-media-right) are separate elements for future click handling. Later
+// features fill a slot with these; an empty slot is plain black.
+
+const niCircleContent = document.getElementById('ni-circle-content');
+const niMediaContent = document.getElementById('ni-media-content');
+
+// content: a DOM node, a string (shown as text, never parsed as HTML), or null to clear.
+function setSlotContent(container, content) {
+  if (content === null || content === undefined || content === '') {
+    container.replaceChildren();
+  } else {
+    container.replaceChildren(typeof content === 'string' ? document.createTextNode(content) : content);
+  }
+}
+
+function setCircleContent(content) {
+  setSlotContent(niCircleContent, content);
+}
+
+function clearCircleContent() {
+  setSlotContent(niCircleContent, null);
+}
+
+function setMediaContent(content) {
+  setSlotContent(niMediaContent, content);
+}
+
+function clearMediaContent() {
+  setSlotContent(niMediaContent, null);
+}
 
 // --- Expand / collapse -------------------------------------------------------------------
 

@@ -58,7 +58,20 @@
         </div>
         <!-- Islands: module slots. The pill-island is the collapsed form; slots 1 and 2 are the
              expanded islands, each with an empty container that modules mount into. -->
-        <div class="island island-pill" aria-hidden="true"></div>
+        <!-- The pill-island is split in two: a circle slot (small status, e.g. the shelf item
+             count) and a media slot whose left and right halves can be targeted separately.
+             Content goes into the *-content containers (see setCircleContent and
+             setMediaContent in app.js). -->
+        <div class="island island-pill" aria-hidden="true">
+          <div class="ni-part ni-circle" id="ni-circle">
+            <div class="ni-content" id="ni-circle-content"></div>
+          </div>
+          <div class="ni-part ni-media" id="ni-media">
+            <div class="ni-content" id="ni-media-content"></div>
+            <div class="ni-media-half ni-media-left" id="ni-media-left"></div>
+            <div class="ni-media-half ni-media-right" id="ni-media-right"></div>
+          </div>
+        </div>
         <div class="island island-slot island-1" data-slot="1"><div class="island-content"></div></div>
         <div class="island island-slot island-2" data-slot="2"><div class="island-content"></div></div>
       </div>

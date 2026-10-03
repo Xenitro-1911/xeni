@@ -617,6 +617,68 @@ html, body {
   transition: transform 200ms var(--ease-collapse), opacity 60ms ease-out;
 }
 
+/*
+ * The pill-island itself is now only the frame (it keeps all its transforms and fades, which
+ * its two parts follow); what shows is the parts, like the Dynamic Island with two
+ * activities. Each has the single island's old look (same fill, top highlight and shadow as
+ * .island), so they read as two islands on the black pill, empty or not.
+ *   circle: the pill-island's height across, at its left end
+ *   media:  a pill filling the rest, --ni-gap after the circle
+ */
+.island-pill {
+  background: none;
+  box-shadow: none;
+}
+
+.ni-part {
+  position: absolute;
+  top: 0;
+  height: calc(var(--pi-h) * 1px);
+  overflow: hidden; /* clips content to the shape; an element's own shadow isn't clipped */
+  background: #161616;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.ni-circle {
+  left: 0;
+  width: calc(var(--pi-h) * 1px);
+  border-radius: 50%;
+}
+
+.ni-media {
+  left: calc((var(--pi-h) + var(--ni-gap)) * 1px);
+  width: calc((var(--pi-w) - var(--pi-h) - var(--ni-gap)) * 1px);
+  border-radius: calc(var(--pi-h) * 0.5px);
+}
+
+/* Slot content, centred in its part. */
+.ni-content {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The media slot's halves: empty, separately targetable areas over its content (no behaviour
+   yet; like the rest of the collapsed pill they take no pointer events). */
+.ni-media-half {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+}
+
+.ni-media-left {
+  left: 0;
+}
+
+.ni-media-right {
+  right: 0;
+}
+
 /* Expanded: stretched onto slot 1's rect and faded out early. */
 .mode-notch.expanded .island-pill {
   opacity: 0;
