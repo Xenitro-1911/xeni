@@ -420,6 +420,37 @@ function forcedClickable() {
   return Boolean(drag) || ui.pressed || ui.dragOut || shelfDragOutId !== null || dropHover;
 }
 
+// Lost-mouseleave watchdog. The page's mouseleave on the open panel can go missing (e.g. when
+// click-through turns on just as the cursor leaves, and the window is reordered right after),
+// leaving the panel open. When main has seen the cursor away from Xeni's visible shape (outside
+// the window, or over its transparent area) for CURSOR_AWAY_MS without a break, it tells the
+// page once; the page then runs its normal mouse-leave handling, with all its guards. One
+// timeout, started when the cursor leaves and cancelled when it comes back.
+// Skipped when the cursor is away on purpose: the left button is held, a shelf item is being
+// dragged out, or a drop is hovering. Then nothing is sent until the cursor has come back and
+// left again.
+const CURSOR_AWAY_MS = 400;
+let cursorAway = true; // until the cursor is first seen over Xeni
+let cursorAwayTimer = null;
+
+function cursorAwayOnPurpose() {
+  return Boolean(inputWatch?.isLeftButtonDown()) || ui.dragOut || shelfDragOutId !== null || dropHover;
+}
+
+function trackCursorAway(away) {
+  if (away === cursorAway) return;
+  cursorAway = away;
+  clearTimeout(cursorAwayTimer);
+  cursorAwayTimer = null;
+  if (!away || cursorAwayOnPurpose()) return;
+  cursorAwayTimer = setTimeout(() => {
+    cursorAwayTimer = null;
+    if (!win || win.isDestroyed() || quitting || !cursorAway || cursorAwayOnPurpose()) return;
+    win.webContents.send('xeni:cursor-outside');
+    diag('watchdog: sent'); // TEMP DIAG
+  }, CURSOR_AWAY_MS);
+}
+
 // TEMP DIAG: what main sees of the cursor, logged when it changes.
 let diagCursor = '';
 
@@ -433,6 +464,7 @@ function updateHitTest() {
     diagCursor = seen;
   }
   setClickable(forcedClickable() || over);
+  trackCursorAway(!over);
   if (forcedClickable() || inside || performance.now() < hitGraceUntil) {
     startHitPolling();
   } else {
@@ -905,13 +937,10 @@ function raiseIfCovered() {
   topmostCheck?.checkAboveNow();
 }
 
-// ontop.js found real windows above Xeni: raise it (moveTop only, never focusing it).
-// The raise itself (moveTop) runs whatever Xeni is doing. Two things wait instead:
-//  - the click-through off/on toggle (reapplyClickThrough), while the cursor is over Xeni's
-//    window or an expand/collapse animation is running, because the toggle can produce a fake
-//    mouseleave in the page;
-//  - the topmost style re-apply (restoreTopmost), until Xeni is idle: not expanded, not
-//    animating, no collapse pending, cursor not over it. The 2 s safety net retries.
+// ontop.js found real windows above Xeni: raise it (moveTop only, never focusing it). The
+// raise runs whatever Xeni is doing and never touches click-through (setIgnoreMouseEvents).
+// Only the topmost style re-apply (restoreTopmost) waits until Xeni is idle: not expanded, not
+// animating, no collapse pending, cursor not over it. The 2 s safety net retries.
 let diagLastSkipLog = 0; // TEMP DIAG
 
 function logSkip(what, reason) {
@@ -933,19 +962,10 @@ function isXeniIdle() {
   return false;
 }
 
-function canToggleClickThrough() {
-  if (!win || win.isDestroyed()) return false;
-  const reason = ui.animating ? 'animating' : cursorInWindow().inside ? 'cursor-over' : null;
-  if (reason === null) return true;
-  logSkip('click-through re-apply', reason);
-  return false;
-}
-
 // covering: TEMP DIAG description of the nearest window above Xeni.
 function raiseXeni(count, covering) {
   if (!win || win.isDestroyed()) return;
   win.moveTop();
-  reapplyClickThrough();
   if (!win.webContents.isDestroyed()) win.webContents.invalidate(); // repaint after the raise
   diag(`raised Xeni (${count} window(s) above; nearest: ${covering})`);
 }
@@ -957,21 +977,10 @@ function restoreTopmost() {
   restoringTopmost = true;
   try {
     win.setAlwaysOnTop(true, 'screen-saver');
-    reapplyClickThrough();
   } finally {
     restoringTopmost = false;
   }
   console.log(`[xeni] ${new Date().toISOString()} Xeni lost topmost, re-applied`);
-}
-
-// Re-apply the last click-through state after Xeni's window was reordered. In click-through
-// mode this switches it off and on again: that re-installs the mouse-move forwarding that
-// hover-to-expand depends on, in case Windows has silently dropped it (see below). Both calls
-// run back to back, so no click can land in between.
-function reapplyClickThrough() {
-  if (!win || win.isDestroyed() || clickable === null || !canToggleClickThrough()) return;
-  ignoreMouseEvents(false, null, 'reapplyClickThrough');
-  if (!clickable) ignoreMouseEvents(true, { forward: true }, 'reapplyClickThrough');
 }
 
 // ontop.js (loaded after the single-instance lock): the topmost style check every 2s, and a
@@ -996,6 +1005,7 @@ function shutdown() {
   drag = null;
   inputWatch?.stop();
   topmostCheck?.stop();
+  clearTimeout(cursorAwayTimer);
   shelfDragOutId = null;
   shelf.clearTempDir(); // the shelf starts empty every time
 }

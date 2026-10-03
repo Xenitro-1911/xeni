@@ -280,10 +280,26 @@ surface.addEventListener('mouseenter', () => {
   expand();
 });
 
-surface.addEventListener('mouseleave', () => {
+// The cursor left the open panel: from the real mouseleave, or from main's lost-mouseleave
+// watchdog below. Both go through here, so the same guards apply.
+function onSurfaceLeave() {
   stopFollowing(); // eyes back to centre, locked or not
   if (!isExpanded() || dragState || locked || menuOpen) return;
   scheduleCollapse();
+}
+
+surface.addEventListener('mouseleave', onSurfaceLeave);
+
+// Main saw the cursor away from Xeni for 400 ms (its mouseleave may have been lost): if the
+// panel is still open with no collapse pending or running, handle it as a mouseleave. Not while
+// a text field inside Xeni has focus or the context menu is open.
+window.xeni.onCursorOutside(() => {
+  if (!isExpanded() || collapseTimer !== null || shapeAnimation?.name === 'collapse') return;
+  if (needsKeyboard(document.activeElement) || menuOpen) return;
+  onSurfaceLeave();
+  if (collapseTimer !== null) {
+    window.xeni.diag('[xeni-diag] watchdog: cursor outside 400 ms while expanded, forcing collapse'); // TEMP DIAG
+  }
 });
 
 // will-change only while a shape animation runs, so nothing holds a layer at rest.
