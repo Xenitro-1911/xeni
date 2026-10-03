@@ -53,4 +53,6 @@ contextBridge.exposeInMainWorld('xeni', {
   onShelf: (callback) => {
     ipcRenderer.on('xeni:shelf', (_event, items) => callback(items));
   },
+  // TEMP DIAG: a renderer diagnostic line, printed in main's log.
+  diag: (text) => ipcRenderer.send('xeni:diag', String(text).slice(0, 300)),
 });

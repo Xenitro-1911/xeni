@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, session } = require('electron');
+const { app, BrowserWindow, ipcMain, powerMonitor, screen, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const G = require('../shared/geometry');
@@ -85,6 +85,18 @@ if (!app.requestSingleInstanceLock()) {
     screen.on('display-added', reflow);
     screen.on('display-removed', reflow);
     screen.on('display-metrics-changed', reflow);
+    // Always on top: after display changes and resume/unlock, raise Xeni if (and only if) a real
+    // window ended up above it; plus the topmost style safety net (ontop.js).
+    for (const name of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(name, raiseIfCovered);
+    powerMonitor.on('resume', raiseIfCovered);
+    powerMonitor.on('unlock-screen', raiseIfCovered);
+    startTopmostCheck();
+    // TEMP DIAG: log display and power events (logging only).
+    for (const name of ['display-added', 'display-removed', 'display-metrics-changed']) {
+      screen.on(name, (_event, display, changedMetrics) =>
+        diag(`screen ${name}`, display ? `id=${display.id}` : '', changedMetrics ? `changed=${changedMetrics.join(',')}` : ''));
+    }
+    for (const name of ['resume', 'unlock-screen']) powerMonitor.on(name, () => diag(`powerMonitor ${name}`));
   });
   app.on('before-quit', shutdown);
   app.on('window-all-closed', () => app.quit());
@@ -335,13 +347,23 @@ function reflow() {
 // resized or changed layout. With the cursor outside the window there is no polling; the
 // next forwarded move over the window starts it again (also for an open or locked panel).
 
-function setClickable(value) {
+// TEMP DIAG: every setIgnoreMouseEvents call goes through here, logged with its caller.
+function ignoreMouseEvents(ignore, options, caller) {
+  diag(`setIgnoreMouseEvents(${ignore}${options ? `, forward=${options.forward}` : ''}) from ${caller}`);
+  if (options) {
+    win.setIgnoreMouseEvents(ignore, options);
+  } else {
+    win.setIgnoreMouseEvents(ignore);
+  }
+}
+
+function setClickable(value, caller = 'updateHitTest') {
   if (value === clickable) return;
   clickable = value;
   if (value) {
-    win.setIgnoreMouseEvents(false);
+    ignoreMouseEvents(false, null, `setClickable <- ${caller}`);
   } else {
-    win.setIgnoreMouseEvents(true, { forward: true });
+    ignoreMouseEvents(true, { forward: true }, `setClickable <- ${caller}`);
   }
 }
 
@@ -385,10 +407,19 @@ function forcedClickable() {
   return Boolean(drag) || ui.pressed || ui.dragOut || shelfDragOutId !== null || dropHover;
 }
 
+// TEMP DIAG: what main sees of the cursor, logged when it changes.
+let diagCursor = '';
+
 function updateHitTest() {
   if (!win || quitting) return;
   const { inside, x, y } = cursorInWindow();
-  setClickable(forcedClickable() || (inside && overVisibleShape(x, y)));
+  const over = inside && overVisibleShape(x, y);
+  const seen = !inside ? 'outside window' : over ? 'over visible shape' : 'over transparent area';
+  if (seen !== diagCursor) {
+    diag(`main sees cursor: ${diagCursor || '(start)'} -> ${seen}`);
+    diagCursor = seen;
+  }
+  setClickable(forcedClickable() || over);
   if (forcedClickable() || inside || performance.now() < hitGraceUntil) {
     startHitPolling();
   } else {
@@ -396,8 +427,25 @@ function updateHitTest() {
   }
 }
 
+// TEMP DIAG: log a poll tick that came more than DIAG_LATE_MS after the previous one.
+const DIAG_LATE_MS = 300;
+let diagLastHitTick = 0;
+
+function hitPollTick() {
+  const now = performance.now();
+  if (diagLastHitTick && now - diagLastHitTick > DIAG_LATE_MS) {
+    diag(`hit poll late: ${Math.round(now - diagLastHitTick)} ms since the last tick (expected ${HIT_POLL_MS})`);
+  }
+  diagLastHitTick = now;
+  updateHitTest();
+}
+
 function startHitPolling() {
-  if (!hitPoll && win && !quitting) hitPoll = setInterval(updateHitTest, HIT_POLL_MS);
+  if (!hitPoll && win && !quitting) {
+    diag('hit poll started');
+    diagLastHitTick = performance.now();
+    hitPoll = setInterval(hitPollTick, HIT_POLL_MS);
+  }
 }
 
 // The window moved, resized or changed layout: it may now be under (or away from) a cursor
@@ -411,6 +459,8 @@ function stopHitPolling() {
   if (!hitPoll) return;
   clearInterval(hitPoll);
   hitPoll = null;
+  diagLastHitTick = 0;
+  diag('hit poll stopped (cursor away)');
   // The renderer reports the cursor again on its next forwarded mouse move.
   if (win && !quitting) win.webContents.send('xeni:pointer-away');
 }
@@ -459,6 +509,7 @@ ipcMain.on('xeni:keyboard', (event, wanted) => {
     if (!win.isFocused()) focusRestore().rememberForeground(win.getNativeWindowHandle());
     win.setFocusable(true);
     win.focus();
+    raiseIfCovered();
     return;
   }
   if (!win.isFocusable()) return;
@@ -469,6 +520,7 @@ ipcMain.on('xeni:keyboard', (event, wanted) => {
   } else {
     focusRestore().forgetForeground();
   }
+  raiseIfCovered();
 });
 
 // --- Placement persistence ---------------------------------------------------------------
@@ -794,6 +846,69 @@ function finishShelfDragOut() {
   updateHitTest();
 }
 
+// TEMP DIAG: "Xeni goes behind other windows" investigation. Remove with every [xeni-diag] line.
+const diag = (...args) => console.log('[xeni-diag]', new Date().toISOString(), ...args);
+
+// TEMP DIAG: the renderer's hover and expand/collapse lines, in this same log.
+ipcMain.on('xeni:diag', (event, text) => {
+  if (fromXeni(event) && typeof text === 'string') diag(`renderer ${text.slice(0, 300)}`);
+});
+
+// --- Always on top ---------------------------------------------------------------------------
+// Xeni must stay above every other window, without touching its window state needlessly:
+//  - raiseIfCovered(): when another window came forward (or the display/power state changed),
+//    moveTop() only, and only if ontop.js finds a real window above Xeni. Never focuses Xeni.
+//  - restoreTopmost(): setAlwaysOnTop again, only when Xeni's topmost style is really missing
+//    (the ontop.js safety net). Guarded so the always-on-top-changed event can't re-enter it.
+
+// Check for windows above Xeni now (display/power events, focus hand-back); ontop.js decides
+// whether to raise, with its rate limit and its handling of raises that don't work.
+function raiseIfCovered() {
+  topmostCheck?.checkAboveNow();
+}
+
+// ontop.js found real windows above Xeni: raise it (moveTop only, never focusing it).
+function raiseXeni(count) {
+  if (!win || win.isDestroyed()) return;
+  win.moveTop();
+  reapplyClickThrough();
+  diag(`raised Xeni (${count} window(s) above)`);
+}
+
+let restoringTopmost = false;
+
+function restoreTopmost() {
+  if (!win || win.isDestroyed() || restoringTopmost) return;
+  restoringTopmost = true;
+  try {
+    win.setAlwaysOnTop(true, 'screen-saver');
+    reapplyClickThrough();
+  } finally {
+    restoringTopmost = false;
+  }
+  console.log(`[xeni] ${new Date().toISOString()} Xeni lost topmost, re-applied`);
+}
+
+// Re-apply the last click-through state after Xeni's window was reordered. In click-through
+// mode this switches it off and on again: that re-installs the mouse-move forwarding that
+// hover-to-expand depends on, in case Windows has silently dropped it (see below). Both calls
+// run back to back, so no click can land in between.
+function reapplyClickThrough() {
+  if (!win || win.isDestroyed() || clickable === null) return;
+  ignoreMouseEvents(false, null, 'reapplyClickThrough');
+  if (!clickable) ignoreMouseEvents(true, { forward: true }, 'reapplyClickThrough');
+}
+
+// ontop.js (loaded after the single-instance lock): the topmost style check every 2s, and a
+// foreground read every 500ms that asks for a raise when another window comes forward.
+let topmostCheck = null;
+
+function startTopmostCheck() {
+  if (!win) return;
+  topmostCheck = require('./ontop');
+  topmostCheck.start(win, { onLost: restoreTopmost, onRaise: raiseXeni });
+}
+
 // --- Window ------------------------------------------------------------------------------
 
 function shutdown() {
@@ -805,6 +920,7 @@ function shutdown() {
   hitPoll = null;
   drag = null;
   inputWatch?.stop();
+  topmostCheck?.stop();
   shelfDragOutId = null;
   shelf.clearTempDir(); // the shelf starts empty every time
 }
@@ -858,7 +974,15 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.setAlwaysOnTop(true, 'screen-saver');
-  setClickable(false);
+  // Electron says always-on-top turned off: let the safety net check the real style now (it
+  // only re-applies if the style is missing; restoreTopmost can't re-enter through here).
+  win.on('always-on-top-changed', (_event, isOnTop) => {
+    if (!isOnTop && !restoringTopmost) topmostCheck?.checkNow();
+  });
+  // TEMP DIAG: log window events (logging only).
+  for (const name of ['blur', 'focus', 'show', 'hide', 'minimize', 'restore']) win.on(name, () => diag(`window ${name}`));
+  win.on('always-on-top-changed', (_event, isOnTop) => diag(`window always-on-top-changed ${isOnTop}`));
+  setClickable(false, 'createWindow');
   // Fallback in case the renderer never reports ready.
   win.once('ready-to-show', () => setTimeout(show, 500));
   win.on('closed', () => {

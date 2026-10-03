@@ -186,6 +186,7 @@ function expand() {
   if (isExpanded()) return;
   onMascotStateChange(true);
   markShapeAnimating();
+  rdiag(`expand animation start (${isCircle() ? 'circle' : 'notch'})`); // TEMP DIAG
   stage.classList.add('expanded');
   reportUiState();
   shelfPanelShown(); // shelf.js: re-check stored files and lay the dots out for this panel
@@ -197,8 +198,18 @@ function collapse() {
   releaseFieldFocus();
   onMascotStateChange(false);
   markShapeAnimating();
+  rdiag(`collapse animation start (${isCircle() ? 'circle' : 'notch'})`); // TEMP DIAG
   stage.classList.remove('expanded');
   reportUiState();
+}
+
+// TEMP DIAG: the end of the shape's expand/collapse animation (the notch body piece, or the
+// docked panel's horizontal bar).
+for (const piece of [document.getElementById('body'), document.querySelector('.dock-h')]) {
+  piece.addEventListener('transitionend', (event) => {
+    if (event.target !== piece || event.propertyName !== 'transform') return;
+    rdiag(`${isExpanded() ? 'expand' : 'collapse'} animation end (${piece.id || 'dock-h'})`);
+  });
 }
 
 // Only hovering the mascot opens the panel: in the notch that is the mascot inside the pill
@@ -206,6 +217,13 @@ function collapse() {
 // never opens. Whether the window takes clicks is decided by main from the real cursor.
 // Each also asks main to re-check click-through right away, so the window is clickable before
 // the user can press (main otherwise polls every 60ms).
+// TEMP DIAG: renderer lines for the hover / glitch investigation, sent to main's log.
+const rdiag = (text) => window.xeni.diag(`${new Date().toISOString()} ${text}`);
+for (const [name, element] of [['hit-area', hitArea], ['mascot-hit', mascotHit], ['surface', surface]]) {
+  element.addEventListener('mouseenter', () => rdiag(`mouseenter ${name} (expanded=${isExpanded()})`));
+  element.addEventListener('mouseleave', () => rdiag(`mouseleave ${name} (expanded=${isExpanded()})`));
+}
+
 hitArea.addEventListener('mouseenter', () => {
   window.xeni.pointerIn();
   if (isCircle() && !isBottomDocked() && !suppressHover) expand();
