@@ -153,7 +153,13 @@ function logStateIfChanged(win, topmost, label) {
 }
 
 function logIneffective(hwnd) {
-  diag(`raise ineffective: rect=${rectText(windowRect(hwnd))}`);
+  let rect = null;
+  try {
+    rect = windowRect(hwnd);
+  } catch {
+    // Diagnostics only.
+  }
+  diag(`raise ineffective: rect=${rectText(rect)}`);
 }
 
 function logCovered(above) {

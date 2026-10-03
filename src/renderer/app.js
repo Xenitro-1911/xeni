@@ -738,10 +738,13 @@ function clearHoverSuppression(event) {
 }
 
 window.xeni.onLayout(handleLayout);
-window.xeni.getLayout().then((initial) => {
-  if (initial) applyLayout(initial);
-  requestAnimationFrame(() => window.xeni.ready());
-});
+window.xeni
+  .getLayout()
+  .then((initial) => {
+    if (initial) applyLayout(initial);
+  })
+  .catch(() => {}) // no layout: main's own fallback shows the window anyway
+  .then(() => requestAnimationFrame(() => window.xeni.ready()));
 
 // --- Drag and context menu ------------------------------------------------------------
 // Left button: press on the mascot and move > 5px to drag. Released without moving: on the

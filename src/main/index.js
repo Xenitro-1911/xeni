@@ -4,6 +4,10 @@ const path = require('path');
 const G = require('../shared/geometry');
 const shelf = require('./shelf');
 
+// A failure somewhere must not take Xeni down: log it and keep running.
+process.on('unhandledRejection', (reason) => console.error('[xeni] unhandled rejection:', reason));
+process.on('uncaughtException', (err) => console.error('[xeni] uncaught exception:', err));
+
 // Chromium stops rendering a window it calculates as covered by other windows (native window
 // occlusion). For an always-on-top, mostly transparent overlay that guess can be wrong and
 // stall Xeni's animations, so turn it off (merged into any existing disable-features value).
@@ -107,6 +111,9 @@ if (!app.requestSingleInstanceLock()) {
     for (const name of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(name, raiseIfCovered);
     powerMonitor.on('resume', raiseIfCovered);
     powerMonitor.on('unlock-screen', raiseIfCovered);
+    // Displays may have changed while asleep or locked.
+    powerMonitor.on('resume', reflow);
+    powerMonitor.on('unlock-screen', reflow);
     startTopmostCheck();
     // TEMP DIAG: log display and power events (logging only).
     for (const name of ['display-added', 'display-removed', 'display-metrics-changed']) {
@@ -114,7 +121,7 @@ if (!app.requestSingleInstanceLock()) {
         diag(`screen ${name}`, display ? `id=${display.id}` : '', changedMetrics ? `changed=${changedMetrics.join(',')}` : ''));
     }
     for (const name of ['resume', 'unlock-screen']) powerMonitor.on(name, () => diag(`powerMonitor ${name}`));
-  });
+  }).catch((err) => console.error('[xeni] startup failed:', err));
   app.on('before-quit', shutdown);
   app.on('window-all-closed', () => app.quit());
 }
@@ -155,13 +162,22 @@ function setWindowBounds({ x, y, width, height }) {
   const got = win.getBounds();
   diag(`setBounds ${fmtBounds(before)} -> ${fmtBounds(target)}`); // TEMP DIAG
   if (!exactBounds(got, target)) {
-    win.setBounds({
-      x: 2 * target.x - got.x,
-      y: 2 * target.y - got.y,
-      width: 2 * target.width - got.width,
-      height: 2 * target.height - got.height,
-    });
-    diag(`bounds drift: wanted ${fmtBounds(target)}, got ${fmtBounds(got)}, corrected to ${fmtBounds(win.getBounds())}`); // TEMP DIAG
+    // Within a pixel: rounding, so ask for the same bounds again. Further off: compensate.
+    const close = ['x', 'y', 'width', 'height'].every((key) => Math.abs(got[key] - target[key]) <= 1);
+    win.setBounds(
+      close
+        ? target
+        : {
+            x: 2 * target.x - got.x,
+            y: 2 * target.y - got.y,
+            width: 2 * target.width - got.width,
+            height: 2 * target.height - got.height,
+          },
+    );
+    const after = win.getBounds();
+    if (!exactBounds(after, target)) {
+      diag(`bounds drift: wanted ${fmtBounds(target)}, got ${fmtBounds(got)}, still ${fmtBounds(after)} after correcting`); // TEMP DIAG
+    }
   }
   noteWindowChanged();
 }
@@ -357,6 +373,7 @@ function commitPendingLayout(id) {
   win.webContents.send('xeni:bounds-applied', committedId);
   onCommit?.();
   updateHitTest();
+  runPendingReflow();
 }
 
 // Drop the pending resize without applying it. Its onCommit is explicitly rejected: it does
@@ -367,6 +384,7 @@ function cancelPendingLayout() {
   clearTimeout(timer);
   pendingLayout = null;
   onCancel?.();
+  runPendingReflow();
 }
 
 ipcMain.on('xeni:layout-ready', (event, id) => {
@@ -377,9 +395,25 @@ ipcMain.on('xeni:layout-ready', (event, id) => {
 // animation short (layouts are applied without transitions). Also brings Xeni back to its
 // saved spot when that display is reconnected.
 function reflow() {
-  if (!win || quitting || drag || tween || pendingLayout || view?.menuSpace) return;
+  if (!win || quitting || view?.menuSpace) return;
+  if (drag || tween || pendingLayout) {
+    reflowPending = true; // run again once that move, snap or resize is done
+    return;
+  }
+  reflowPending = false;
   const layout = placementLayout();
   if (!sameBounds(win.getBounds(), layout.bounds)) applyLayout(layout);
+}
+
+// A display change came in during a move, snap or resize. Run it after the code that just
+// finished (not inside it), as a microtask: reflow() waits again if something else started.
+let reflowPending = false;
+
+function runPendingReflow() {
+  if (!reflowPending) return;
+  queueMicrotask(() => {
+    if (reflowPending) reflow();
+  });
 }
 
 // --- Click-through follows the real cursor ------------------------------------------------
@@ -460,9 +494,13 @@ function forcedClickable() {
 // Skipped when the cursor is away on purpose: the left button is held, a shelf item is being
 // dragged out, or a drop is hovering. Then nothing is sent until the cursor has come back and
 // left again.
+// A departure skipped that way is remembered (cursorAwaySkipped): once the reason clears and the
+// cursor is still away from the shape, the timeout is started then (rearmCursorAway). Still one
+// message per departure.
 const CURSOR_AWAY_MS = 400;
 let cursorAway = true; // until the cursor is first seen over Xeni
 let cursorAwayTimer = null;
+let cursorAwaySkipped = false;
 
 function cursorAwayOnPurpose() {
   return Boolean(inputWatch?.isLeftButtonDown()) || ui.dragOut || shelfDragOutId !== null || dropHover;
@@ -473,13 +511,43 @@ function trackCursorAway(away) {
   cursorAway = away;
   clearTimeout(cursorAwayTimer);
   cursorAwayTimer = null;
-  if (!away || cursorAwayOnPurpose()) return;
+  cursorAwaySkipped = false;
+  if (!away) return;
+  if (cursorAwayOnPurpose()) {
+    cursorAwaySkipped = true;
+    return;
+  }
+  startCursorAwayTimer();
+}
+
+function startCursorAwayTimer() {
+  clearTimeout(cursorAwayTimer);
   cursorAwayTimer = setTimeout(() => {
     cursorAwayTimer = null;
-    if (!win || win.isDestroyed() || quitting || !cursorAway || cursorAwayOnPurpose()) return;
+    if (!win || win.isDestroyed() || quitting || !cursorAway) return;
+    if (cursorAwayOnPurpose()) {
+      cursorAwaySkipped = true;
+      return;
+    }
     win.webContents.send('xeni:cursor-outside');
     diag('watchdog: sent'); // TEMP DIAG
   }, CURSOR_AWAY_MS);
+}
+
+// The reason a departure was skipped may have cleared (button released, drag-out finished,
+// drop hover ended): if the cursor is still away from Xeni's visible shape, start the timeout
+// now. If it is back over the shape, nothing to do.
+function rearmCursorAway(reason) {
+  if (!cursorAwaySkipped || cursorAwayTimer || !win || win.isDestroyed() || quitting || cursorAwayOnPurpose()) return;
+  const { inside, x, y } = cursorInWindow();
+  if (inside && overVisibleShape(x, y)) {
+    cursorAwaySkipped = false;
+    return;
+  }
+  cursorAwaySkipped = false;
+  cursorAway = true;
+  diag(`watchdog: re-armed after ${reason}`); // TEMP DIAG
+  startCursorAwayTimer();
 }
 
 // TEMP DIAG: what main sees of the cursor, logged when it changes.
@@ -558,6 +626,7 @@ ipcMain.on('xeni:ui-state', (event, state) => {
   if (typeof state.animating !== 'boolean' || typeof state.collapsePending !== 'boolean') return;
   // TEMP DIAG: the window state as main sees it.
   diag(`ui state: expanded=${state.expanded} animating=${state.animating} collapsePending=${state.collapsePending} pressed=${state.pressed} dragOut=${state.dragOut} menu=${state.menu !== null}`);
+  const dragOutEnded = ui.dragOut && !state.dragOut;
   ui = {
     expanded: state.expanded,
     menu: state.menu === null ? null : clampToWindow(state.menu),
@@ -567,6 +636,7 @@ ipcMain.on('xeni:ui-state', (event, state) => {
     collapsePending: state.collapsePending,
   };
   updateHitTest();
+  if (dragOutEnded) rearmCursorAway('text/link drag-out ended');
 });
 
 ipcMain.on('xeni:pointer-in', (event) => {
@@ -644,7 +714,7 @@ let queuedSave = null;
 
 function savePlacement() {
   queuedSave = JSON.stringify(placement);
-  if (!saving) flushSaves();
+  if (!saving) flushSaves().catch((err) => console.error('[xeni] could not save placement:', err));
 }
 
 async function flushSaves() {
@@ -700,6 +770,7 @@ function tweenCircleTo(circle, done) {
     if (t === 1) {
       stopTween();
       done();
+      runPendingReflow();
     }
   }, TICK_MS);
 }
@@ -895,6 +966,7 @@ function startInputWatch() {
     setLeftButton(false);
     restoreAfterEating();
     finishShelfDragOut();
+    rearmCursorAway('button released');
   });
   inputWatch.start();
 }
@@ -904,8 +976,12 @@ function setDropHover(near, why = '') {
   diag(`dropHover ${near}${why ? ` (${why})` : ''}`); // TEMP DIAG
   dropHover = near;
   updateHitTest();
-  if (near) growForEating();
-  else restoreAfterEating();
+  if (near) {
+    growForEating();
+  } else {
+    restoreAfterEating();
+    rearmCursorAway('drop hover ended');
+  }
 }
 
 // Drop-zone grace: once the renderer has a drag over Xeni, leaving the zone keeps dropHover
@@ -1060,11 +1136,11 @@ ipcMain.on('xeni:shelf-add', (event, descriptors) => {
   // Ignore Xeni's own item being dropped back onto it.
   if (!fromXeni(event) || !Array.isArray(descriptors) || shelfDragOutId !== null) return;
   const valid = descriptors.slice(0, shelf.MAX_ITEMS_PER_DROP).filter(shelf.validDescriptor);
-  if (valid.length) shelf.add(valid);
+  if (valid.length) shelf.add(valid).catch((err) => console.warn('[xeni] shelf: could not add:', err));
 });
 
 ipcMain.on('xeni:shelf-check', (event, id) => {
-  if (fromXeni(event) && (id === null || typeof id === 'string')) shelf.check(id);
+  if (fromXeni(event) && (id === null || typeof id === 'string')) shelf.check(id).catch(() => {});
 });
 
 // Text and links are dragged out by the renderer (a plain HTML drag); this arrives on dragend
@@ -1072,6 +1148,7 @@ ipcMain.on('xeni:shelf-check', (event, id) => {
 ipcMain.on('xeni:shelf-drag-end', (event, id) => {
   if (!fromXeni(event) || typeof id !== 'string') return;
   if (!cursorInWindow().inside) shelf.remove(id);
+  rearmCursorAway('shelf drag-end');
 });
 
 // Files, folders and images are dragged out with startDrag (the original path, or the image's
@@ -1083,17 +1160,22 @@ ipcMain.on('xeni:shelf-start-drag', (event, id) => {
   // A network path is never checked here (a dead share would block): its last check counts.
   const gone = !item || !item.path || (shelf.isUncPath(item.path) ? item.missing : !fs.existsSync(item.path));
   if (gone) {
-    shelf.check(id).then(sendShelf); // greys a moved/deleted item; always answers the renderer
+    // Greys a moved/deleted item; always answers the renderer.
+    shelf.check(id).catch(() => {}).then(sendShelf);
     return;
   }
   shelfDragOutId = id;
   updateHitTest();
+  // On Windows startDrag usually blocks this process until the drop is done.
+  const dragStartedAt = Date.now();
   try {
     event.sender.startDrag({ file: item.path, icon: shelf.dragIcon(item) });
   } catch (err) {
     console.warn('[xeni] shelf: could not start the drag:', err.message);
   }
+  diag(`startDrag blocked main for ${Date.now() - dragStartedAt} ms`); // TEMP DIAG
   if (!inputWatch || !inputWatch.isLeftButtonDown()) finishShelfDragOut();
+  rearmCursorAway('startDrag returned');
 });
 
 // Remove the dragged-out item only if it was dropped outside Xeni's window; either way the
@@ -1108,6 +1190,7 @@ function finishShelfDragOut() {
     sendShelf();
   }
   updateHitTest();
+  rearmCursorAway('shelf drag-out finished');
 }
 
 // TEMP DIAG: "Xeni goes behind other windows" investigation. Remove with every [xeni-diag] line.
@@ -1298,5 +1381,5 @@ function createWindow() {
     shutdown();
     win = null;
   });
-  win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  win.loadFile(path.join(__dirname, '../renderer/index.html')).catch((err) => console.error('[xeni] could not load the page:', err));
 }
