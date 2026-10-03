@@ -405,19 +405,24 @@ function instantly(apply) {
 }
 
 // End settle-type animations (edge squash, landing, lock badge, pill morph) at once, so they
-// can't carry on over a new layout or a drag. .instant only stops transitions.
-function cancelSettleAnimations() {
+// can't carry on over a new layout or a drag. .instant only stops transitions. The mascot's
+// chew (eating) is left to end on its own.
+function cancelSettleAnimations(caller) {
   clearTimeout(morphTimer);
   stage.classList.remove('squash', 'morph-in');
+  const finished = [];
   for (const animation of stage.getAnimations({ subtree: true })) {
-    if (animation instanceof CSSAnimation) animation.finish();
+    if (!(animation instanceof CSSAnimation) || animation.animationName === 'mascot-chew') continue;
+    finished.push(animation.animationName);
+    animation.finish();
   }
+  rdiag(`fast-forward from ${caller}: ${finished.join(',') || 'none'} (eating=${mascotWrap.classList.contains('eating')})`); // TEMP DIAG
 }
 
 // Lay out for a view from main, as a jump. When settling into the notch, start as the circle
 // at the pill's centre; morphIntoNotch() then grows it into the pill.
 function applyLayout(next) {
-  cancelSettleAnimations();
+  cancelSettleAnimations('applyLayout');
   const intoNotch = next.settle === 'notch';
   instantly(() => {
     setGeometry(next);
@@ -661,7 +666,7 @@ function startDrag(event) {
   dragState.active = true;
   clearLock();
   cancelCollapse();
-  cancelSettleAnimations();
+  cancelSettleAnimations('startDrag');
   clearTimeout(settleTimer);
   stopBlinking();
   stopGlancing();
@@ -893,6 +898,7 @@ let pointer = null;
 let eyeCenter = null;
 
 function onMascotStateChange(expanding) {
+  shrinkEatingMascot(expanding ? 'expand' : 'collapse');
   if (!expanding) stopFollowing();
   scheduleGlance();
   if (reducedMotion.matches) return;
@@ -1017,6 +1023,12 @@ function eatOrigin() {
   return isCircle() && (edge === 'left' || edge === 'right' || edge === 'bottom') ? edge : 'top';
 }
 
+// TEMP DIAG: where eating happens, for the log.
+function eatState() {
+  const where = isCircle() ? `docked ${stage.dataset.edge}` : 'notch';
+  return `${where}, ${isExpanded() ? 'expanded' : 'collapsed'}`;
+}
+
 // The largest scale (at most 3) that keeps the grown mascot inside the window, with a margin.
 function eatScale(from) {
   const r = mascotWrap.getBoundingClientRect(); // the SVG's normal box (it fills the wrap)
@@ -1040,10 +1052,14 @@ function setMascotEating(open) {
   if (reducedMotion.matches) return;
   if (open) {
     const from = eatOrigin();
+    const scale = eatScale(from);
     mascotWrap.dataset.eatFrom = from;
-    mascotWrap.style.setProperty('--eat-scale', eatScale(from).toFixed(3));
+    mascotWrap.style.setProperty('--eat-scale', scale.toFixed(3));
     mascotWrap.classList.add('eating', 'eat-big');
+    window.xeni.diag(`[xeni-diag] eating scale: ${scale.toFixed(3)} (${eatState()})`); // TEMP DIAG
+    startEatFrameWatch(); // TEMP DIAG
   } else {
+    rdiag(`eating shrink (${eatState()})`); // TEMP DIAG
     mascotWrap.classList.remove('eat-big');
     // Nothing to shrink back from (no transition started): done now.
     const shrinking = mascot.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === 'scale');
@@ -1051,8 +1067,19 @@ function setMascotEating(open) {
   }
 }
 
+// The panel opens or closes while the mascot is big (e.g. the hover right after a drop): the
+// size it grew to was worked out for the old state, so shrink back now, with the panel's own
+// animation. A chew in progress carries on at normal size.
+function shrinkEatingMascot(reason) {
+  if (!mascotWrap.classList.contains('eat-big')) return;
+  rdiag(`eating: ${reason} while big, shrinking now`); // TEMP DIAG
+  mascotWrap.classList.remove('eat-big');
+}
+
 function endEating() {
   if (mascotWrap.classList.contains('eat-big')) return;
+  if (mascotWrap.classList.contains('eating')) rdiag('eating end'); // TEMP DIAG
+  stopEatFrameWatch(); // TEMP DIAG
   mascotWrap.classList.remove('eating');
   delete mascotWrap.dataset.eatFrom;
   mascotWrap.style.removeProperty('--eat-scale');
@@ -1065,16 +1092,38 @@ function mascotSwallow() {
     return;
   }
   mascot.classList.add('chewing');
+  rdiag('eating chew'); // TEMP DIAG
 }
 
 function onChewEnd(event) {
   if (event.animationName !== 'mascot-chew') return;
+  rdiag(`eating chew ${event.type === 'animationend' ? 'end' : 'cancelled'}`); // TEMP DIAG
   mascot.classList.remove('chewing');
   setMascotEating(false);
 }
 
 function onEatTransitionEnd(event) {
   if (event.target === mascot && event.propertyName === 'scale') endEating();
+}
+
+// TEMP DIAG: frame gaps over 50 ms while eating (the loop runs only while eating).
+let eatFrame = 0;
+let eatFrameAt = 0;
+
+function startEatFrameWatch() {
+  if (eatFrame) return;
+  eatFrameAt = performance.now();
+  const tick = (now) => {
+    if (now - eatFrameAt > 50) rdiag(`eating frame gap: ${Math.round(now - eatFrameAt)} ms`);
+    eatFrameAt = now;
+    eatFrame = requestAnimationFrame(tick);
+  };
+  eatFrame = requestAnimationFrame(tick);
+}
+
+function stopEatFrameWatch() {
+  cancelAnimationFrame(eatFrame);
+  eatFrame = 0;
 }
 
 mascot.addEventListener('animationend', onChewEnd);

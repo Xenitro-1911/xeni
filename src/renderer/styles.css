@@ -462,6 +462,7 @@ html, body {
   width: 100%;
   height: 100%;
   transform-origin: 50% 100%;
+  overflow: visible; /* the shelf tint's glow reaches just past the art's box */
   /* Eating (shelf drops): shrinks back from --eat-scale. */
   transition: scale 250ms ease-in-out;
 }
@@ -845,8 +846,8 @@ html, body {
 }
 
 /* --- Shelf (F1) ------------------------------------------------------------------------
-   Mascot: open mouth and eating while something is dragged over Xeni, a dark spot in its
-   tummy while the shelf holds something. Island 1: the dots grid (positions and scales come from shelf.js as transforms).
+   Mascot: open mouth and eating while something is dragged over Xeni, a glossy blue tint
+   while the shelf holds something. Island 1: the dots grid (positions and scales come from shelf.js as transforms).
    Island 2: the hover preview. The NI circle slot shows the item count. */
 .drop-mouth {
   opacity: 0;
@@ -876,15 +877,14 @@ html, body {
  * --eat-scale, which app.js sets so it stays inside the window. It grows from the side facing
  * free space (data-eat-from). Only the mascot wrap's own box is used for hit tests, and while
  * eating it takes no pointer events, so the bigger drawing never changes what is hoverable.
- * z-index lifts it over the islands, which otherwise paint over it.
+ * z-index lifts it over the islands, which otherwise paint over it. No will-change: a
+ * will-change layer keeps the raster scale it was created at, so the grown SVG would be the
+ * small one stretched (blurry). Without it the scale transition still runs on the compositor
+ * (rastered for its largest scale) and the SVG is repainted sharp at rest.
  */
 .mascot-wrap.eating {
   z-index: 2;
   pointer-events: none;
-}
-
-.eating .mascot {
-  will-change: scale;
 }
 
 .eat-big .mascot {
@@ -897,13 +897,13 @@ html, body {
 [data-eat-from="right"] .mascot  { transform-origin: 100% 50%; }
 [data-eat-from="bottom"] .mascot { transform-origin: 50% 100%; }
 
-/* Something on the shelf: a soft near-black spot in the tummy (only opacity changes). */
-.tummy-spot {
+/* Something on the shelf: the blue tint, glow and gloss fade in (only opacity changes). */
+.shelf-tint {
   opacity: 0;
   transition: opacity 250ms ease-in-out;
 }
 
-.tummy-full .tummy-spot {
+.tummy-full .shelf-tint {
   opacity: 1;
 }
 

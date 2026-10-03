@@ -37,17 +37,31 @@
                 <stop offset="0.45" stop-color="#ffffff"/>
                 <stop offset="1" stop-color="#dfe3ea"/>
               </linearGradient>
-              <!-- Tummy spot: near-black core fading out into a faint dark glow. -->
-              <radialGradient id="tummy-spot-fill" cx="0.5" cy="0.5" r="0.5">
-                <stop offset="0" stop-color="#050506" stop-opacity="1"/>
-                <stop offset="0.38" stop-color="#0b0c0e" stop-opacity="0.92"/>
-                <stop offset="0.62" stop-color="#1c1f24" stop-opacity="0.38"/>
-                <stop offset="1" stop-color="#2a2e35" stop-opacity="0"/>
+              <!-- Shelf tint (while the shelf holds anything): glossy light blue. -->
+              <linearGradient id="tint-body" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#e6f3ff"/>
+                <stop offset="0.55" stop-color="#bfdfff"/>
+                <stop offset="1" stop-color="#94c6fb"/>
+              </linearGradient>
+              <radialGradient id="tint-gloss" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+                <stop offset="0.6" stop-color="#ffffff" stop-opacity="0.45"/>
+                <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="tint-glow" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0.7" stop-color="#5aa9ff" stop-opacity="0.6"/>
+                <stop offset="0.85" stop-color="#5aa9ff" stop-opacity="0.25"/>
+                <stop offset="1" stop-color="#5aa9ff" stop-opacity="0"/>
               </radialGradient>
             </defs>
+            <!-- Shelf tint, glow: just around the body (the body hides its middle). -->
+            <ellipse class="shelf-tint" cx="37" cy="38" rx="38" ry="37" fill="url(#tint-glow)"/>
             <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#mascot-shade)"/>
-            <!-- Tummy spot: something inside, shown while the shelf holds anything. -->
-            <ellipse class="tummy-spot" cx="37" cy="60.5" rx="12" ry="7.5" fill="url(#tummy-spot-fill)"/>
+            <!-- Shelf tint, body: blue over the white, with a static glossy highlight. -->
+            <g class="shelf-tint">
+              <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#tint-body)"/>
+              <ellipse cx="35" cy="21.5" rx="19" ry="8" fill="url(#tint-gloss)"/>
+            </g>
             <g class="eyes" id="eyes" fill="#141518">
               <ellipse class="eye" cx="30.5" cy="42" rx="3.4" ry="5"/>
               <ellipse class="eye" cx="43.5" cy="42" rx="3.4" ry="5"/>

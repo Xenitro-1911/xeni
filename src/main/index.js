@@ -143,6 +143,7 @@ function setWindowBounds({ x, y, width, height }) {
     return;
   }
   win.setBounds({ x: toInt(x), y: toInt(y), width: toInt(width), height: toInt(height) });
+  diag(`setBounds ${toInt(x)},${toInt(y)} ${toInt(width)}x${toInt(height)}`); // TEMP DIAG
   noteWindowChanged();
 }
 
@@ -517,6 +518,8 @@ ipcMain.on('xeni:ui-state', (event, state) => {
   if (typeof state.expanded !== 'boolean' || typeof state.pressed !== 'boolean') return;
   if (typeof state.dragOut !== 'boolean' || (state.menu !== null && !isRect(state.menu))) return;
   if (typeof state.animating !== 'boolean' || typeof state.collapsePending !== 'boolean') return;
+  // TEMP DIAG: the window state as main sees it.
+  diag(`ui state: expanded=${state.expanded} animating=${state.animating} collapsePending=${state.collapsePending} pressed=${state.pressed} dragOut=${state.dragOut} menu=${state.menu !== null}`);
   ui = {
     expanded: state.expanded,
     menu: state.menu,
@@ -814,12 +817,14 @@ function startInputWatch() {
   inputWatch.on('hold', () => {
     const near = nearDropTarget();
     if (near !== dropHover) {
+      diag(`dropHover ${near}`); // TEMP DIAG
       dropHover = near;
       updateHitTest();
     }
   });
   inputWatch.on('release', () => {
     if (dropHover) {
+      diag('dropHover false (button released)'); // TEMP DIAG
       dropHover = false;
       updateHitTest();
     }

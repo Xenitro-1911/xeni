@@ -107,11 +107,28 @@ window.xeni.onShelf((items) => {
     if (!out || (out.kind !== 'text' && out.kind !== 'link')) shelfDraggingOutId = null;
   }
   reportUiState();
+  rdiag(`shelf update: ${shelfItems.length} item(s) (chewing=${mascot.classList.contains('chewing')})`); // TEMP DIAG
+  // Right after a drop the mascot is still chewing: the count and the tint follow once it
+  // swallows, so they don't change at the same moment as the chew and shrink.
+  if (!mascot.classList.contains('chewing')) showShelfCount();
+  rebuildShelfDots();
+});
+
+// The count in the NI circle slot and the mascot's tint.
+function showShelfCount() {
   const count = shelfItems.length;
   setCircleContent(count ? (count > 99 ? '99+' : String(count)) : null);
   mascot.classList.toggle('tummy-full', count > 0);
-  rebuildShelfDots();
-});
+  rdiag(`NI count set: ${count}`); // TEMP DIAG
+}
+
+// Runs after app.js's own chew-end handler (registered first), so 'chewing' is gone by now.
+function onShelfChewEnd(event) {
+  if (event.animationName === 'mascot-chew') showShelfCount();
+}
+
+mascot.addEventListener('animationend', onShelfChewEnd);
+mascot.addEventListener('animationcancel', onShelfChewEnd);
 
 // The panel opened (app.js expand): re-check stored files and lay the dots out for it.
 function shelfPanelShown() {
@@ -148,6 +165,7 @@ function onDragOver(event) {
   setMouthOpen(true);
 }
 
+document.addEventListener('dragenter', (event) => rdiag(`dragenter ${event.target.id || event.target.nodeName}`)); // TEMP DIAG
 document.addEventListener('dragenter', onDragOver);
 document.addEventListener('dragover', onDragOver);
 
@@ -155,10 +173,12 @@ document.addEventListener('dragleave', (event) => {
   // Leaving the window (moves between elements inside it are followed by a dragover).
   const outside = event.clientX <= 0 || event.clientY <= 0 ||
     event.clientX >= window.innerWidth || event.clientY >= window.innerHeight;
+  rdiag(`dragleave (outside=${outside})`); // TEMP DIAG
   if (outside) setMouthOpen(false);
 });
 
 document.addEventListener('drop', (event) => {
+  rdiag(`drop (target=${isShelfDropTarget(event)}, expanded=${isExpanded()})`); // TEMP DIAG
   if (!isShelfDropTarget(event)) {
     setMouthOpen(false);
     return;
