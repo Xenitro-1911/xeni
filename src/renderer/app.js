@@ -192,7 +192,7 @@ function expand() {
   startShapeAnimation('expand');
   stage.classList.add('expanded');
   reportUiState();
-  shelfPanelShown(); // shelf.js: re-check stored files and lay the dots out for this panel
+  launcherPanelShown(); // launcher.js: island 1 starts on the home layer
 }
 
 function collapse() {
@@ -355,7 +355,7 @@ function reportUiState() {
   const state = {
     expanded: isExpanded(),
     menu: open ? { x: menu.offsetLeft, y: menu.offsetTop, width: menu.offsetWidth, height: menu.offsetHeight } : null,
-    pressed: dragState !== null || shelfPanning(),
+    pressed: dragState !== null || dotGridPanning(),
     dragOut: shelfDraggingOut(),
     animating: shapeAnimation !== null,
     collapsePending: collapseTimer !== null,

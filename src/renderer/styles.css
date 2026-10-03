@@ -929,7 +929,60 @@ html, body {
   letter-spacing: -0.02em;
 }
 
-.shelf-grid {
+/* Island 1 layers (launcher.js): the home layer (feature dots) or one feature's layer. The
+   inactive one fades out and scales a little (home grows away, a feature shrinks away), then
+   is hidden so it takes no pointer events. */
+.i1-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transition: opacity 180ms ease-out, transform 180ms ease-out, visibility 0s;
+}
+
+.i1-layer:not(.active) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 180ms ease-out, transform 180ms ease-out, visibility 0s linear 180ms;
+}
+
+.i1-layer[data-layer="home"]:not(.active) {
+  transform: scale(1.06);
+}
+
+.i1-layer:not([data-layer="home"]):not(.active) {
+  transform: scale(0.94);
+}
+
+/* Back to the home layer: top-left corner, clear of the centred dots at zoom 1. */
+.i1-back {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.i1-back:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.i1-back svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+/* The shared dot grid (dotgrid.js): positions and scales come from it as transforms. */
+.dot-grid {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -937,12 +990,12 @@ html, body {
   touch-action: none;
 }
 
-.shelf-dot {
+.grid-dot {
   position: absolute;
   left: 0;
   top: 0;
-  width: var(--shelf-dot);
-  height: var(--shelf-dot);
+  width: var(--dot-size);
+  height: var(--dot-size);
   border-radius: 50%;
   overflow: hidden;
   display: flex;
@@ -972,11 +1025,44 @@ html, body {
   opacity: 0.3;
 }
 
-.shelf-dot:hover {
+.grid-dot:hover {
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
 }
 
-.shelf-preview {
+/* A launcher feature dot: its icon, and a count badge on its edge (so not clipped). */
+.feature-dot {
+  overflow: visible;
+}
+
+.feature-dot svg {
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+.feature-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: #fff;
+  color: #161616;
+  font: 700 9px/14px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  letter-spacing: 0;
+  text-align: center;
+  pointer-events: none;
+}
+
+.feature-badge[hidden] {
+  display: none;
+}
+
+.shelf-preview,
+.feature-preview {
   position: absolute;
   inset: 0;
   padding: 12px;
@@ -988,7 +1074,8 @@ html, body {
   font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
 }
 
-.shelf-preview[hidden] {
+.shelf-preview[hidden],
+.feature-preview[hidden] {
   display: none;
 }
 
@@ -1000,12 +1087,14 @@ html, body {
   object-fit: contain;
 }
 
-.shelf-preview-name {
+.shelf-preview-name,
+.feature-preview-label {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.shelf-preview-type {
+.shelf-preview-type,
+.feature-preview-detail {
   color: rgba(255, 255, 255, 0.55);
 }
 
@@ -1118,6 +1207,14 @@ html, body {
 
   .chewing .drop-mouth {
     animation: none;
+  }
+
+  /* Island 1 layers: a plain fade. */
+  .i1-layer,
+  .i1-layer:not(.active),
+  .i1-layer[data-layer="home"]:not(.active),
+  .i1-layer:not([data-layer="home"]):not(.active) {
+    transform: none;
   }
 
   .eat-big .mascot {

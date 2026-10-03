@@ -1,9 +1,11 @@
 // Shelf (F1): things dragged onto Xeni are held until dragged back out. The list itself lives
 // in the main process (src/main/shelf.js); this file receives it, and handles drops, the count
-// in the notch island's circle slot, the mascot's mouth and tummy, the dots grid in island 1,
-// the hover preview in island 2, and dragging items back out.
-// Loaded after app.js, whose globals it uses (stage, surface, hitArea, mascot, isExpanded,
-// isCircle, setCircleContent, reportUiState, reducedMotion, px, layout).
+// in the notch island's circle slot, the mascot's mouth and tummy, the dots grid in its island
+// 1 layer (the shared dot grid, dotgrid.js), the hover preview in island 2, and dragging items
+// back out. It registers itself with the launcher (launcher.js).
+// Loaded after app.js, dotgrid.js and launcher.js, whose globals it uses (stage, surface,
+// hitArea, mascot, isExpanded, isCircle, setCircleContent, reportUiState, reducedMotion, px,
+// layout, createDotGrid, registerFeature, openFeature, refreshFeatureBadges, FEATURE_COLORS).
 
 // Dot colours by kind and file type. Placeholder colours: change them here.
 const SHELF_COLORS = {
@@ -30,43 +32,28 @@ const SHELF_FILE_TYPES = {
 
 const SHELF_GLYPHS = { text: 'T', link: '↗', folder: '▤' };
 
-const SHELF_DOT_PX = 30; // dot diameter at zoom 1, in the centre of the grid
-const SHELF_DOT_SPACING = SHELF_DOT_PX + 4; // centre-to-centre distance in the honeycomb
-const SHELF_EDGE_SCALE = 0.72; // dots shrink toward this near the grid's edges
-const SHELF_ZOOM_MIN = 0.6;
-const SHELF_ZOOM_MAX = 2.5;
-const SHELF_PAN_PAD = 6; // how far content may stay inside the edge when panned fully
 const SHELF_PREVIEW_DELAY_MS = 500; // hovering a dot this long shows its preview
 const SHELF_PREVIEW_TEXT_CHARS = 400;
 const SHELF_MAX_IMAGE_BYTES = 25 * 1024 * 1024; // same cap as main
 
 let shelfItems = [];
 let shelfDraggingOutId = null; // an item of ours is being dragged out
-let shelfPanState = null; // { pointerId, x, y, panX, panY } while the grid is dragged
 let shelfPreviewTimer = null;
-const shelfView = { zoom: 1, panX: 0, panY: 0 };
-let shelfGridFrame = 0;
 
-// Mounted into the existing island content containers (island 1: dots, island 2: preview).
-const shelfGrid = document.createElement('div');
-shelfGrid.className = 'shelf-grid';
-shelfGrid.style.setProperty('--shelf-dot', px(SHELF_DOT_PX));
-document.querySelector('.island-1 .island-content').append(shelfGrid);
+// The dots grid goes into the shelf's island 1 layer (see registerFeature at the end), the
+// preview into island 2's content container.
+const shelfGrid = createDotGrid('shelf-grid');
 
 const shelfPreview = document.createElement('div');
 shelfPreview.className = 'shelf-preview';
 shelfPreview.hidden = true;
 document.querySelector('.island-2 .island-content').append(shelfPreview);
 
-const shelfDots = new Map(); // id -> { el, item, x, y } (x, y: honeycomb position at zoom 1)
+const shelfDots = new Map(); // id -> { el, item }
 
 // Used by app.js (reportUiState).
 function shelfDraggingOut() {
   return shelfDraggingOutId !== null;
-}
-
-function shelfPanning() {
-  return shelfPanState !== null;
 }
 
 // --- Kinds, colours, labels ----------------------------------------------------------------
@@ -125,6 +112,7 @@ function showShelfCount() {
   const count = shelfItems.length;
   setCircleContent(count ? (count > 99 ? '99+' : String(count)) : null);
   mascot.classList.toggle('tummy-full', count > 0);
+  refreshFeatureBadges(); // the launcher's shelf dot shows the same count
   rdiag(`NI count set: ${count}`); // TEMP DIAG
 }
 
@@ -135,11 +123,11 @@ function shelfSwallowed() {
   showShelfCount();
 }
 
-// The panel opened (app.js expand): re-check stored files and lay the dots out for it.
-function shelfPanelShown() {
+// The shelf layer opened: re-check stored files and lay the dots out for it.
+function shelfLayerShown() {
   if (!shelfItems.length) return;
   window.xeni.shelfCheck(null);
-  scheduleShelfGrid();
+  shelfGrid.schedule();
 }
 
 // --- Receiving drops ---------------------------------------------------------------------
@@ -261,6 +249,8 @@ document.addEventListener('drop', (event) => {
   };
   // Fly, chew, then shrink back; doesn't wait for the shelf.
   mascotEat(event.clientX, event.clientY, dropCrumbColor(files, strings));
+  // Open panel: show the shelf, so the item can be seen landing. Collapsed: nothing opens.
+  if (isExpanded()) openFeature('shelf', 'drop');
   closePanelAfterDrag();
   collectShelfDrop(files, strings)
     .then((descriptors) => {
@@ -305,62 +295,31 @@ async function collectShelfDrop(files, { uriList, html, plain }) {
   return [URL_PATTERN.test(text) ? { kind: 'link', url: text } : { kind: 'text', text: plain }];
 }
 
-// --- Dots grid (island 1) ----------------------------------------------------------------
-// Honeycomb like the Apple Watch home screen: the first item in the centre, then ring by ring
-// outward, rows offset by half a dot. Dots shrink a little toward the grid's edges. Ctrl +
-// wheel (and a touchpad pinch, which arrives the same way) zooms; wheel or dragging the
-// background pans when the grid is bigger than the island. Everything is recomputed only on
-// these inputs and on changes, at most once per frame.
-
-const HEX_DIRECTIONS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
-
-function honeycomb(count) {
-  const cells = count ? [[0, 0]] : [];
-  for (let ring = 1; cells.length < count; ring++) {
-    let q = -ring;
-    let r = ring;
-    for (let side = 0; side < 6; side++) {
-      for (let step = 0; step < ring; step++) {
-        if (cells.length >= count) return cells;
-        cells.push([q, r]);
-        q += HEX_DIRECTIONS[side][0];
-        r += HEX_DIRECTIONS[side][1];
-      }
-    }
-  }
-  return cells;
-}
+// --- Dots grid (island 1, the shelf layer) ---------------------------------------------------
+// Laid out, zoomed and panned by the shared dot grid; the shelf only makes and fills the dots.
 
 function rebuildShelfDots() {
-  const cells = honeycomb(shelfItems.length);
   const seen = new Set();
-  shelfItems.forEach((item, index) => {
-    const [q, r] = cells[index];
+  for (const item of shelfItems) {
     let dot = shelfDots.get(item.id);
     if (!dot) {
       dot = { el: makeShelfDot(item.id), item };
       shelfDots.set(item.id, dot);
-      shelfGrid.append(dot.el);
     }
     dot.item = item;
-    dot.x = SHELF_DOT_SPACING * (q + r / 2);
-    dot.y = SHELF_DOT_SPACING * (Math.sqrt(3) / 2) * r;
     fillShelfDot(dot.el, item);
     seen.add(item.id);
-  });
-  for (const [id, dot] of shelfDots) {
-    if (!seen.has(id)) {
-      dot.el.remove();
-      shelfDots.delete(id);
-    }
   }
+  for (const id of shelfDots.keys()) {
+    if (!seen.has(id)) shelfDots.delete(id);
+  }
+  shelfGrid.setDots(shelfItems.map((item) => shelfDots.get(item.id).el)); // removes the rest
   if (!shelfItems.length) hideShelfPreview();
-  scheduleShelfGrid();
 }
 
 function makeShelfDot(id) {
   const el = document.createElement('div');
-  el.className = 'shelf-dot';
+  el.className = 'grid-dot shelf-dot';
   el.draggable = true;
   el.dataset.id = id;
   el.addEventListener('mouseenter', () => onShelfDotEnter(id));
@@ -388,108 +347,6 @@ function fillShelfDot(el, item) {
     el.replaceChildren(label);
   }
 }
-
-function scheduleShelfGrid() {
-  if (!shelfGridFrame) shelfGridFrame = requestAnimationFrame(renderShelfGrid);
-}
-
-// Keep the content inside the island: centred when it fits, otherwise pannable up to its edges.
-function clampShelfPan(width, height) {
-  const dots = [...shelfDots.values()];
-  if (!dots.length) return;
-  const half = (SHELF_DOT_PX / 2) * shelfView.zoom;
-  const xs = dots.map((dot) => dot.x * shelfView.zoom);
-  const ys = dots.map((dot) => dot.y * shelfView.zoom);
-  const clampAxis = (pan, min, max, size) => {
-    if (max - min + 2 * half <= size - 2 * SHELF_PAN_PAD) return -(min + max) / 2;
-    const low = size / 2 - SHELF_PAN_PAD - max - half;
-    const high = -size / 2 + SHELF_PAN_PAD - min + half;
-    return Math.min(high, Math.max(low, pan));
-  };
-  shelfView.panX = clampAxis(shelfView.panX, Math.min(...xs), Math.max(...xs), width);
-  shelfView.panY = clampAxis(shelfView.panY, Math.min(...ys), Math.max(...ys), height);
-}
-
-function renderShelfGrid() {
-  shelfGridFrame = 0;
-  const width = shelfGrid.clientWidth;
-  const height = shelfGrid.clientHeight;
-  if (!width || !height) return;
-  clampShelfPan(width, height);
-  const centerX = width / 2 + shelfView.panX;
-  const centerY = height / 2 + shelfView.panY;
-  const reach = Math.min(width, height) / 2;
-  for (const dot of shelfDots.values()) {
-    const x = centerX + dot.x * shelfView.zoom;
-    const y = centerY + dot.y * shelfView.zoom;
-    // Full size in the middle, easing down to SHELF_EDGE_SCALE toward the edges.
-    const distance = Math.hypot(x - width / 2, y - height / 2) / reach;
-    const edge = Math.min(1, Math.max(0, (distance - 0.55) / 0.55));
-    const scale = shelfView.zoom * (1 - (1 - SHELF_EDGE_SCALE) * edge);
-    dot.el.style.transform = `translate(${(x - SHELF_DOT_PX / 2).toFixed(1)}px, ${(y - SHELF_DOT_PX / 2).toFixed(1)}px) scale(${scale.toFixed(3)})`;
-  }
-}
-
-// Grid coordinates (design px) of a client point.
-function shelfLocalPoint(event) {
-  const rect = shelfGrid.getBoundingClientRect();
-  return {
-    x: (event.clientX - rect.left) * (shelfGrid.clientWidth / rect.width),
-    y: (event.clientY - rect.top) * (shelfGrid.clientHeight / rect.height),
-  };
-}
-
-shelfGrid.addEventListener('wheel', (event) => {
-  if (!shelfItems.length || !isExpanded()) return;
-  event.preventDefault();
-  if (event.ctrlKey) {
-    // Zoom around the cursor, so the point under it stays put.
-    const point = shelfLocalPoint(event);
-    const offsetX = point.x - shelfGrid.clientWidth / 2;
-    const offsetY = point.y - shelfGrid.clientHeight / 2;
-    const zoom = Math.min(SHELF_ZOOM_MAX, Math.max(SHELF_ZOOM_MIN, shelfView.zoom * Math.exp(-event.deltaY * 0.01)));
-    const ratio = zoom / shelfView.zoom;
-    shelfView.panX = offsetX - (offsetX - shelfView.panX) * ratio;
-    shelfView.panY = offsetY - (offsetY - shelfView.panY) * ratio;
-    shelfView.zoom = zoom;
-  } else {
-    shelfView.panX -= event.deltaX;
-    shelfView.panY -= event.deltaY;
-  }
-  scheduleShelfGrid();
-}, { passive: false });
-
-// Dragging the grid's background pans it (dragging a dot takes the item out instead).
-shelfGrid.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || event.target !== shelfGrid || !shelfItems.length) return;
-  shelfPanState = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, panX: shelfView.panX, panY: shelfView.panY };
-  try {
-    shelfGrid.setPointerCapture(event.pointerId);
-  } catch {
-    shelfPanState = null;
-    return;
-  }
-  reportUiState(); // a held button: main keeps the window clickable until it is released
-});
-
-shelfGrid.addEventListener('pointermove', (event) => {
-  if (!shelfPanState || event.pointerId !== shelfPanState.pointerId) return;
-  const rect = shelfGrid.getBoundingClientRect();
-  const toLocal = shelfGrid.clientWidth / rect.width;
-  shelfView.panX = shelfPanState.panX + (event.clientX - shelfPanState.x) * toLocal;
-  shelfView.panY = shelfPanState.panY + (event.clientY - shelfPanState.y) * toLocal;
-  scheduleShelfGrid();
-});
-
-function endShelfPan(event) {
-  if (!shelfPanState || event.pointerId !== shelfPanState.pointerId) return;
-  shelfPanState = null;
-  reportUiState();
-}
-
-shelfGrid.addEventListener('pointerup', endShelfPan);
-shelfGrid.addEventListener('pointercancel', endShelfPan);
-shelfGrid.addEventListener('lostpointercapture', endShelfPan);
 
 // --- Preview (island 2) ------------------------------------------------------------------
 // Hovering a dot for SHELF_PREVIEW_DELAY_MS shows its preview; leaving hides it.
@@ -575,3 +432,20 @@ function onShelfDragEnd(event, id) {
   // 'none': the drop was refused, so the item stays. Otherwise main checks where it landed.
   if (event.dataTransfer.dropEffect !== 'none') window.xeni.shelfDragEnd(id);
 }
+
+// --- Launcher entry ------------------------------------------------------------------------
+
+const SHELF_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5" width="13" height="16" rx="2.2"/><rect x="9" y="3" width="6" height="4" rx="1.2"/><path d="M9 12h6M9 16h4"/></svg>';
+
+registerFeature({
+  id: 'shelf',
+  label: 'Shelf',
+  icon: SHELF_ICON,
+  color: FEATURE_COLORS.shelf,
+  badge: () => shelfItems.length || null,
+  detail: () => (shelfItems.length ? `${shelfItems.length} item${shelfItems.length === 1 ? '' : 's'}` : 'Empty'),
+  content: shelfGrid.el,
+  onOpen: shelfLayerShown,
+  onClose: hideShelfPreview,
+});
