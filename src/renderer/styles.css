@@ -285,8 +285,9 @@ html, body {
   transform: scale(1.06);
 }
 
-/* After moving Xeni to a dock or the notch, the final layout fades in where it is, once the
-   window has its final bounds (app.js runSettle; SETTLE_FADE_MS). Opacity only. */
+/* After moving Xeni to a dock (or anywhere with reduced motion), the final layout fades in
+   where it is, once the window has its final bounds (app.js runSettle; SETTLE_FADE_MS).
+   Opacity only. Into the notch it plays the notch intro instead (below). */
 .settle-fade body {
   animation: settle-fade 120ms ease-out;
 }
@@ -748,6 +749,48 @@ html, body {
 .expanded .decor {
   opacity: 1;
   transition: opacity 150ms ease-out 156ms;
+}
+
+/*
+ * Notch intro (.notch-intro on #stage; timings in app.js NOTCH_INTRO, as custom properties):
+ *   1. background: the notch pieces grow from the circle into the pill (transition)
+ *   2. mascot:     fades and scales in at its spot
+ *   3. islands:    the pill's island fades in
+ * The mascot and the island jump to their places at once (no transition) and are held at
+ * opacity 0 by their delayed animations (fill: both) until their stage starts.
+ */
+.notch-intro .notch-piece {
+  transition: transform var(--intro-bg-ms) var(--intro-bg-ease), opacity 100ms ease-out, visibility 0s;
+}
+
+.notch-intro .mascot-wrap,
+.notch-intro .island-pill {
+  transition: none;
+}
+
+.notch-intro .mascot-wrap {
+  animation: notch-intro-mascot-fade var(--intro-mascot-ms) var(--intro-mascot-ease) var(--intro-mascot-delay) both;
+}
+
+.notch-intro .mascot {
+  transform-origin: 50% 50%;
+  animation: notch-intro-mascot-grow var(--intro-mascot-ms) var(--intro-mascot-ease) var(--intro-mascot-delay) both;
+}
+
+.notch-intro .island-pill {
+  animation: notch-intro-islands var(--intro-islands-ms) var(--intro-islands-ease) var(--intro-islands-delay) both;
+}
+
+@keyframes notch-intro-mascot-fade {
+  from { opacity: 0; }
+}
+
+@keyframes notch-intro-mascot-grow {
+  from { scale: var(--intro-mascot-from); }
+}
+
+@keyframes notch-intro-islands {
+  from { opacity: 0; }
 }
 
 /*

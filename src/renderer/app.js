@@ -185,6 +185,7 @@ function scheduleCollapse() {
 function expand() {
   if (dragState?.active || settling || menuOpen) return;
   cancelCollapse();
+  endNotchIntro('expand');
   if (isExpanded()) return;
   onMascotStateChange(true);
   markShapeAnimating();
@@ -437,6 +438,7 @@ function instantly(apply) {
 // layout or a drag. .instant only stops transitions. The mascot's chew (eating) is left to end
 // on its own.
 function cancelSettleAnimations(caller) {
+  endNotchIntro(caller);
   const finished = [];
   for (const animation of stage.getAnimations({ subtree: true })) {
     if (!(animation instanceof CSSAnimation) || animation.animationName === 'mascot-chew') continue;
@@ -452,29 +454,113 @@ function cancelSettleAnimations(caller) {
   rdiag(`fast-forward from ${caller}: ${finished.join(',') || 'none'} (eating=${mascotWrap.classList.contains('eating')})`); // TEMP DIAG
 }
 
-// Lay out for a view from main, as a jump.
+// Lay out for a view from main, as a jump. Arriving in the notch (see the notch intro below)
+// it starts as the circle at the pill's centre, with the mascot and the island hidden.
 function applyLayout(next) {
   cancelSettleAnimations('applyLayout');
+  const intro = next.settle === 'notch' && !reducedMotion.matches;
   instantly(() => {
     setGeometry(next);
-    setMode(next.mode);
-    stage.dataset.edge = next.edge || 'none';
+    setMode(intro ? 'circle' : next.mode);
+    stage.dataset.edge = intro ? 'none' : next.edge || 'none';
+    if (intro) stage.classList.add('notch-intro');
   });
   rdiag(`layout applied: ${next.mode}${next.edge ? ` ${next.edge}` : ''}${next.settle ? ` (settle ${next.settle})` : ''} in ${window.innerWidth}x${window.innerHeight}`); // TEMP DIAG
 }
 
-// After moving Xeni (dock or notch), once the window has its final bounds: the final layout
-// fades in where it is, over SETTLE_FADE_MS (opacity only, styles.css .settle-fade). No
-// morph or squash: nothing may move across the window change.
+// After moving Xeni, once the window has its final bounds (runSettle is only called then):
+// into the notch, the staged notch intro; to a dock (or with reduced motion), the final layout
+// fades in where it is, over SETTLE_FADE_MS (opacity only, styles.css .settle-fade). Nothing
+// moves across the window change.
 const SETTLE_FADE_MS = 120;
 
 function runSettle(next) {
-  if (next.settle) {
+  if (next.settle === 'notch' && stage.classList.contains('notch-intro')) {
+    playNotchIntro();
+    settleDone();
+  } else if (next.settle) {
     fadeInSettled();
     settleDone();
   }
   if (next.menuSpace) placeMenuAboveCircle();
 }
+
+// --- Notch intro ---------------------------------------------------------------------------
+// Arriving in the notch (dragged there, or the bottom-docked circle clicked home), in stages,
+// all inside the final window at the final place:
+//   1. background: the shape grows from the circle at the pill's centre into the pill
+//   2. mascot:     fades and scales in at its spot in the pill (hidden until then)
+//   3. islands:    the pill's island (NI slots) fades in (hidden until then)
+// Timings from the original circle -> pill morph. All of them are here; styles.css reads
+// them as custom properties (.notch-intro). Hovering, pressing or moving Xeni meanwhile
+// finishes it at once (endNotchIntro). Reduced motion: the plain settle fade instead.
+const NOTCH_INTRO = {
+  background: { ms: 220, ease: 'cubic-bezier(0.4, 0, 0.2, 1)' },
+  mascot: { delay: 154, ms: 200, ease: 'cubic-bezier(0.4, 0, 0.2, 1)', fromScale: 0.6 },
+  islands: { delay: 354, ms: 180, ease: 'ease-out' },
+};
+
+for (const [name, value] of Object.entries({
+  '--intro-bg-ms': `${NOTCH_INTRO.background.ms}ms`,
+  '--intro-bg-ease': NOTCH_INTRO.background.ease,
+  '--intro-mascot-delay': `${NOTCH_INTRO.mascot.delay}ms`,
+  '--intro-mascot-ms': `${NOTCH_INTRO.mascot.ms}ms`,
+  '--intro-mascot-ease': NOTCH_INTRO.mascot.ease,
+  '--intro-mascot-from': NOTCH_INTRO.mascot.fromScale,
+  '--intro-islands-delay': `${NOTCH_INTRO.islands.delay}ms`,
+  '--intro-islands-ms': `${NOTCH_INTRO.islands.ms}ms`,
+  '--intro-islands-ease': NOTCH_INTRO.islands.ease,
+})) {
+  stage.style.setProperty(name, value);
+}
+
+let notchIntroStartedAt = 0;
+
+const introLog = (text) =>
+  window.xeni.diag(`[xeni-diag] notch intro: ${text} ${Math.round(performance.now() - notchIntroStartedAt)} ms`); // TEMP DIAG
+
+// The circle (laid out by applyLayout, already shown) grows into the pill; the mascot's and
+// the island's stages are CSS animations that started with .notch-intro, delayed.
+function playNotchIntro() {
+  notchIntroStartedAt = performance.now();
+  markShapeAnimating();
+  void stage.offsetWidth; // the circle is the start of the background's transition
+  setMode('notch');
+  introLog('background start');
+}
+
+// Finish it now (its end, or a hover, press, drag or new layout meanwhile): every stage jumps
+// to its end state, which is the normal notch look, so nothing changes visibly afterwards.
+function endNotchIntro(reason) {
+  if (!stage.classList.contains('notch-intro')) return;
+  for (const animation of stage.getAnimations({ subtree: true })) {
+    const target = animation.effect?.target;
+    const shape = target instanceof Element && (target.classList.contains('notch-piece') || target.classList.contains('dock-piece'));
+    if ((animation instanceof CSSTransition && shape) || (animation instanceof CSSAnimation && animation.animationName.startsWith('notch-intro'))) {
+      animation.finish();
+    }
+  }
+  stage.classList.remove('notch-intro');
+  introLog(`end (${reason})`);
+}
+
+document.getElementById('body').addEventListener('transitionend', (event) => {
+  if (event.propertyName === 'transform' && stage.classList.contains('notch-intro')) introLog('background end');
+});
+
+const NOTCH_INTRO_STAGES = { 'notch-intro-mascot-fade': 'mascot', 'notch-intro-islands': 'islands' };
+
+stage.addEventListener('animationstart', (event) => {
+  const name = NOTCH_INTRO_STAGES[event.animationName];
+  if (name) introLog(`${name} start`);
+});
+
+stage.addEventListener('animationend', (event) => {
+  const name = NOTCH_INTRO_STAGES[event.animationName];
+  if (!name) return;
+  introLog(`${name} end`);
+  if (name === 'islands') endNotchIntro('done');
+});
 
 function fadeInSettled() {
   const root = document.documentElement;
@@ -695,6 +781,7 @@ document.body.addEventListener('pointerdown', (event) => {
     if (!menu.contains(event.target)) closeMenu();
     return;
   }
+  endNotchIntro('press');
   if (dragState || settling) return;
   const pressedOnMascot = onMascot(event);
   const canStart = (event.button === 0 && pressedOnMascot) || (event.button === 2 && onShape(event));
