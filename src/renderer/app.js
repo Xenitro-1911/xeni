@@ -281,13 +281,17 @@ hitArea.addEventListener('mouseenter', (event) => {
   if (isCircle() && !isBottomDocked() && !suppressHover) hoverExpand(event);
 });
 
+// In the collapsed notch the mascot is the only hover target that opens the panel.
 mascotHit.addEventListener('mouseenter', (event) => {
-  if (!suppressHover) hoverExpand(event);
+  if (event.target === mascotHit && !suppressHover) hoverExpand(event);
 });
 
+// Open panel: entering it again cancels a pending collapse. Collapsed, the surface fires this
+// too when the cursor enters the media slot's controls (they take pointer events inside it), and
+// that must not open the panel.
 surface.addEventListener('mouseenter', () => {
   window.xeni.pointerIn();
-  expand();
+  if (isExpanded()) expand();
 });
 
 // The cursor left the open panel: from the real mouseleave, or from main's lost-mouseleave
