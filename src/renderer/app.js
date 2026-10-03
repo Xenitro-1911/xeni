@@ -126,6 +126,7 @@ setStaticGeometry();
 
 const niCircleContent = document.getElementById('ni-circle-content');
 const niMediaContent = document.getElementById('ni-media-content');
+const niMediaPart = document.getElementById('ni-media');
 
 // content: a DOM node, a string (shown as text, never parsed as HTML), or null to clear.
 function setSlotContent(container, content) {
@@ -140,7 +141,6 @@ function setCircleContent(content) {
   setSlotContent(niCircleContent, content);
 }
 
-// Not used yet: kept for the media feature, which will fill the media slot.
 function setMediaContent(content) {
   setSlotContent(niMediaContent, content);
 }
@@ -412,12 +412,15 @@ function instantly(apply) {
 }
 
 // End settle-type animations (landing, lock badge) at once, so they can't carry on over a new
-// layout or a drag. .instant only stops transitions. The mascot's chew (eating) is left to end
-// on its own.
+// layout or a drag. .instant only stops transitions. Left alone: the mascot's chew (eating)
+// ends on its own, and the media slot's wave loops forever (finish() would throw on an
+// endless animation); the wave is switched on and off by media.js instead.
 function cancelSettleAnimations() {
   endNotchIntro();
   for (const animation of stage.getAnimations({ subtree: true })) {
     if (!(animation instanceof CSSAnimation) || animation.animationName === 'mascot-chew') continue;
+    const target = animation.effect && animation.effect.target;
+    if (animation.effect.getComputedTiming().iterations === Infinity || (target instanceof Element && niMediaPart.contains(target))) continue;
     animation.finish();
   }
   // The eaten item's flight is one-shot (WAAPI, outside #stage): finish it too, which goes on
@@ -675,7 +678,8 @@ function settleDone() {
 }
 
 function clearHoverSuppression(event) {
-  if (hitArea.contains(event.target)) return;
+  // The media slot's controls sit above the hit area but are still part of the pill.
+  if (hitArea.contains(event.target) || niMediaPart.contains(event.target)) return;
   suppressHover = false;
   document.removeEventListener('mousemove', clearHoverSuppression);
 }

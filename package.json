@@ -6,11 +6,22 @@
   "main": "src/main/index.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder"
+    "build:helper": "node scripts/build-helper.js",
+    "dist": "npm run build:helper && electron-builder"
   },
   "build": {
     "appId": "com.xenitro.xeni",
     "productName": "Xeni",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "tools/media-spike/XeniMedia.exe",
+        "to": "media/XeniMedia.exe"
+      }
+    ],
     "win": {
       "target": "nsis"
     },

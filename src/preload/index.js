@@ -57,6 +57,13 @@ contextBridge.exposeInMainWorld('xeni', {
   onLeftButton: (callback) => {
     ipcRenderer.on('xeni:left-button', (_event, down) => callback(down === true));
   },
+  // Media (F3): the current media state from main, and the few commands it accepts (play, pause,
+  // toggle, next, previous, restart, seek with seconds). Main validates both again.
+  onMediaState: (callback) => {
+    ipcRenderer.on('xeni:media-state', (_event, state) => callback(state));
+  },
+  mediaCommand: (name, seconds) =>
+    ipcRenderer.send('xeni:media-command', String(name), typeof seconds === 'number' ? seconds : null),
   // The mascot started or finished eating (main restores a window enlarged for it). rect: the
   // grown mascot in window px, when it grows (main extends the drop zone to it).
   eating: (busy, rect) =>

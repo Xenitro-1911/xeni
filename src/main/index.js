@@ -3,11 +3,18 @@ const fs = require('fs');
 const path = require('path');
 const G = require('../shared/geometry');
 const shelf = require('./shelf');
+const media = require('./media');
 const { describeError } = require('./errors');
 
-// A failure somewhere must not take Xeni down: log it (without paths) and keep running.
+// A failure somewhere must not take Xeni down: log it (without paths) and keep running. The
+// media helper is killed on an uncaught exception (it restarts per its own rules) and whenever
+// this process exits.
 process.on('unhandledRejection', (reason) => console.error('[xeni] unhandled rejection:', describeError(reason)));
-process.on('uncaughtException', (err) => console.error('[xeni] uncaught exception:', describeError(err)));
+process.on('uncaughtException', (err) => {
+  console.error('[xeni] uncaught exception:', describeError(err));
+  media.killNow();
+});
+process.on('exit', () => media.killNow());
 
 // Chromium stops rendering a window it calculates as covered by other windows (native window
 // occlusion). For an always-on-top, mostly transparent overlay that guess can be wrong and
@@ -98,6 +105,8 @@ if (!app.requestSingleInstanceLock()) {
     // No application menu, so none of its shortcuts (reload, DevTools, ...) exist.
     Menu.setApplicationMenu(null);
     createWindow();
+    // The media helper (media.js): Xeni's only child process.
+    media.start(sendMediaState);
     // Load the focus helper (koffi + user32) in the background, so the first context menu
     // doesn't pause on it. focusRestore() still loads it on demand if this hasn't run yet.
     setTimeout(() => {
@@ -119,6 +128,16 @@ if (!app.requestSingleInstanceLock()) {
     startTopmostCheck();
   }).catch((err) => console.error('[xeni] startup failed:', describeError(err)));
   app.on('before-quit', shutdown);
+  // The media helper must be gone before Xeni is: wait for it (at most its 1 s grace) once.
+  let mediaStopped = false;
+  app.on('will-quit', (event) => {
+    if (mediaStopped || !media.isRunning()) return;
+    event.preventDefault();
+    media.stop().finally(() => {
+      mediaStopped = true;
+      app.quit();
+    });
+  });
   app.on('window-all-closed', () => app.quit());
 }
 
@@ -1202,6 +1221,7 @@ function shutdown() {
   clearTimeout(dropGraceTimer);
   shelfDragOutId = null;
   shelf.clearTempDir(); // the shelf starts empty every time
+  media.stop().catch(() => {}); // closes its stdin; killed after 1 s if still there
 }
 
 ipcMain.on('xeni:quit', (event) => {
@@ -1220,7 +1240,28 @@ function show() {
 
 // The renderer reports ready once it has laid itself out for the restored placement.
 ipcMain.on('xeni:ready', (event) => {
-  if (fromXeni(event)) show();
+  if (!fromXeni(event)) return;
+  show();
+  sendMediaState(media.getState()); // the renderer has just loaded: give it the current state
+});
+
+// --- Media (F3) ------------------------------------------------------------------------------
+// media.js runs the helper and keeps one sanitized state; it reaches the renderer only here.
+
+function sendMediaState(state) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:media-state', state);
+}
+
+// Only whitelisted command names; seconds only for seek, finite and in range. Anything else is
+// ignored. media.js builds the line for the helper itself.
+ipcMain.on('xeni:media-command', (event, name, seconds) => {
+  if (!fromXeni(event) || typeof name !== 'string' || !media.COMMANDS.has(name)) return;
+  if (name === 'seek') {
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds > media.MAX_SECONDS) return;
+    media.command('seek', seconds);
+  } else {
+    media.command(name);
+  }
 });
 
 function createWindow() {

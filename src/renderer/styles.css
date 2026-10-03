@@ -646,8 +646,9 @@ html, body {
   justify-content: center;
 }
 
-/* The media slot's halves: empty, separately targetable areas over its content (no behaviour
-   yet; like the rest of the collapsed pill they take no pointer events). */
+/* The media slot's halves: separately targetable areas over its content, for the media
+   gestures (media.js); they take pointer events only while media is shown in the collapsed
+   notch (see the Media section). */
 .ni-media-half {
   position: absolute;
   top: 0;
@@ -925,6 +926,159 @@ html, body {
 
 .tummy-full .shelf-tint {
   opacity: 1;
+}
+
+/* --- Media (F3, media.js): the NI media slot -----------------------------------------------
+   One row (title · artist, then previous / play-pause / next) over a wave along the bottom, in
+   an accent colour from the album art (--media-accent, set by media.js; its changes fade over
+   300 ms). The capsule (.ni-media, overflow hidden) clips it all to its rounded shape. */
+.media-ui {
+  position: absolute;
+  inset: 0;
+}
+
+/* Tint: the accent at ~14% at the top fading out, over a shade to near-black at the bottom. */
+.media-tint {
+  position: absolute;
+  inset: 0;
+  background-color: var(--media-accent);
+  opacity: 0.14;
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+  mask-image: linear-gradient(to bottom, #000, transparent);
+  transition: background-color 300ms ease;
+}
+
+.media-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, transparent 30%, rgba(0, 0, 0, 0.45));
+}
+
+/* Wave: three looping layers, each twice the capsule's width (its path repeats once), pulsing
+   up from the bottom. Still and flat (scaleY 0.12) unless .waving (playing, visible, motion
+   allowed). Only translate, scale and opacity ever animate. */
+.media-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 9px;
+  pointer-events: none;
+}
+
+.media-wave-layer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 200%;
+  height: 100%;
+  opacity: var(--wave-opacity);
+  fill: var(--media-accent);
+  transform-origin: 0 100%;
+  scale: 1 0.12;
+  transition: fill 300ms ease;
+}
+
+.waving .media-wave-layer {
+  animation:
+    media-wave-slide var(--wave-slide) linear var(--wave-delay) infinite,
+    media-wave-pulse var(--wave-pulse) ease-in-out var(--wave-delay) infinite alternate;
+}
+
+@keyframes media-wave-slide {
+  from { translate: 0 0; }
+  to { translate: -50% 0; }
+}
+
+@keyframes media-wave-pulse {
+  from { scale: 1 0.55; }
+  to { scale: 1 1; }
+}
+
+.media-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 12px;
+  box-sizing: border-box;
+}
+
+.media-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #fff;
+  font: 600 12px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', 'Microsoft YaHei UI',
+    'Microsoft JhengHei UI', 'Malgun Gothic', sans-serif;
+  pointer-events: none;
+}
+
+/* Above the two halves (z-index 1), so a click on a button never reaches a gesture. */
+.media-buttons {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.media-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  transition: transform 80ms ease-out;
+}
+
+.media-btn svg {
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+}
+
+.media-btn:not([aria-disabled="true"]):hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.media-btn:not([aria-disabled="true"]):active {
+  transform: scale(0.92);
+}
+
+.media-btn[aria-disabled="true"] {
+  opacity: 0.35;
+}
+
+/* The button matching a gesture's command (media.js flashMediaButton). */
+.media-btn.flash {
+  animation: media-flash var(--media-feedback-ms) ease-out;
+}
+
+@keyframes media-flash {
+  0%, 100% { opacity: 1; }
+  30% { opacity: 0.35; }
+}
+
+/* Clickable only while the island shows in the collapsed notch: the pill-island is lifted above
+   the hit area (which otherwise covers the whole pill), and the buttons and the two gesture
+   halves take pointer events. The mascot keeps hover-to-expand; nothing here starts a move. */
+.mode-notch:not(.expanded) .island-pill.media-on {
+  z-index: 1;
+}
+
+.ni-media.media-on .ni-media-half {
+  z-index: 1;
+}
+
+.mode-notch:not(.expanded) .ni-media.media-on .ni-media-half,
+.mode-notch:not(.expanded) .ni-media.media-on .media-btn {
+  pointer-events: auto;
 }
 
 /* The item count in the NI circle slot. */
@@ -1207,6 +1361,11 @@ html, body {
   }
 
   .chewing .drop-mouth {
+    animation: none;
+  }
+
+  /* Media: the wave never moves (media.js doesn't start it either). */
+  .waving .media-wave-layer {
     animation: none;
   }
 

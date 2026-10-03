@@ -2,3 +2,7 @@ node_modules
 dist
 .env
 *.log
+# Media helper build output (npm run build:helper)
+tools/media-spike/XeniMedia.exe
+tools/media-spike/XeniMedia.exe.sha256
+src/main/generated/

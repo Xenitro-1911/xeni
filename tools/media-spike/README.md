@@ -16,6 +16,10 @@ No SDK or packages needed. Windows 10/11 ships .NET Framework 4.8 with its C# co
 
     build.cmd
 
+For Xeni use `npm run build:helper` instead (also run by `npm run dist`): it builds the same exe
+and records its SHA-256 and size in `src/main/generated/media-helper.json`, which Xeni checks
+before every start of the helper (see `src/main/media.js`).
+
 Requirements at run time: Windows 10 1809 or later (the `Windows.Media.Control` API) with .NET
 Framework 4.8 (part of Windows 10 1903+ and Windows 11). Nothing else.
 
