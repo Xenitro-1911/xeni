@@ -8,8 +8,9 @@
 // (src/main/media.js); commands go back through the preload's whitelist.
 //
 // Resources: the wave animates (compositor-only transforms) only while something is playing,
-// the island is visible in the collapsed notch and reduced motion is off; otherwise it is a
-// still, thin line. The only timers are the single-click delays and the feedback timeout.
+// the island is visible in the collapsed notch, reduced motion is off and the screen is neither
+// locked nor the system suspended; otherwise it is a still, thin line. The only timers are the
+// single-click delays and the feedback timeout (both stopped while locked or suspended).
 
 const MEDIA_CONFIG = {
   SINGLE_CLICK_DELAY_MS: 280, // a second click on the same half within this makes a double click
@@ -48,8 +49,10 @@ const islandPill = document.querySelector('.island-pill');
 
 let mediaState = null; // the latest state from main
 let mediaShown = false; // the UI is in the slot
-let mediaAccentUrl = null; // the art the current accent was computed for
-const mediaAccentCache = new Map(); // art data URL -> css colour (most recent last)
+let mediaPowerPaused = false; // the screen is locked or the system suspended (from main)
+let mediaAccentId = null; // the artId the current accent is for
+let mediaArtUrl = null; // that art's data URL, kept only until its colour is known
+const mediaAccentCache = new Map(); // artId -> css colour (most recent last)
 
 // --- The UI (built once) -----------------------------------------------------------------------
 
@@ -134,7 +137,7 @@ function renderMedia() {
     return;
   }
   mediaText.textContent = typeof s.artist === 'string' && s.artist ? `${s.title} · ${s.artist}` : s.title;
-  updateMediaAccent(typeof s.artDataUrl === 'string' ? s.artDataUrl : null);
+  updateMediaAccent(s.artId, s.artDataUrl);
   if (!mediaShown) {
     setMediaContent(mediaUi);
     mediaShown = true;
@@ -157,9 +160,21 @@ function mediaIslandVisible() {
 }
 
 function updateMediaMotion() {
-  const on = mediaShown && mediaState && mediaState.status === 'playing' && mediaIslandVisible() && !reducedMotion.matches;
+  const on =
+    mediaShown && mediaState && mediaState.status === 'playing' && mediaIslandVisible() && !reducedMotion.matches && !mediaPowerPaused;
   mediaUi.classList.toggle('waving', Boolean(on));
 }
+
+// Locked or suspended: the wave stops and pending gestures and feedback are dropped; back, the
+// wave follows the current state again.
+window.xeni.onPower((paused) => {
+  mediaPowerPaused = paused;
+  if (paused) {
+    cancelMediaGestures();
+    endMediaFeedback();
+  }
+  updateMediaMotion();
+});
 
 // Stage class changes (expand, collapse, notch/dock, drag) switch the wave on and off.
 new MutationObserver(updateMediaMotion).observe(stage, { attributes: true, attributeFilter: ['class'] });
@@ -168,39 +183,58 @@ reducedMotion.addEventListener('change', updateMediaMotion);
 // --- Accent colour from the album art ------------------------------------------------------------
 // The art is drawn into a 16x16 canvas once per track; the colour is the saturation-weighted
 // average of its pixels, ignoring near-black and near-white ones, made readable by clamping
-// its lightness to 55-72% and its saturation to at least 45%.
+// its lightness to 55-72% and its saturation to at least 45%. Main sends the art's data URL only
+// when its artId changes (and when the page loads); colours are cached by artId, and only the
+// current art's data URL is kept, until its colour is known. The art is never shown.
 
-function updateMediaAccent(url) {
-  if (url === mediaAccentUrl) return;
-  mediaAccentUrl = url;
-  if (!url) {
+const MEDIA_ART_ID = /^[0-9a-f]{16}$/;
+const MEDIA_ART_PREFIX = 'data:image/png;base64,';
+
+function updateMediaAccent(artId, dataUrl) {
+  const id = typeof artId === 'string' && MEDIA_ART_ID.test(artId) ? artId : null;
+  if (id !== mediaAccentId) {
+    mediaAccentId = id;
+    mediaArtUrl = null;
+  }
+  if (!id) {
     setMediaAccent(MEDIA_ACCENT_FALLBACK);
     return;
   }
-  if (mediaAccentCache.has(url)) {
-    const color = mediaAccentCache.get(url);
-    mediaAccentCache.delete(url); // most recently used last
-    mediaAccentCache.set(url, color);
+  if (mediaAccentCache.has(id)) {
+    const color = mediaAccentCache.get(id);
+    mediaAccentCache.delete(id); // most recently used last
+    mediaAccentCache.set(id, color);
+    mediaArtUrl = null;
     setMediaAccent(color);
     return;
   }
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith(MEDIA_ART_PREFIX)) {
+    if (!mediaArtUrl) setMediaAccent(MEDIA_ACCENT_FALLBACK); // no art data (yet) for this id
+    return;
+  }
+  if (dataUrl === mediaArtUrl) return; // already being read
+  mediaArtUrl = dataUrl;
   const image = new Image();
+  const done = (color) => {
+    if (mediaAccentId !== id) return;
+    mediaArtUrl = null; // not needed any more
+    if (color) {
+      mediaAccentCache.set(id, color);
+      while (mediaAccentCache.size > MEDIA_ACCENT_CACHE_MAX) mediaAccentCache.delete(mediaAccentCache.keys().next().value);
+    }
+    setMediaAccent(color || MEDIA_ACCENT_FALLBACK);
+  };
   image.onload = () => {
-    if (mediaAccentUrl !== url) return;
-    let color = MEDIA_ACCENT_FALLBACK;
+    let color = null;
     try {
-      color = accentFromImage(image) || MEDIA_ACCENT_FALLBACK;
+      color = accentFromImage(image);
     } catch {
       // Unreadable image: the neutral accent.
     }
-    mediaAccentCache.set(url, color);
-    while (mediaAccentCache.size > MEDIA_ACCENT_CACHE_MAX) mediaAccentCache.delete(mediaAccentCache.keys().next().value);
-    setMediaAccent(color);
+    done(color || MEDIA_ACCENT_FALLBACK);
   };
-  image.onerror = () => {
-    if (mediaAccentUrl === url) setMediaAccent(MEDIA_ACCENT_FALLBACK);
-  };
-  image.src = url;
+  image.onerror = () => done(null);
+  image.src = dataUrl;
 }
 
 function setMediaAccent(color) {

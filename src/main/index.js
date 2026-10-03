@@ -6,13 +6,28 @@ const shelf = require('./shelf');
 const media = require('./media');
 const { describeError } = require('./errors');
 
-// A failure somewhere must not take Xeni down: log it (without paths) and keep running. The
-// media helper is killed on an uncaught exception (it restarts per its own rules) and whenever
-// this process exits.
+// Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
+// exception may have left things half done, so Xeni stops the media helper and relaunches
+// itself cleanly, at most once a minute: the new process gets --relaunched-at=<ms>, and an
+// uncaught exception within RELAUNCH_MIN_MS of that just exits, so it can never loop. The media
+// helper is also killed whenever this process exits.
+const RELAUNCH_FLAG = '--relaunched-at=';
+const RELAUNCH_MIN_MS = 60000;
+const relaunchedAt = Number((process.argv.find((arg) => arg.startsWith(RELAUNCH_FLAG)) || '').slice(RELAUNCH_FLAG.length)) || 0;
+let failing = false;
+
 process.on('unhandledRejection', (reason) => console.error('[xeni] unhandled rejection:', describeError(reason)));
 process.on('uncaughtException', (err) => {
   console.error('[xeni] uncaught exception:', describeError(err));
+  if (failing) return;
+  failing = true;
   media.killNow();
+  const now = Date.now();
+  if (!relaunchedAt || now - relaunchedAt >= RELAUNCH_MIN_MS) {
+    const args = process.argv.slice(1).filter((arg) => !arg.startsWith(RELAUNCH_FLAG));
+    app.relaunch({ args: [...args, `${RELAUNCH_FLAG}${now}`] });
+  }
+  app.exit(1);
 });
 process.on('exit', () => media.killNow());
 
@@ -126,10 +141,10 @@ if (!app.requestSingleInstanceLock()) {
     powerMonitor.on('resume', reflow);
     powerMonitor.on('unlock-screen', reflow);
     // The cursor watch rests while the system sleeps or the screen is locked.
-    powerMonitor.on('suspend', () => { systemPaused.suspended = true; });
-    powerMonitor.on('resume', () => { systemPaused.suspended = false; });
-    powerMonitor.on('lock-screen', () => { systemPaused.locked = true; });
-    powerMonitor.on('unlock-screen', () => { systemPaused.locked = false; });
+    powerMonitor.on('suspend', () => setSystemPaused('suspended', true));
+    powerMonitor.on('resume', () => setSystemPaused('suspended', false));
+    powerMonitor.on('lock-screen', () => setSystemPaused('locked', true));
+    powerMonitor.on('unlock-screen', () => setSystemPaused('locked', false));
     startTopmostCheck();
     startCursorWatch();
   }).catch((err) => console.error('[xeni] startup failed:', describeError(err)));
@@ -608,6 +623,17 @@ const CURSOR_WATCH_NEAR_MS = 50;
 const CURSOR_NEAR_PX = 120;
 const CURSOR_SHAPE_MARGIN = 6;
 const systemPaused = { suspended: false, locked: false };
+
+// The screen locked or the system suspended (or back): the cursor watch rests meanwhile, and the
+// renderer is told (xeni:power) so the media wave and timers stop too.
+function setSystemPaused(key, value) {
+  const before = systemPaused.suspended || systemPaused.locked;
+  systemPaused[key] = value;
+  const after = systemPaused.suspended || systemPaused.locked;
+  if (after !== before && win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+    win.webContents.send('xeni:power', after);
+  }
+}
 let cursorWatchTimer = null;
 let cursorWatchLast = null; // { x, y } at the last check
 
@@ -1311,7 +1337,7 @@ function show() {
 ipcMain.on('xeni:ready', (event) => {
   if (!fromXeni(event)) return;
   show();
-  sendMediaState(media.getState()); // the renderer has just loaded: give it the current state
+  sendMediaState(media.stateForRenderer(true)); // the renderer has just loaded: everything, art too
 });
 
 // --- Media (F3) ------------------------------------------------------------------------------

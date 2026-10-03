@@ -6,19 +6,21 @@ would start it as a child process and talk to it over stdin/stdout. Nothing here
 Xeni yet.
 
 - `XeniMedia.cs`: the whole helper (C# 5, about 400 lines)
-- `build.cmd`: builds `XeniMedia.exe` (about 17 KB)
+- `build.cmd`: builds `XeniMedia.exe` (about 17 KB) by running `scripts/build-helper.js`
 
 ## Build
 
 No SDK or packages needed. Windows 10/11 ships .NET Framework 4.8 with its C# compiler
 (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`) and the WinRT metadata
-(`%WINDIR%\System32\WinMetadata`). From this folder:
+(`%WINDIR%\System32\WinMetadata`). From the repository root:
 
-    build.cmd
+    npm run build:helper
 
-For Xeni use `npm run build:helper` instead (also run by `npm run dist`): it builds the same exe
-and records its SHA-256 and size in `src/main/generated/media-helper.json`, which Xeni checks
-before every start of the helper (see `src/main/media.js`).
+(`npm run dist` runs it first.) It builds `XeniMedia.exe` and records its SHA-256 and size in
+`src/main/generated/media-helper.json` (and `XeniMedia.exe.sha256`), which Xeni checks before
+every start of the helper (see `src/main/media.js`). `build.cmd` in this folder does exactly the
+same (it runs the same script, from any current folder), so the hash is never left stale. Both
+need Node.js.
 
 Requirements at run time: Windows 10 1809 or later (the `Windows.Media.Control` API) with .NET
 Framework 4.8 (part of Windows 10 1903+ and Windows 11). Nothing else.
@@ -52,7 +54,9 @@ UTF-8, one JSON object per line.
   changed).
 - `art`: a PNG (at most 2 MB) with the current album art, re-encoded from whatever the player
   sends; null if there is none or it couldn't be read. One file at a time in
-  `%TEMP%\xeni-media`, replaced when the track changes, deleted when the helper exits.
+  `%TEMP%\xeni-media`, under a new random name (`art-<guid>.png`, created new, never
+  overwriting an existing file); the old one is deleted when the track changes, and the last
+  one when the helper exits.
 
 ### stdin: commands
 

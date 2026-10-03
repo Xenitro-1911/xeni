@@ -5,16 +5,21 @@
 // Xeni's only child process, so it is tightly controlled:
 //   - before every start the exe must be a regular file (not a link) whose size and SHA-256
 //     match src/main/generated/media-helper.json (written by `npm run build:helper`, packaged in
-//     app.asar); otherwise the feature is off for this run and one warning is logged
+//     app.asar); otherwise the feature is off for this run and one warning is logged. The bytes
+//     are hashed and the exe started in one synchronous step (see launchHelper for the limit)
 //   - spawn: absolute path, no arguments, no shell, hidden, cwd = userData, a minimal
 //     environment whose TEMP/TMP is Xeni's private media folder (%APPDATA%\xeni\media)
 //   - it dies with Xeni: stdin closed on quit (the helper exits on EOF), killed after 1 s; if
 //     Xeni itself dies, the pipe closes and the helper exits on its own
-//   - unexpected exits restart it after 1 s, 3 s and 10 s, at most 3 times per launch
+//   - unexpected exits restart it after 1 s, 3 s and 10 s, at most 3 times per launch; a helper
+//     that reports {"type":"fatal"} (no media API) turns the feature off without restarts
 //   - output: UTF-8 lines; a line over 64 KB, or over 30 lines a second for 3 seconds in a
-//     row, is misbehaviour (killed, counted as a crash); every field is validated and cleaned
+//     row, is misbehaviour (killed, counted as a crash, nothing more read from it); every field
+//     is validated and cleaned
 //   - album art: only a PNG file directly in the helper's art folder inside the private folder,
-//     at most 2 MB; sent as a data URL, never as a path; the image is not decoded here
+//     at most 2 MB; sent as a data URL, never as a path; the image is not decoded here. Each art
+//     has an artId (from its bytes); the data URL goes to the renderer only when the artId
+//     changes, and again when the renderer (re)loads
 //   - commands: a fixed whitelist, built here; at most 10 a second and 5 unanswered, 3 s timeout
 //   - privacy: nothing about the media (titles, artists, app ids, art) is logged or written
 //     anywhere except the helper's temporary art files; nothing goes over the network
@@ -59,10 +64,12 @@ let commandSeq = 0;
 const pending = new Map(); // command id -> timeout
 let recentCommands = []; // send times (ms) within the last second
 const flood = { second: -1, count: 0, lastOverSecond: -2, streak: 0 };
+const misbehavedProcesses = new WeakSet(); // killed for misbehaviour: their output is dropped
 
 let state = emptyState();
-let art = { path: null, dataUrl: null };
+let art = { path: null, dataUrl: null, id: null };
 let artSeq = 0;
+let lastSentArtId = null; // the art the renderer last got the data URL for
 
 function emptyState() {
   return {
@@ -76,6 +83,7 @@ function emptyState() {
     durationSec: 0,
     receivedAtMs: Date.now(),
     controls: { play: false, pause: false, next: false, previous: false, seek: false },
+    artId: null,
     artDataUrl: null,
   };
 }
@@ -148,26 +156,41 @@ function emptyPrivateDir(dir = privateDir()) {
 
 // --- Integrity ---------------------------------------------------------------------------------
 
-// Resolves to null when the exe matches, or to the reason it may not be started.
-async function verifyHelper(exe, expected) {
-  if (!expected) return 'no expected hash';
+// The first look at the exe: { stat } when it may be checked further, or { reason } why not.
+async function inspectHelper(exe, expected) {
+  if (!expected) return { reason: 'no expected hash' };
   let stat;
   try {
     stat = await fs.promises.lstat(exe);
   } catch {
-    return 'not found';
+    return { reason: 'not found' };
   }
-  if (stat.isSymbolicLink() || !stat.isFile()) return 'not a regular file';
-  if (stat.size !== expected.size) return 'size mismatch';
+  if (stat.isSymbolicLink() || !stat.isFile()) return { reason: 'not a regular file' };
+  if (stat.size !== expected.size) return { reason: 'size mismatch' };
+  return { stat };
+}
+
+// Synchronous: the exe's bytes match the expected hash, and the file is still the one first
+// looked at (same size and modified time). null when it may start, or the reason it may not.
+function verifyHelperNow(exe, expected, first) {
   let bytes;
   try {
-    bytes = await fs.promises.readFile(exe);
+    bytes = fs.readFileSync(exe);
   } catch {
     return 'unreadable';
   }
   if (bytes.length !== expected.size) return 'size mismatch';
-  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
-  return sha256 === expected.sha256 ? null : 'hash mismatch';
+  if (crypto.createHash('sha256').update(bytes).digest('hex') !== expected.sha256) return 'hash mismatch';
+  let again;
+  try {
+    again = fs.lstatSync(exe);
+  } catch {
+    return 'not found';
+  }
+  if (again.isSymbolicLink() || !again.isFile() || again.size !== first.size || again.mtimeMs !== first.mtimeMs) {
+    return 'changed while being checked';
+  }
+  return null;
 }
 
 // --- Lifecycle ---------------------------------------------------------------------------------
@@ -187,10 +210,11 @@ async function launchHelper() {
   restartTimer = null;
   if (disabled || stopping || child) return;
   const exe = helperPath();
-  const reason = await verifyHelper(exe, expectedHelper());
+  const expected = expectedHelper();
+  const first = await inspectHelper(exe, expected);
   if (disabled || stopping || child) return;
-  if (reason) {
-    disable(reason);
+  if (first.reason) {
+    disable(first.reason);
     return;
   }
   const dir = preparePrivateDir();
@@ -205,6 +229,17 @@ async function launchHelper() {
     TEMP: dir,
     TMP: dir,
   };
+  // From here to spawn everything is synchronous: the bytes are read and hashed and the exe is
+  // started with no await in between, and the file is re-checked (size, modified time) right
+  // before. The remaining limit: Windows starts the exe by path, so another process running as
+  // the same user could still swap the file in that short moment. The proper fix is a
+  // per-machine install (Program Files, which users can't write) or an Authenticode signature
+  // verified before starting it.
+  const reason = verifyHelperNow(exe, expected, first.stat);
+  if (reason) {
+    disable(reason);
+    return;
+  }
   let spawned;
   try {
     spawned = childProcess.spawn(exe, [], {
@@ -226,12 +261,14 @@ async function launchHelper() {
   spawned.stdin.on('error', () => {}); // EPIPE once it has gone
   spawned.stdout.on('error', () => {});
   spawned.stdout.on('data', (chunk) => {
-    if (child === spawned) onOutput(chunk);
+    if (child === spawned && !misbehavedProcesses.has(spawned)) onOutput(chunk);
   });
   spawned.on('error', () => {
     if (child === spawned) ended(spawned);
   });
-  spawned.on('exit', () => ended(spawned));
+  // 'close' (not 'exit'): all of its output has been read by then, so a last line such as
+  // {"type":"fatal"} is handled before the exit counts as a crash.
+  spawned.on('close', () => ended(spawned));
 }
 
 // The helper process ended (or never started).
@@ -255,10 +292,11 @@ function crashed() {
   restartTimer = setTimeout(launch, delay);
 }
 
-// Misbehaviour: killed, and counted as a crash (via its exit).
+// Misbehaviour: killed, counted as a crash (via its exit), and nothing more it writes is read.
 function misbehaved() {
   const proc = child;
   if (!proc) return;
+  misbehavedProcesses.add(proc);
   try {
     proc.kill();
   } catch {
@@ -357,6 +395,9 @@ function handleLine(line) {
     onHelperState(message);
   } else if (message.type === 'result') {
     onResult(message);
+  } else if (message.type === 'fatal') {
+    // The Windows media API can't be used: no point restarting. (Its error text is not logged.)
+    disable('media API missing');
   }
   // 'error' (a command line it could not read) needs nothing; anything else is ignored.
 }
@@ -415,10 +456,12 @@ function onHelperState(message) {
       previous: controls.previous === true,
       seek: controls.seek === true,
     },
+    artId: null,
     artDataUrl: null,
   };
   const artPath = typeof session.art === 'string' ? session.art : null;
   if (artPath && artPath === art.path) {
+    next.artId = art.id;
     next.artDataUrl = art.dataUrl;
     publish(next);
     return;
@@ -432,7 +475,7 @@ function onHelperState(message) {
 
 function clearArt() {
   const old = art.path;
-  art = { path: null, dataUrl: null };
+  art = { path: null, dataUrl: null, id: null };
   artSeq += 1;
   if (old) deleteArtFile(old);
 }
@@ -456,6 +499,7 @@ async function artDir() {
 async function loadArt(file, forState) {
   const seq = ++artSeq;
   let dataUrl = null;
+  let id = null;
   try {
     const real = await fs.promises.realpath(file);
     if (path.dirname(real) !== (await artDir())) return;
@@ -464,12 +508,13 @@ async function loadArt(file, forState) {
     const bytes = await fs.promises.readFile(real);
     if (bytes.length > MAX_ART_BYTES || bytes.length < 8 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return;
     dataUrl = `data:image/png;base64,${bytes.toString('base64')}`;
+    id = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
   } catch {
     return;
   }
   if (seq !== artSeq || state !== forState) return;
-  art = { path: file, dataUrl };
-  publish({ ...forState, artDataUrl: dataUrl });
+  art = { path: file, dataUrl, id };
+  publish({ ...forState, artId: id, artDataUrl: dataUrl });
 }
 
 // --- State to the renderer ---------------------------------------------------------------------
@@ -477,14 +522,19 @@ async function loadArt(file, forState) {
 function publish(next) {
   state = next;
   try {
-    onState(state);
+    onState(stateForRenderer(false));
   } catch {
     // The window may be gone.
   }
 }
 
-function getState() {
-  return state;
+// The state as the renderer gets it: artDataUrl only when the art changed since the last state
+// sent (or always, with withArt: when the page has just loaded); otherwise null, and the
+// renderer keeps what it has for that artId.
+function stateForRenderer(withArt = true) {
+  const include = withArt || state.artId !== lastSentArtId;
+  if (include) lastSentArtId = state.artId;
+  return { ...state, artDataUrl: include ? state.artDataUrl : null };
 }
 
 // --- Commands ----------------------------------------------------------------------------------
@@ -527,4 +577,4 @@ function failPending() {
   pending.clear();
 }
 
-module.exports = { start, stop, killNow, isRunning, command, getState, COMMANDS, MAX_SECONDS };
+module.exports = { start, stop, killNow, isRunning, command, stateForRenderer, COMMANDS, MAX_SECONDS };

@@ -62,6 +62,10 @@ contextBridge.exposeInMainWorld('xeni', {
   onMediaState: (callback) => {
     ipcRenderer.on('xeni:media-state', (_event, state) => callback(state));
   },
+  // The screen locked or the system suspended (true), or back (false).
+  onPower: (callback) => {
+    ipcRenderer.on('xeni:power', (_event, paused) => callback(paused === true));
+  },
   mediaCommand: (name, seconds) =>
     ipcRenderer.send('xeni:media-command', String(name), typeof seconds === 'number' ? seconds : null),
   // The mascot started or finished eating (main restores a window enlarged for it). rect: the

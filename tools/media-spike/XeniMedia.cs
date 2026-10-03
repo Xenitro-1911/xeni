@@ -9,8 +9,9 @@
 //           {"cmd":"seek","seconds":42.5}; an optional "id" is echoed back in the result
 //
 // It only reads the media session and sends it commands. It never touches the network, other
-// windows or files, except the optional album art: a PNG (at most MAX_ART_BYTES) in
-// %TEMP%\xeni-media, replaced when the art changes and deleted on exit. Nothing is logged.
+// windows or files, except the optional album art: a PNG (at most MAX_ART_BYTES) with a random
+// name in %TEMP%\xeni-media, created new (never overwriting or following an existing file),
+// replaced when the art changes and deleted on exit. Nothing is logged.
 // It exits when stdin closes, so it can't outlive the app that started it.
 //
 // Build (no SDK needed: the C# 5 compiler and WinRT metadata ship with Windows 10/11): see build.cmd.
@@ -18,7 +19,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -235,7 +235,9 @@ internal static class XeniMedia
 
     // --- Album art -----------------------------------------------------------------------------
     // Read once per track: the thumbnail is decoded and re-encoded as PNG (so the file is always a
-    // PNG, whatever the player sends), size-capped before and after, written to %TEMP%\xeni-media.
+    // PNG, whatever the player sends), size-capped before and after, written to %TEMP%\xeni-media
+    // under a random name (a GUID) with FileMode.CreateNew: an existing file or link at that
+    // name is an error, never overwritten or followed. The previous art file is deleted first.
 
     static void UpdateArt(GlobalSystemMediaTransportControlsSessionMediaProperties props, string key)
     {
@@ -265,8 +267,11 @@ internal static class XeniMedia
                         reader.ReadBytes(bytes);
                     }
                     Directory.CreateDirectory(ArtDir);
-                    string path = Path.Combine(ArtDir, "art-" + Hash(bytes) + ".png");
-                    File.WriteAllBytes(path, bytes);
+                    string path = Path.Combine(ArtDir, "art-" + Guid.NewGuid().ToString("N") + ".png");
+                    using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        file.Write(bytes, 0, bytes.Length);
+                    }
                     artPath = path;
                 }
             }
@@ -274,15 +279,6 @@ internal static class XeniMedia
         catch
         {
             artPath = null; // art is optional: any failure just means no file
-        }
-    }
-
-    static string Hash(byte[] bytes)
-    {
-        using (SHA1 sha = SHA1.Create())
-        {
-            byte[] h = sha.ComputeHash(bytes);
-            return BitConverter.ToString(h, 0, 8).Replace("-", "").ToLowerInvariant();
         }
     }
 
