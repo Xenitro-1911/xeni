@@ -3,10 +3,14 @@
 // Loaded after app.js, whose globals it uses (isExpanded, reportUiState, px).
 //
 // Honeycomb like the Apple Watch home screen: the first dot in the centre, then ring by ring
-// outward, rows offset by half a dot. Dots shrink a little toward the grid's edges. Ctrl +
-// wheel (and a touchpad pinch, which arrives the same way) zooms; wheel or dragging the
-// background pans when the grid is bigger than the island. Each grid keeps its own zoom and
-// pan. Everything is recomputed only on these inputs and on changes, at most once per frame.
+// outward, rows offset by half a dot. Dots are largest in the middle of the island and shrink
+// smoothly toward its edges (a fisheye falloff on their on-screen position, so it follows
+// zoom and pan). Zoom like the Digital Crown: the wheel or a two-finger scroll zooms around
+// the cursor (~10% per wheel step), and so do a pinch and Ctrl + wheel; the dot under the
+// cursor stays under it. Dragging the background pans when the grid is bigger than the
+// island; double-clicking it goes back to zoom 1, centred. Each grid keeps its own zoom and
+// pan. Everything is recomputed only on these inputs and on changes, at most once per frame,
+// and only dots that are or were visible are touched; nothing runs while idle.
 //
 // A grid only places the elements it is given (setDots); what a dot shows and does is up to
 // its layer.
@@ -17,6 +21,10 @@ const DOT_EDGE_SCALE = 0.72; // dots shrink toward this near the grid's edges
 const DOT_ZOOM_MIN = 0.6;
 const DOT_ZOOM_MAX = 2.5;
 const DOT_PAN_PAD = 6; // how far content may stay inside the edge when panned fully
+const DOT_ZOOM_PER_WHEEL = 0.001; // per wheel delta px: one 100 px wheel step is ~10%
+const DOT_ZOOM_PER_PINCH = 0.01; // pinch (and Ctrl + wheel) deltas are much smaller
+const DOT_WHEEL_LINE_PX = 33; // a wheel delta in lines, in px
+const DOT_ZOOM_LOG_MS = 250; // TEMP DIAG
 
 const HEX_DIRECTIONS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 
@@ -52,7 +60,9 @@ function createDotGrid(className) {
   el.style.setProperty('--dot-size', px(DOT_PX));
   const grid = {
     el,
-    dots: [], // { el, x, y } in order; x, y: honeycomb position at zoom 1
+    name: className.replace(/-grid$/, ''), // TEMP DIAG
+    zoomLoggedAt: 0, // TEMP DIAG
+    dots: [], // { el, x, y, shown } in order; x, y: honeycomb position at zoom 1
     view: { zoom: 1, panX: 0, panY: 0 },
     frame: 0,
     pan: null, // { pointerId, x, y, panX, panY } while the background is dragged
@@ -72,10 +82,11 @@ function setGridDots(grid, elements) {
   for (const dot of grid.dots) {
     if (!keep.has(dot.el)) dot.el.remove();
   }
+  grid.el.classList.remove('smooth'); // new dots are placed, not flown in from the corner
   grid.dots = elements.map((element, index) => {
     const [q, r] = cells[index];
     if (element.parentNode !== grid.el) grid.el.append(element);
-    return { el: element, x: DOT_SPACING * (q + r / 2), y: DOT_SPACING * (Math.sqrt(3) / 2) * r };
+    return { el: element, x: DOT_SPACING * (q + r / 2), y: DOT_SPACING * (Math.sqrt(3) / 2) * r, shown: true };
   });
   scheduleDotGrid(grid);
 }
@@ -111,9 +122,14 @@ function renderDotGrid(grid) {
   const centerX = width / 2 + view.panX;
   const centerY = height / 2 + view.panY;
   const reach = Math.min(width, height) / 2;
+  const margin = DOT_PX * view.zoom;
   for (const dot of grid.dots) {
     const x = centerX + dot.x * view.zoom;
     const y = centerY + dot.y * view.zoom;
+    // Off the island now and last time: nothing to move.
+    const shown = x > -margin && x < width + margin && y > -margin && y < height + margin;
+    if (!shown && !dot.shown) continue;
+    dot.shown = shown;
     // Full size in the middle, easing down to DOT_EDGE_SCALE toward the edges.
     const distance = Math.hypot(x - width / 2, y - height / 2) / reach;
     const edge = Math.min(1, Math.max(0, (distance - 0.55) / 0.55));
@@ -134,29 +150,47 @@ function dotGridPoint(grid, event) {
 function listenDotGrid(grid) {
   const { el, view } = grid;
 
+  // Every wheel over the grid zooms (it never scrolls or reaches anything else).
   el.addEventListener('wheel', (event) => {
-    if (!grid.dots.length || !isExpanded()) return;
     event.preventDefault();
-    if (event.ctrlKey) {
-      // Zoom around the cursor, so the point under it stays put.
-      const point = dotGridPoint(grid, event);
-      const offsetX = point.x - el.clientWidth / 2;
-      const offsetY = point.y - el.clientHeight / 2;
-      const zoom = Math.min(DOT_ZOOM_MAX, Math.max(DOT_ZOOM_MIN, view.zoom * Math.exp(-event.deltaY * 0.01)));
-      const ratio = zoom / view.zoom;
-      view.panX = offsetX - (offsetX - view.panX) * ratio;
-      view.panY = offsetY - (offsetY - view.panY) * ratio;
-      view.zoom = zoom;
-    } else {
-      view.panX -= event.deltaX;
-      view.panY -= event.deltaY;
-    }
+    event.stopPropagation();
+    if (!grid.dots.length || !isExpanded()) return;
+    const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * DOT_WHEEL_LINE_PX : event.deltaY;
+    const factor = Math.exp(-delta * (event.ctrlKey ? DOT_ZOOM_PER_PINCH : DOT_ZOOM_PER_WHEEL));
+    const zoom = Math.min(DOT_ZOOM_MAX, Math.max(DOT_ZOOM_MIN, view.zoom * factor));
+    if (zoom === view.zoom) return;
+    // Around the cursor, so the point (and dot) under it stays put.
+    const point = dotGridPoint(grid, event);
+    const offsetX = point.x - el.clientWidth / 2;
+    const offsetY = point.y - el.clientHeight / 2;
+    const ratio = zoom / view.zoom;
+    view.panX = offsetX - (offsetX - view.panX) * ratio;
+    view.panY = offsetY - (offsetY - view.panY) * ratio;
+    view.zoom = zoom;
+    el.classList.add('smooth');
     scheduleDotGrid(grid);
+    const now = performance.now();
+    if (now - grid.zoomLoggedAt >= DOT_ZOOM_LOG_MS) {
+      grid.zoomLoggedAt = now;
+      window.xeni.diag(`[xeni-diag] grid zoom: ${grid.name} ${zoom.toFixed(2)}`); // TEMP DIAG
+    }
   }, { passive: false });
 
-  // Dragging the grid's background pans it (a dot does its own thing: drag-out, click).
+  // Double-clicking the background: back to zoom 1, centred.
+  el.addEventListener('dblclick', (event) => {
+    if (event.target !== el || !grid.dots.length) return;
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    el.classList.add('smooth');
+    scheduleDotGrid(grid);
+  });
+
+  // Dragging the grid's background pans it (a dot does its own thing: drag-out, click). The
+  // dots follow the pointer directly, without the zoom's smoothing.
   el.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || event.target !== el || !grid.dots.length) return;
+    el.classList.remove('smooth');
     grid.pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, panX: view.panX, panY: view.panY };
     try {
       el.setPointerCapture(event.pointerId);

@@ -986,7 +986,8 @@ html, body {
   pointer-events: none;
 }
 
-/* The shared dot grid (dotgrid.js): positions and scales come from it as transforms. */
+/* The shared dot grid (dotgrid.js): positions and scales come from it as transforms. While
+   zooming (and resetting the zoom) they glide to their new transforms. */
 .dot-grid {
   position: absolute;
   inset: 0;
@@ -1028,6 +1029,10 @@ html, body {
 
 .shelf-dot.missing img {
   opacity: 0.3;
+}
+
+.dot-grid.smooth .grid-dot {
+  transition: transform 120ms ease-out;
 }
 
 .grid-dot:hover {
@@ -1203,6 +1208,11 @@ html, body {
 
   .chewing .drop-mouth {
     animation: none;
+  }
+
+  /* Dot grids: zoom jumps instead of gliding. */
+  .dot-grid.smooth .grid-dot {
+    transition: none;
   }
 
   /* Island 1 layers: a plain fade. */
