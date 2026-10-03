@@ -185,7 +185,6 @@ function scheduleCollapse() {
 function expand() {
   if (dragState?.active || settling || menuOpen) return;
   cancelCollapse();
-  stage.classList.remove('morph-in');
   if (isExpanded()) return;
   onMascotStateChange(true);
   markShapeAnimating();
@@ -333,7 +332,7 @@ window.xeni.onCursorOutside(() => {
 });
 
 // will-change only while a shape animation runs, so nothing holds a layer at rest.
-const SHAPE_ANIM_MS = 700; // longest: the circle -> pill morph (~534ms) + margin
+const SHAPE_ANIM_MS = 700; // longer than the longest shape animation, with margin
 let shapeAnimTimer = null;
 
 function markShapeAnimating() {
@@ -434,12 +433,10 @@ function instantly(apply) {
   stage.classList.remove('instant');
 }
 
-// End settle-type animations (edge squash, landing, lock badge, pill morph) at once, so they
-// can't carry on over a new layout or a drag. .instant only stops transitions. The mascot's
-// chew (eating) is left to end on its own.
+// End settle-type animations (landing, lock badge) at once, so they can't carry on over a new
+// layout or a drag. .instant only stops transitions. The mascot's chew (eating) is left to end
+// on its own.
 function cancelSettleAnimations(caller) {
-  clearTimeout(morphTimer);
-  stage.classList.remove('squash', 'morph-in');
   const finished = [];
   for (const animation of stage.getAnimations({ subtree: true })) {
     if (!(animation instanceof CSSAnimation) || animation.animationName === 'mascot-chew') continue;
@@ -455,60 +452,52 @@ function cancelSettleAnimations(caller) {
   rdiag(`fast-forward from ${caller}: ${finished.join(',') || 'none'} (eating=${mascotWrap.classList.contains('eating')})`); // TEMP DIAG
 }
 
-// Lay out for a view from main, as a jump. When settling into the notch, start as the circle
-// at the pill's centre; morphIntoNotch() then grows it into the pill.
+// Lay out for a view from main, as a jump.
 function applyLayout(next) {
   cancelSettleAnimations('applyLayout');
-  const intoNotch = next.settle === 'notch';
   instantly(() => {
     setGeometry(next);
-    setMode(intoNotch ? 'circle' : next.mode);
-    stage.dataset.edge = intoNotch ? 'none' : next.edge || 'none';
+    setMode(next.mode);
+    stage.dataset.edge = next.edge || 'none';
   });
+  rdiag(`layout applied: ${next.mode}${next.edge ? ` ${next.edge}` : ''}${next.settle ? ` (settle ${next.settle})` : ''} in ${window.innerWidth}x${window.innerHeight}`); // TEMP DIAG
 }
 
-// The finishing animation of a layout, once the window has its final bounds.
+// After moving Xeni (dock or notch), once the window has its final bounds: the final layout
+// fades in where it is, over SETTLE_FADE_MS (opacity only, styles.css .settle-fade). No
+// morph or squash: nothing may move across the window change.
+const SETTLE_FADE_MS = 120;
+
 function runSettle(next) {
-  if (next.settle === 'notch') {
-    morphIntoNotch();
-    settleDone();
-  } else if (next.settle === 'dock') {
-    squash();
+  if (next.settle) {
+    fadeInSettled();
     settleDone();
   }
   if (next.menuSpace) placeMenuAboveCircle();
 }
 
-// Circle -> notch pill in three stages (timed in styles.css under .morph-in): the background
-// grows into the pill, the mascot follows from ~70% of that, then the island fades and grows in.
-const MORPH_IN_MS = 560;
-let morphTimer = null;
-
-function morphIntoNotch() {
-  onMascotStateChange(false);
-  markShapeAnimating();
-  stage.classList.add('morph-in');
-  setMode('notch');
-  clearTimeout(morphTimer);
-  morphTimer = setTimeout(() => stage.classList.remove('morph-in'), MORPH_IN_MS);
+function fadeInSettled() {
+  const root = document.documentElement;
+  root.classList.remove('settle-fade');
+  void document.body.offsetWidth; // restart the fade
+  root.classList.add('settle-fade');
+  rdiag('settle fade start'); // TEMP DIAG
 }
 
-function squash() {
-  if (reducedMotion.matches) return;
-  markShapeAnimating();
-  stage.classList.remove('squash');
-  void stage.offsetWidth; // restart the animation
-  stage.classList.add('squash');
-}
-
-stage.addEventListener('animationend', (event) => {
-  if (event.target === stage) stage.classList.remove('squash');
+document.body.addEventListener('animationend', (event) => {
+  if (event.target !== document.body || event.animationName !== 'settle-fade') return;
+  document.documentElement.classList.remove('settle-fade');
+  rdiag('settle fade end'); // TEMP DIAG
 });
 
-// Resize handshake with main (see applyLayout in main). While the window changes size the
-// content is hidden, so no frame can show the page laid out for the wrong bounds. This
-// fallback is longer than main's (MAIN_SWAP_FALLBACK_MS, 80), so normally content only
-// reappears after main has confirmed the resize.
+// Resize handshake with main (see applyLayout in main), so the page never shows a layout in
+// the wrong window, not even for a frame:
+//   1. hide the page, and wait two frames, so a hidden frame is really on screen
+//   2. tell main it may resize (layoutReady); main sets the bounds and confirms
+//   3. wait for the confirmation and the resize event bringing the new size, then one frame
+//   4. apply the new layout and show the page again, in that same frame
+// This fallback is longer than main's (MAIN_SWAP_FALLBACK_MS, 80); if it runs anyway, the
+// layout is applied and shown as things are.
 const RENDERER_SWAP_FALLBACK_MS = 160;
 let swap = null; // { id, next, boundsApplied, resized, timer }
 
@@ -523,14 +512,13 @@ function handleLayout(next) {
   if (!next.swap) {
     // Replaces any resize still in progress (main dropped it too): no settle animation for it.
     dropSwap();
-    document.documentElement.classList.remove('swapping');
+    showPage();
     applyLayout(next);
     runSettle(next);
     return;
   }
   dropSwap();
-  document.documentElement.classList.add('swapping');
-  applyLayout(next);
+  hidePage();
   swap = {
     id: next.id,
     next,
@@ -538,17 +526,27 @@ function handleLayout(next) {
     resized: !next.resize, // a move without a resize fires no resize event
     timer: setTimeout(finishSwap, RENDERER_SWAP_FALLBACK_MS),
   };
-  afterFrame(() => {
-    if (swap?.id === next.id) window.xeni.layoutReady(next.id);
-  });
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (swap?.id === next.id) window.xeni.layoutReady(next.id);
+    }),
+  );
 }
 
-function afterFrame(callback) {
-  requestAnimationFrame(callback);
+function hidePage() {
+  if (document.documentElement.classList.contains('swapping')) return;
+  document.documentElement.classList.add('swapping');
+  rdiag('page hidden'); // TEMP DIAG
 }
 
-// A newer layout replaced this one before it finished: only the latest plays its finishing
-// animation. The superseded one's state still settles (no animation).
+function showPage() {
+  if (!document.documentElement.classList.contains('swapping')) return;
+  document.documentElement.classList.remove('swapping');
+  rdiag('page shown'); // TEMP DIAG
+}
+
+// A newer layout replaced this one before it finished: only the latest is applied and plays
+// its finishing animation. The superseded one's state still settles.
 function dropSwap() {
   if (!swap) return;
   const { next, timer } = swap;
@@ -560,8 +558,10 @@ function dropSwap() {
 function maybeFinishSwap() {
   if (!swap || !swap.boundsApplied || !swap.resized) return;
   const { id } = swap;
-  afterFrame(() => {
-    if (swap?.id === id) finishSwap();
+  requestAnimationFrame(() => {
+    if (swap?.id !== id) return;
+    rdiag('first frame after resize'); // TEMP DIAG
+    finishSwap();
   });
 }
 
@@ -570,7 +570,8 @@ function finishSwap() {
   const { next, timer } = swap;
   swap = null;
   clearTimeout(timer);
-  document.documentElement.classList.remove('swapping');
+  applyLayout(next);
+  showPage();
   runSettle(next);
   fitEatingMascot(); // a drop hovering: grow only now that the window has its new size
 }
@@ -582,8 +583,12 @@ window.xeni.onBoundsApplied((id) => {
 });
 
 window.addEventListener('resize', () => {
+  rdiag(`resize event: ${window.innerWidth}x${window.innerHeight}`); // TEMP DIAG
   if (inPlace && inPlaceSized()) finishInPlace();
-  if (!swap) return;
+  if (!swap || swap.resized) return;
+  // Only the resize that brings the new size counts (1 px of rounding allowed).
+  const size = swap.next.size;
+  if (size && (Math.abs(window.innerWidth - size.width) > 1 || Math.abs(window.innerHeight - size.height) > 1)) return;
   swap.resized = true;
   maybeFinishSwap();
 });

@@ -279,40 +279,20 @@ html, body {
   transition: transform 260ms var(--spring), opacity 80ms ease-out 140ms, visibility 0s;
 }
 
-/* --- Lift while dragging, squash on docking ------------------------------------------ */
+/* --- Lift while dragging, fade in after moving ---------------------------------------- */
 
 .dragging {
   transform: scale(1.06);
 }
 
-/* Squashed against the edge it docked to, then springs back to round. The origin rules
-   carry #stage so they outrank #stage's own transform-origin. */
-.squash {
-  animation: squash-x 320ms ease-out;
+/* After moving Xeni to a dock or the notch, the final layout fades in where it is, once the
+   window has its final bounds (app.js runSettle; SETTLE_FADE_MS). Opacity only. */
+.settle-fade body {
+  animation: settle-fade 120ms ease-out;
 }
 
-.squash[data-edge="top"],
-.squash[data-edge="bottom"] {
-  animation-name: squash-y;
-}
-
-#stage.squash[data-edge="left"]   { transform-origin: calc(var(--cx) - var(--r) * 1px) var(--cy); }
-#stage.squash[data-edge="right"]  { transform-origin: calc(var(--cx) + var(--r) * 1px) var(--cy); }
-#stage.squash[data-edge="top"]    { transform-origin: var(--cx) calc(var(--cy) - var(--r) * 1px); }
-#stage.squash[data-edge="bottom"] { transform-origin: var(--cx) calc(var(--cy) + var(--r) * 1px); }
-
-@keyframes squash-x {
-  0%   { transform: none; }
-  35%  { transform: scale(0.86, 1.1); }
-  70%  { transform: scale(1.03, 0.98); }
-  100% { transform: none; }
-}
-
-@keyframes squash-y {
-  0%   { transform: none; }
-  35%  { transform: scale(1.1, 0.86); }
-  70%  { transform: scale(0.98, 1.03); }
-  100% { transform: none; }
+@keyframes settle-fade {
+  from { opacity: 0; }
 }
 
 /* --- Hover targets -------------------------------------------------------------------- */
@@ -771,24 +751,6 @@ html, body {
 }
 
 /*
- * Circle -> notch pill (.morph-in, added by app.js for the length of the morph):
- *   1. the background grows from the circle into the pill    0-220ms
- *   2. the mascot moves and scales to its spot, from ~70%     154-354ms
- *   3. the island fades and grows in, once the mascot is set  354-534ms
- */
-.morph-in .notch-piece {
-  transition: transform 220ms var(--ease-collapse), opacity 100ms ease-out, visibility 0s;
-}
-
-.morph-in .mascot-wrap {
-  transition: transform 200ms var(--ease-collapse) 154ms;
-}
-
-.morph-in .island-pill {
-  transition: transform 180ms ease-out 354ms, opacity 180ms ease-out 354ms;
-}
-
-/*
  * Lock badge (top-right of the mascot, mirroring the status light). Hidden unless .locked.
  *   lock:   the badge springs in (scale 0 -> 1.12 -> 1 by ~240ms); the shackle starts raised
  *           and drops shut as the badge settles, and the badge gives a small squash when it
@@ -1152,8 +1114,7 @@ html, body {
   .mode-notch.expanded .notch-piece,
   .mode-circle .dock-piece,
   .mode-circle.expanded .dock-piece,
-  .mode-circle.expanded .dock-edge,
-  .morph-in .notch-piece {
+  .mode-circle.expanded .dock-edge {
     transition: opacity 120ms ease-out, visibility 0s;
   }
 
@@ -1161,14 +1122,6 @@ html, body {
   .dock-piece,
   .mode-circle .dock-edge {
     transition: opacity 120ms ease-out, visibility 0s linear 120ms;
-  }
-
-  .morph-in .island-pill {
-    transition: opacity 120ms ease-out;
-  }
-
-  .morph-in .mascot-wrap {
-    transition: none;
   }
 
   /* Lock badge: a plain fade in and out. */
@@ -1257,11 +1210,6 @@ html, body {
 
   .menu {
     transform: none;
-  }
-
-  .squash,
-  .squash[data-edge] {
-    animation: none;
   }
 
   /* No travel or squash: the mascot jumps to its new spot and fades in there. */

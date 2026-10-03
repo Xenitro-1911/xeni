@@ -139,15 +139,33 @@ function setWindowPosition(x, y) {
   noteWindowChanged();
 }
 
+// The window must end exactly at the requested bounds: at fractional display scaling setBounds
+// can land a pixel off (e.g. 196x613 for 196x612), so a difference is corrected once with a
+// second setBounds that compensates for it.
 function setWindowBounds({ x, y, width, height }) {
   if (!allFinite(x, y, width, height)) {
     console.warn('[xeni] ignored non-finite window bounds:', { x, y, width, height });
     return;
   }
-  win.setBounds({ x: toInt(x), y: toInt(y), width: toInt(width), height: toInt(height) });
-  diag(`setBounds ${toInt(x)},${toInt(y)} ${toInt(width)}x${toInt(height)}`); // TEMP DIAG
+  const target = { x: toInt(x), y: toInt(y), width: toInt(width), height: toInt(height) };
+  const before = win.getBounds();
+  win.setBounds(target);
+  const got = win.getBounds();
+  diag(`setBounds ${fmtBounds(before)} -> ${fmtBounds(target)}`); // TEMP DIAG
+  if (!exactBounds(got, target)) {
+    win.setBounds({
+      x: 2 * target.x - got.x,
+      y: 2 * target.y - got.y,
+      width: 2 * target.width - got.width,
+      height: 2 * target.height - got.height,
+    });
+    diag(`bounds drift: wanted ${fmtBounds(target)}, got ${fmtBounds(got)}, corrected to ${fmtBounds(win.getBounds())}`); // TEMP DIAG
+  }
   noteWindowChanged();
 }
+
+const exactBounds = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+const fmtBounds = (b) => `${b.x},${b.y} ${b.width}x${b.height}`;
 
 function displayNearest(point) {
   return screen.getDisplayNearestPoint({ x: toInt(point.x), y: toInt(point.y) });
@@ -282,7 +300,8 @@ function placementLayout() {
   return placement.mode === 'dock' ? dockLayout(display, placement.edge, placement.along) : notchLayout(display);
 }
 
-// settle: null (instant), 'dock' (squash against the edge) or 'notch' (stretch into the pill).
+// settle: null (instant), or 'dock' / 'notch' after moving Xeni there: the renderer reveals the
+// final layout with a short fade once the window has its final bounds.
 //
 // Resize handshake, so the page and the window never disagree for a frame: main sends the
 // layout for the new bounds; the renderer hides its content, lays out for the new size (the
@@ -315,7 +334,14 @@ function applyLayout(layout, settle = null, onCommit = null, onCancel = null) {
     onCancel,
     timer: setTimeout(() => commitPendingLayout(id), MAIN_SWAP_FALLBACK_MS),
   };
-  win.webContents.send('xeni:layout', { ...view, settle, id, swap: true, resize });
+  win.webContents.send('xeni:layout', {
+    ...view,
+    settle,
+    id,
+    swap: true,
+    resize,
+    size: { width: toInt(layout.bounds.width), height: toInt(layout.bounds.height) },
+  });
 }
 
 // Apply the pending resize (only the one with this id, when given).
@@ -692,6 +718,11 @@ ipcMain.on('xeni:drag-start', (event) => {
     return;
   }
   stopTween();
+  diag('move: drag start'); // TEMP DIAG
+  // The press that moves Xeni is never a drop: no drop hover until it is released.
+  holdOnXeni = true;
+  cancelDropGrace(false);
+  setDropHover(false, 'moving Xeni');
   // The window shrinks to the drag size once, here, with the circle under the cursor.
   const layout = dragLayout(screen.getCursorScreenPoint());
   circleInWindow = layout.circleInWindow;
@@ -709,13 +740,21 @@ ipcMain.on('xeni:drag-move', (event) => {
   drag.x = x;
   drag.y = y;
   if (!pendingLayout) setWindowPosition(x, y);
+  const now = Date.now();
+  if (now - dragMoveLoggedAt >= 250) {
+    dragMoveLoggedAt = now;
+    diag(`move: window at ${x},${y}${pendingLayout ? ' (resize pending)' : ''}`); // TEMP DIAG
+  }
 });
+
+let dragMoveLoggedAt = 0; // TEMP DIAG
 
 ipcMain.on('xeni:drag-end', (event) => {
   if (!fromXeni(event) || !drag) return;
   commitPendingLayout(); // a very short flick can end before the drag window is in place
   const dropped = { x: drag.x + circleInWindow.x, y: drag.y + circleInWindow.y };
   drag = null;
+  diag(`move: release at ${dropped.x},${dropped.y}`); // TEMP DIAG
 
   // workArea keeps the dock clear of the taskbar.
   const display = displayNearest(dropped);
@@ -732,12 +771,15 @@ ipcMain.on('xeni:drag-end', (event) => {
     next = { mode: 'dock', displayId: display.id, edge, along: target.along };
   }
 
+  diag(`move: target ${next.mode === 'notch' ? 'notch' : `dock ${next.edge}`} ${fmtBounds(target.bounds)}`); // TEMP DIAG
   settleAt(target, next);
 });
 
 // Snap the circle to its target, then save the placement and settle into it.
 function settleAt(target, next) {
+  diag('move: snap travel start'); // TEMP DIAG
   tweenCircleTo(target.circle, () => {
+    diag('move: snap travel end, settling'); // TEMP DIAG
     placement = next;
     savePlacement(); // the only disk write, once per drop or return home
     applyLayout(target, next.mode);
@@ -746,7 +788,7 @@ function settleAt(target, next) {
 
 // Click on the bottom-docked circle: back to the notch at the top centre of the current
 // display. The bottom dock is already the small circle window, so it travels as is, and only
-// resizes to the notch window (then morphs into the pill) after it arrives.
+// resizes to the notch window (then fades in as the pill) after it arrives.
 ipcMain.on('xeni:go-home', (event) => {
   if (!fromXeni(event) || drag || tween || placement.mode !== 'dock') return;
   const bounds = win.getBounds();
@@ -818,13 +860,15 @@ function startInputWatch() {
   inputWatch = require('./input');
   inputWatch.on('hold', () => {
     if (!leftButtonDown) {
-      if (win && !quitting && view) {
+      holdOnXeni = Boolean(drag) || ui.pressed;
+      if (!holdOnXeni && win && !quitting && view) {
         const { inside, x, y } = cursorInWindow();
         holdOnXeni = inside && overVisibleShape(x, y);
       }
       setLeftButton(true);
     }
-    const near = nearDropTarget();
+    // A press on Xeni itself (to move it, open the menu, ...) is never a drop.
+    const near = !holdOnXeni && nearDropTarget();
     if (near) {
       cancelDropGrace(true);
       setDropHover(true);
@@ -969,14 +1013,10 @@ function restoreAfterEating() {
   applyLayoutInPlace({ bounds, view: saved });
 }
 
-const exactBounds = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-const fmtBounds = (b) => `${b.x},${b.y} ${b.width}x${b.height}`;
-
 // A resize that keeps the page visible, for when only the transparent area around what Xeni
 // shows changes. The renderer applies the new layout (offset) in the same frame as the new
-// size (on its resize event), instead of hiding the page for a handshake. The window must end
-// exactly at these bounds: at fractional display scaling setBounds can land a pixel off, so a
-// difference is corrected once with a second setBounds, compensating for it.
+// size (on its resize event), instead of hiding the page for a handshake. setWindowBounds
+// corrects any DPI rounding drift.
 function applyLayoutInPlace({ bounds, view: next }) {
   commitPendingLayout();
   view = next;
@@ -989,16 +1029,6 @@ function applyLayoutInPlace({ bounds, view: next }) {
     inPlace: { width: target.width, height: target.height },
   });
   setWindowBounds(target);
-  const got = win.getBounds();
-  if (!exactBounds(got, target)) {
-    setWindowBounds({
-      x: 2 * target.x - got.x,
-      y: 2 * target.y - got.y,
-      width: 2 * target.width - got.width,
-      height: 2 * target.height - got.height,
-    });
-    diag(`bounds drift: wanted ${fmtBounds(target)}, got ${fmtBounds(got)}, corrected to ${fmtBounds(win.getBounds())}`); // TEMP DIAG
-  }
   updateHitTest();
 }
 
