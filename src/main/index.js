@@ -6,6 +6,9 @@ const shelf = require('./shelf');
 const media = require('./media');
 const { describeError } = require('./errors');
 
+// TEMP DIAG: elevated-window investigation. No window titles, class names, file names or media.
+const diag = (...args) => console.log('[xeni-diag]', new Date().toISOString(), ...args);
+
 // A failure somewhere must not take Xeni down: log it (without paths) and keep running. The
 // media helper is killed on an uncaught exception (it restarts per its own rules) and whenever
 // this process exits.
@@ -125,7 +128,13 @@ if (!app.requestSingleInstanceLock()) {
     // Displays may have changed while asleep or locked.
     powerMonitor.on('resume', reflow);
     powerMonitor.on('unlock-screen', reflow);
+    // The cursor watch rests while the system sleeps or the screen is locked.
+    powerMonitor.on('suspend', () => { systemPaused.suspended = true; });
+    powerMonitor.on('resume', () => { systemPaused.suspended = false; });
+    powerMonitor.on('lock-screen', () => { systemPaused.locked = true; });
+    powerMonitor.on('unlock-screen', () => { systemPaused.locked = false; });
     startTopmostCheck();
+    startCursorWatch();
   }).catch((err) => console.error('[xeni] startup failed:', describeError(err)));
   app.on('before-quit', shutdown);
   // The media helper must be gone before Xeni is: wait for it (at most its 1 s grace) once.
@@ -432,11 +441,15 @@ function runPendingReflow() {
 // its state changing, and every HIT_POLL_MS only while the cursor is inside the window, a
 // button is held on Xeni, a drag is running, or for HIT_GRACE_MS after the window moved,
 // resized or changed layout. With the cursor outside the window there is no polling; the
-// next forwarded move over the window starts it again (also for an open or locked panel).
+// next forwarded move over the window starts it again (also for an open or locked panel), and
+// so does main's own cursor watch (below), which needs no forwarded input at all: Windows
+// withholds forwarded moves from Xeni while an elevated (administrator) window is active.
 
 function setClickable(value) {
   if (value === clickable) return;
   clickable = value;
+  diag(`setIgnoreMouseEvents(${!value})`); // TEMP DIAG
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('xeni:diag-armed', value); // TEMP DIAG
   if (value) {
     win.setIgnoreMouseEvents(false);
   } else {
@@ -458,22 +471,27 @@ function toPanel(x, y) {
   return { x: x / scale - view.panelLeft, y: y / scale - view.panelTop };
 }
 
-function overPanel(x, y) {
+// margin: grow the shape by this many window px (only the cursor watch uses one).
+function overPanel(x, y, margin = 0) {
   const p = toPanel(x, y);
+  const m = margin / (view.scale || 1);
   const { w, h } = panelSize(view.vertical);
-  return p.x >= 0 && p.y >= 0 && p.x <= w && p.y <= h;
+  return p.x >= -m && p.y >= -m && p.x <= w + m && p.y <= h + m;
 }
 
-function overVisibleShape(x, y) {
+function overVisibleShape(x, y, margin = 0) {
   const menu = ui.menu;
-  if (menu && x >= menu.x && y >= menu.y && x <= menu.x + menu.width && y <= menu.y + menu.height) return true;
-  if (ui.expanded) return overPanel(x, y);
+  if (menu && x >= menu.x - margin && y >= menu.y - margin && x <= menu.x + menu.width + margin && y <= menu.y + menu.height + margin) {
+    return true;
+  }
+  if (ui.expanded) return overPanel(x, y, margin);
   const p = toPanel(x, y);
+  const m = margin / (view.scale || 1);
   if (view.mode === 'notch') {
     const left = (G.panelWidth - G.pillWidth) / 2;
-    return p.x >= left && p.x <= left + G.pillWidth && p.y >= 0 && p.y <= G.pillHeight;
+    return p.x >= left - m && p.x <= left + G.pillWidth + m && p.y >= -m && p.y <= G.pillHeight + m;
   }
-  return Math.hypot(p.x - view.cx, p.y - view.cy) <= R;
+  return Math.hypot(p.x - view.cx, p.y - view.cy) <= R + m;
 }
 
 // A press or drag in progress keeps the window clickable no matter where the cursor is: going
@@ -547,36 +565,101 @@ function rearmCursorAway() {
   startCursorAwayTimer();
 }
 
-function updateHitTest() {
+// reason: TEMP DIAG, what asked for this check ('check' = main's cursor watch, 'pointerIn' =
+// the renderer, from a forwarded move).
+function updateHitTest(reason = 'state') {
   if (!win || quitting) return;
   const { inside, x, y } = cursorInWindow();
   const over = inside && overVisibleShape(x, y);
   setClickable(forcedClickable() || over);
   trackCursorAway(!over);
   if (forcedClickable() || inside || performance.now() < hitGraceUntil) {
-    startHitPolling();
+    startHitPolling(reason);
   } else {
     stopHitPolling();
   }
 }
 
-function startHitPolling() {
-  if (!hitPoll && win && !quitting) hitPoll = setInterval(updateHitTest, HIT_POLL_MS);
+function startHitPolling(reason = 'state') {
+  if (!hitPoll && win && !quitting) {
+    diag(`hit poll started (${reason})`); // TEMP DIAG
+    hitPoll = setInterval(updateHitTest, HIT_POLL_MS);
+  }
 }
 
 // The window moved, resized or changed layout: it may now be under (or away from) a cursor
 // that isn't moving, so keep checking for a moment.
 function noteWindowChanged() {
   hitGraceUntil = performance.now() + HIT_GRACE_MS;
-  startHitPolling();
+  startHitPolling('window change');
 }
 
 function stopHitPolling() {
   if (!hitPoll) return;
   clearInterval(hitPoll);
   hitPoll = null;
-  // The renderer reports the cursor again on its next forwarded mouse move.
+  diag('hit poll stopped (cursor left the window)'); // TEMP DIAG
+  // The renderer reports the cursor again on its next forwarded mouse move (and main's cursor
+  // watch notices it too).
   if (win && !quitting) win.webContents.send('xeni:pointer-away');
+}
+
+// --- Cursor watch ------------------------------------------------------------------------------
+// Main's own look at the cursor (screen.getCursorScreenPoint only), so Xeni wakes up even when
+// no forwarded mouse move arrives: while an elevated window is active, Windows withholds those
+// from Xeni. When the cursor is within CURSOR_SHAPE_MARGIN px of Xeni's visible shape and the
+// hit poll isn't running, it starts it the same way pointerIn does (updateHitTest); the poll
+// then makes the window interactive, and the page gets real mouse events directly.
+// One unref'd timeout chain: every CURSOR_WATCH_MS, or CURSOR_WATCH_NEAR_MS while the cursor
+// is within CURSOR_NEAR_PX of the window. Rests while the window is hidden, the screen is
+// locked or the system is suspended; nothing to do when the cursor hasn't moved and the poll
+// already matches.
+const CURSOR_WATCH_MS = 150;
+const CURSOR_WATCH_NEAR_MS = 50;
+const CURSOR_NEAR_PX = 120;
+const CURSOR_SHAPE_MARGIN = 6;
+const systemPaused = { suspended: false, locked: false };
+let cursorWatchTimer = null;
+let cursorWatchLast = null; // { x, y } at the last check
+let cursorWatchOver = null; // TEMP DIAG: the last "near" answer, logged on change
+
+function startCursorWatch() {
+  scheduleCursorWatch(CURSOR_WATCH_MS);
+}
+
+function scheduleCursorWatch(delay) {
+  clearTimeout(cursorWatchTimer);
+  cursorWatchTimer = null;
+  if (quitting) return;
+  cursorWatchTimer = setTimeout(cursorWatchTick, delay);
+  cursorWatchTimer.unref?.();
+}
+
+function cursorWatchTick() {
+  cursorWatchTimer = null;
+  let delay = CURSOR_WATCH_MS;
+  try {
+    if (win && !win.isDestroyed() && win.isVisible() && view && !systemPaused.suspended && !systemPaused.locked) {
+      const cursor = screen.getCursorScreenPoint();
+      const b = win.getBounds();
+      const dx = Math.max(b.x - cursor.x, 0, cursor.x - (b.x + b.width));
+      const dy = Math.max(b.y - cursor.y, 0, cursor.y - (b.y + b.height));
+      if (Math.hypot(dx, dy) <= CURSOR_NEAR_PX) delay = CURSOR_WATCH_NEAR_MS;
+      const moved = !cursorWatchLast || cursor.x !== cursorWatchLast.x || cursor.y !== cursorWatchLast.y;
+      cursorWatchLast = cursor;
+      if (moved || !hitPoll) {
+        const over = overVisibleShape(cursor.x - b.x, cursor.y - b.y, CURSOR_SHAPE_MARGIN);
+        if (over !== cursorWatchOver) {
+          cursorWatchOver = over;
+          diag(`cursor near Xeni: ${over ? 'yes' : 'no'}`); // TEMP DIAG
+        }
+        if (over && !hitPoll) updateHitTest('check');
+      }
+    }
+  } catch {
+    // Never let a failed read stop the watch.
+  }
+  scheduleCursorWatch(delay);
 }
 
 const isRect = (r) => r !== null && typeof r === 'object' && allFinite(r.x, r.y, r.width, r.height);
@@ -608,7 +691,12 @@ ipcMain.on('xeni:ui-state', (event, state) => {
 });
 
 ipcMain.on('xeni:pointer-in', (event) => {
-  if (fromXeni(event)) updateHitTest();
+  if (fromXeni(event)) updateHitTest('pointerIn');
+});
+
+// TEMP DIAG: the first real mouse event the page received after the window became interactive.
+ipcMain.on('xeni:diag-input', (event, type) => {
+  if (fromXeni(event) && typeof type === 'string') diag(`page received ${type.slice(0, 20)} after becoming interactive`);
 });
 
 ipcMain.handle('xeni:cursor-over-panel', (event) => {
@@ -965,6 +1053,7 @@ function cancelDropGrace() {
 function setLeftButton(down) {
   if (down === leftButtonDown) return;
   leftButtonDown = down;
+  diag(`left button ${down ? 'down' : 'up'}`); // TEMP DIAG
   if (win && !quitting) win.webContents.send('xeni:left-button', down);
 }
 
@@ -1209,6 +1298,8 @@ function startTopmostCheck() {
 
 function shutdown() {
   quitting = true;
+  clearTimeout(cursorWatchTimer);
+  cursorWatchTimer = null;
   stopTween();
   clearTimeout(pendingLayout?.timer);
   pendingLayout = null;

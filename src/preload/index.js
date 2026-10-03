@@ -34,6 +34,12 @@ contextBridge.exposeInMainWorld('xeni', {
   onPointerAway: (callback) => {
     ipcRenderer.on('xeni:pointer-away', () => callback());
   },
+  // TEMP DIAG: main says the window became interactive (true) or click-through (false); the page
+  // reports the first real mouse event it then receives.
+  onDiagArmed: (callback) => {
+    ipcRenderer.on('xeni:diag-armed', (_event, armed) => callback(armed === true));
+  },
+  diagInput: (type) => ipcRenderer.send('xeni:diag-input', String(type).slice(0, 20)),
   // Launched again while running.
   onWake: (callback) => {
     ipcRenderer.on('xeni:wake', () => callback());
