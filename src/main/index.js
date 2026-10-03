@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, powerMonitor, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, powerMonitor, screen, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const G = require('../shared/geometry');
@@ -89,6 +89,8 @@ if (!app.requestSingleInstanceLock()) {
     // Xeni needs no web permissions (camera, notifications, ...): deny every request.
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
+    // No application menu, so none of its shortcuts (reload, DevTools, ...) exist.
+    Menu.setApplicationMenu(null);
     createWindow();
     // Load the focus helper (koffi + user32) in the background, so the first context menu
     // doesn't pause on it. focusRestore() still loads it on demand if this hasn't run yet.
@@ -541,6 +543,14 @@ function stopHitPolling() {
 
 const isRect = (r) => r !== null && typeof r === 'object' && allFinite(r.x, r.y, r.width, r.height);
 
+// A rectangle from the renderer (window px), clamped to the window.
+function clampToWindow(r) {
+  const { width, height } = win.getBounds();
+  const x = clamp(r.x, 0, width);
+  const y = clamp(r.y, 0, height);
+  return { x, y, width: clamp(r.width, 0, width - x), height: clamp(r.height, 0, height - y) };
+}
+
 ipcMain.on('xeni:ui-state', (event, state) => {
   if (!fromXeni(event) || state === null || typeof state !== 'object') return;
   if (typeof state.expanded !== 'boolean' || typeof state.pressed !== 'boolean') return;
@@ -550,7 +560,7 @@ ipcMain.on('xeni:ui-state', (event, state) => {
   diag(`ui state: expanded=${state.expanded} animating=${state.animating} collapsePending=${state.collapsePending} pressed=${state.pressed} dragOut=${state.dragOut} menu=${state.menu !== null}`);
   ui = {
     expanded: state.expanded,
-    menu: state.menu,
+    menu: state.menu === null ? null : clampToWindow(state.menu),
     pressed: state.pressed,
     dragOut: state.dragOut,
     animating: state.animating,
@@ -1039,7 +1049,8 @@ ipcMain.on('xeni:eating', (event, busy, rect) => {
     eatZone = null;
   } else if (rect !== null && isRect(rect) && win) {
     const b = win.getBounds();
-    eatZone = { x: b.x + rect.x, y: b.y + rect.y, width: rect.width, height: rect.height };
+    const r = clampToWindow(rect);
+    eatZone = { x: b.x + r.x, y: b.y + r.y, width: r.width, height: r.height };
     diag(`drop zone extended: ${fmtBounds(eatZone)} (+${DROP_MARGIN} px)`); // TEMP DIAG
   }
   restoreAfterEating();
@@ -1048,7 +1059,7 @@ ipcMain.on('xeni:eating', (event, busy, rect) => {
 ipcMain.on('xeni:shelf-add', (event, descriptors) => {
   // Ignore Xeni's own item being dropped back onto it.
   if (!fromXeni(event) || !Array.isArray(descriptors) || shelfDragOutId !== null) return;
-  const valid = descriptors.filter(shelf.validDescriptor);
+  const valid = descriptors.slice(0, shelf.MAX_ITEMS_PER_DROP).filter(shelf.validDescriptor);
   if (valid.length) shelf.add(valid);
 });
 
@@ -1069,7 +1080,9 @@ ipcMain.on('xeni:shelf-drag-end', (event, id) => {
 ipcMain.on('xeni:shelf-start-drag', (event, id) => {
   if (!fromXeni(event) || typeof id !== 'string' || shelfDragOutId !== null) return;
   const item = shelf.get(id);
-  if (!item || !item.path || !fs.existsSync(item.path)) {
+  // A network path is never checked here (a dead share would block): its last check counts.
+  const gone = !item || !item.path || (shelf.isUncPath(item.path) ? item.missing : !fs.existsSync(item.path));
+  if (gone) {
     shelf.check(id).then(sendShelf); // greys a moved/deleted item; always answers the renderer
     return;
   }
@@ -1108,8 +1121,8 @@ ipcMain.on('xeni:anim-stall', (event, name, elapsed) => {
   if (!fromXeni(event) || typeof name !== 'string' || !Number.isFinite(elapsed) || !win || win.isDestroyed()) return;
   win.webContents.invalidate();
   // TEMP DIAG: what the window situation looks like during the stall.
-  const context = topmostCheck?.diagContext() ?? { covered: '?', nearest: '?', foreground: '?' };
-  diag(`stall context: ${name.slice(0, 20)} ${Math.round(elapsed)} ms, covered=${context.covered}, nearest=${context.nearest}, visible=${win.isVisible()}, foreground=${context.foreground}`);
+  const context = topmostCheck?.diagContext() ?? { covered: '?' };
+  diag(`stall context: ${name.slice(0, 20)} ${Math.round(elapsed)} ms, covered=${context.covered}, visible=${win.isVisible()}`);
   setTimeout(() => {
     if (!win || win.isDestroyed() || win.webContents.isDestroyed() || !ui.animating) return;
     win.webContents.invalidate();
@@ -1160,12 +1173,11 @@ function isXeniIdle() {
   return false;
 }
 
-// covering: TEMP DIAG description of the nearest window above Xeni.
-function raiseXeni(count, covering) {
+function raiseXeni(count) {
   if (!win || win.isDestroyed()) return;
   win.moveTop();
   if (!win.webContents.isDestroyed()) win.webContents.invalidate(); // repaint after the raise
-  diag(`raised Xeni (${count} window(s) above; nearest: ${covering})`);
+  diag(`raised Xeni (${count} window(s) above)`);
 }
 
 let restoringTopmost = false;
@@ -1252,6 +1264,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: !app.isPackaged,
       // Keep timers and animations running at full speed even when Chromium thinks the window
       // is in the background or hidden.
       backgroundThrottling: false,
@@ -1260,6 +1273,15 @@ function createWindow() {
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+  // Reload and DevTools shortcuts never reach the page (while Xeni has the keyboard).
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const key = String(input.key).toLowerCase();
+    const ctrl = input.control || input.meta;
+    if (key === 'f5' || key === 'f12' || (ctrl && key === 'r') || (ctrl && input.shift && (key === 'i' || key === 'j'))) {
+      event.preventDefault();
+    }
+  });
   win.setAlwaysOnTop(true, 'screen-saver');
   // Electron says always-on-top turned off: let the safety net check the real style now (it
   // only re-applies if the style is missing; restoreTopmost can't re-enter through here).

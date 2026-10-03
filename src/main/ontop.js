@@ -20,10 +20,8 @@
 //           IsWindowVisible, IsIconic, GetWindowRect, SetWindowPos (Xeni's own window only,
 //           never activating it)
 //   dwmapi  DwmGetWindowAttribute (DWMWA_CLOAKED)
-// For other apps' windows only their style, visibility, cloaked state and rectangle are read,
-// plus (TEMP DIAG) the class name and title of windows named in the [xeni-diag] lines (the
-// window a raise is for or failed against, and the foreground window in a stall report).
-// If koffi or user32 is unavailable, nothing runs.
+// For other apps' windows only their style, visibility, cloaked state and rectangle are read;
+// never their class names, titles or contents. If koffi or user32 is unavailable, nothing runs.
 
 const CHECK_MS = 2000;
 const ABOVE_MS = 500;
@@ -40,8 +38,6 @@ const SWP_NOMOVE = 0x2;
 const SWP_NOACTIVATE = 0x10;
 const ABOVE_WALK_LIMIT = 1000; // windows inspected per check, at most
 const ABOVE_MAX_ENTRIES = 15; // windows above Xeni collected per check, at most
-const DIAG_TEXT_BUFFER_CHARS = 256; // TEMP DIAG
-const DIAG_TITLE_CHARS = 60; // TEMP DIAG
 const DIAG_COVERED_LOG_MS = 1000; // TEMP DIAG
 
 let user32 = null;
@@ -62,9 +58,6 @@ try {
       GetWindowRect: lib.func('__stdcall', 'GetWindowRect', 'int', ['void *', koffi.out(koffi.pointer(RECT))]),
       // Xeni's own window only. hWndInsertAfter is a pseudo-handle (HWND_TOPMOST = -1).
       SetWindowPos: lib.func('__stdcall', 'SetWindowPos', 'int', ['void *', 'intptr_t', 'int', 'int', 'int', 'int', 'uint']),
-      // TEMP DIAG: only for naming windows in [xeni-diag] lines.
-      GetClassNameW: lib.func('__stdcall', 'GetClassNameW', 'int', ['void *', '_Out_ uint16_t *', 'int']),
-      GetWindowTextW: lib.func('__stdcall', 'GetWindowTextW', 'int', ['void *', '_Out_ uint16_t *', 'int']),
     };
     try {
       const dwm = koffi.load('dwmapi.dll');
@@ -159,53 +152,28 @@ function logStateIfChanged(win, topmost, label) {
   diag(label, key);
 }
 
-function readText(fn, hwnd) {
-  const buffer = Buffer.alloc(DIAG_TEXT_BUFFER_CHARS * 2);
-  const length = fn(hwnd, buffer, DIAG_TEXT_BUFFER_CHARS);
-  return length > 0 ? buffer.toString('utf16le', 0, length * 2) : '';
-}
-
-function describeWindow(hwnd) {
-  if (hwnd === null || hwnd === undefined) return '(none)';
-  try {
-    const className = readText(user32.GetClassNameW, hwnd);
-    const title = readText(user32.GetWindowTextW, hwnd).slice(0, DIAG_TITLE_CHARS);
-    return `class=${JSON.stringify(className)} title=${JSON.stringify(title)}`;
-  } catch {
-    return '(window details unreadable)';
-  }
-}
-
 function logIneffective(hwnd) {
-  diag(`raise ineffective: ${describeWindow(hwnd)} rect=${rectText(windowRect(hwnd))}`);
+  diag(`raise ineffective: rect=${rectText(windowRect(hwnd))}`);
 }
 
 function logCovered(above) {
   const now = performance.now();
   if (now - lastCoveredLog < DIAG_COVERED_LOG_MS) return;
   lastCoveredLog = now;
-  diag(`covered: ${above.length} window(s) above, nearest ${describeWindow(above[0])}`);
+  diag(`covered: ${above.length} window(s) above`);
 }
 
-// For main's stall report: what is above Xeni and what is in the foreground right now.
+// For main's stall report: how many windows are above Xeni right now.
 function diagContext() {
-  if (!user32 || ownHwnd === null) return { covered: 0, nearest: '(unavailable)', foreground: '(unavailable)' };
-  const above = windowsAboveHandles();
-  let foreground = null;
-  try {
-    foreground = readForeground();
-  } catch {
-    // Diagnostics only.
-  }
-  return { covered: above.length, nearest: describeWindow(above[0]), foreground: describeWindow(foreground) };
+  if (!user32 || ownHwnd === null) return { covered: 0 };
+  return { covered: windowsAboveHandles().length };
 }
 
 // --- Polls ---------------------------------------------------------------------------------------
 
 // win: Xeni's BrowserWindow.
 // onLost: called when its topmost style is missing (2 s check, or checkNow()).
-// onRaise(count, covering): called when real windows are above Xeni; main raises it (moveTop).
-//   covering: TEMP DIAG description of the nearest one.
+// onRaise(count): called when real windows are above Xeni; main raises it (moveTop).
 function start(win, { onLost, onRaise }) {
   if (checkTimer || !user32) return;
   ownHwnd = handleValue(win.getNativeWindowHandle());
@@ -265,7 +233,7 @@ function start(win, { onLost, onRaise }) {
     const now = performance.now();
     if (now - lastRaiseAt < RAISE_MIN_INTERVAL_MS) return;
     lastRaiseAt = now;
-    onRaise(toRaiseFor.length, describeWindow(toRaiseFor[0]));
+    onRaise(toRaiseFor.length);
     for (const hwnd of toRaiseFor) {
       const key = String(hwnd);
       if (!checksSinceRaise.has(key)) checksSinceRaise.set(key, 0);
