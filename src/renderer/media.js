@@ -1,25 +1,27 @@
-// Media (F3): the current media session in the notch island's media slot. One row: "Title ·
-// Artist" and three buttons (previous, play/pause, next), over a slow wave along the bottom in
-// an accent colour taken from the album art (the art itself is never shown). Clicks on the rest
-// of the capsule are gestures on its two halves (#ni-media-left / #ni-media-right).
+// Media (F3): the current media session in the notch island's media slot: "Title · Artist",
+// centred, over a slow wave along the bottom in an accent colour taken from the album art (the
+// art itself is never shown). Clicks are gestures on the capsule's two halves
+// (#ni-media-left / #ni-media-right); after one, the text briefly gives way to an icon for the
+// action.
 // Loaded after app.js and launcher.js, whose globals it uses (stage, reducedMotion,
 // setMediaContent, clearMediaContent, svgIcon). The state comes from main, already sanitized
 // (src/main/media.js); commands go back through the preload's whitelist.
 //
 // Resources: the wave animates (compositor-only transforms) only while something is playing,
 // the island is visible in the collapsed notch and reduced motion is off; otherwise it is a
-// still, thin line. The only timers are the single-click delays and the feedback flash.
+// still, thin line. The only timers are the single-click delays and the feedback timeout.
 
 const MEDIA_CONFIG = {
   SINGLE_CLICK_DELAY_MS: 280, // a second click on the same half within this makes a double click
   PREVIOUS_WINDOW_MS: 2000, // a left double click within this of a restart goes to the previous track
-  FEEDBACK_MS: 450, // the flash on the matching button after a gesture
+  FEEDBACK_MS: 450, // how long a gesture's icon replaces the text
 };
 
 const MEDIA_ACCENT_FALLBACK = '#d9d9d9';
 const MEDIA_ACCENT_CACHE_MAX = 8;
 
-// Constant icons (16-unit boxes, white, rounded), parsed as SVG; never built from media data.
+// Constant feedback icons (16-unit boxes, white, rounded), parsed as SVG; never built from media
+// data.
 const MEDIA_ICONS = {
   previous:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="3" width="2.2" height="10" rx="1.1"/><path d="M13.2 3.9v8.2a1 1 0 0 1-1.55.83L6.1 9.13a1.36 1.36 0 0 1 0-2.26l5.55-3.8a1 1 0 0 1 1.55.83z"/></svg>',
@@ -75,7 +77,7 @@ const mediaShade = mediaEl('div', 'media-shade');
 const mediaWave = mediaEl('div', 'media-wave');
 const mediaRow = mediaEl('div', 'media-row');
 const mediaText = mediaEl('div', 'media-text');
-const mediaButtons = mediaEl('div', 'media-buttons');
+const mediaFeedback = mediaEl('div', 'media-feedback');
 
 MEDIA_WAVE_LAYERS.forEach((layer, index) => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -93,24 +95,17 @@ MEDIA_WAVE_LAYERS.forEach((layer, index) => {
   mediaWave.append(svg);
 });
 
-function mediaButton(name, label) {
-  const button = mediaEl('div', `media-btn media-btn-${name}`);
-  button.setAttribute('role', 'button');
-  button.setAttribute('aria-label', label);
-  button.append(svgIcon(MEDIA_ICONS[name === 'toggle' ? 'play' : name]));
-  return button;
+// The feedback icons, parsed once; one at a time is shown in the feedback layer.
+const mediaFeedbackIcons = {};
+for (const name of Object.keys(MEDIA_ICONS)) {
+  const icon = mediaEl('div', 'media-feedback-icon');
+  icon.append(svgIcon(MEDIA_ICONS[name]));
+  mediaFeedbackIcons[name] = icon;
 }
 
-const mediaPrevious = mediaButton('previous', 'Previous');
-const mediaToggle = mediaButton('toggle', 'Play or pause');
-const mediaNext = mediaButton('next', 'Next');
-const mediaPlayIcon = mediaToggle.firstChild;
-const mediaPauseIcon = svgIcon(MEDIA_ICONS.pause);
-mediaButtons.append(mediaPrevious, mediaToggle, mediaNext);
-mediaRow.append(mediaText, mediaButtons);
-mediaUi.append(mediaTint, mediaShade, mediaWave, mediaRow);
+mediaRow.append(mediaText);
+mediaUi.append(mediaTint, mediaShade, mediaWave, mediaRow, mediaFeedback);
 mediaUi.style.setProperty('--media-accent', MEDIA_ACCENT_FALLBACK);
-mediaUi.style.setProperty('--media-feedback-ms', `${MEDIA_CONFIG.FEEDBACK_MS}ms`);
 
 // --- State -------------------------------------------------------------------------------------
 
@@ -133,17 +128,12 @@ function renderMedia() {
       islandPill.classList.remove('media-on');
       niMedia.classList.remove('media-on');
       cancelMediaGestures();
+      endMediaFeedback();
     }
     updateMediaMotion();
     return;
   }
   mediaText.textContent = typeof s.artist === 'string' && s.artist ? `${s.title} · ${s.artist}` : s.title;
-  const playing = s.status === 'playing';
-  const icon = playing ? mediaPauseIcon : mediaPlayIcon;
-  if (mediaToggle.firstChild !== icon) mediaToggle.replaceChildren(icon);
-  mediaPrevious.setAttribute('aria-disabled', String(!mediaControl('previous')));
-  mediaToggle.setAttribute('aria-disabled', String(!mediaControl('toggle')));
-  mediaNext.setAttribute('aria-disabled', String(!mediaControl('next')));
   updateMediaAccent(typeof s.artDataUrl === 'string' ? s.artDataUrl : null);
   if (!mediaShown) {
     setMediaContent(mediaUi);
@@ -275,7 +265,7 @@ function hslToRgb(h, s, l) {
   return [channel(h + 1 / 3), channel(h), channel(h - 1 / 3)].map((v) => Math.round(v * 255));
 }
 
-// --- Commands, buttons and gestures --------------------------------------------------------------
+// --- Commands, gestures and feedback --------------------------------------------------------------
 
 function mediaSend(name) {
   if (!mediaShown || !mediaControl(name === 'restart' ? 'seek' : name)) return false;
@@ -283,29 +273,36 @@ function mediaSend(name) {
   return true;
 }
 
-let mediaFlashTimer = null;
-let mediaFlashing = null;
+// Feedback after a gesture's command: for FEEDBACK_MS the text fades out and one icon fades in
+// where the gesture points (opacity only): toggle in the centre, showing the state it switches
+// to (pause when it starts playing, play otherwise); next at the right third; restart and
+// previous at the left third.
+let mediaFeedbackTimer = null;
 
-// The button matching a gesture's command gives a short opacity pulse.
-function flashMediaButton(button) {
-  clearTimeout(mediaFlashTimer);
-  if (mediaFlashing) mediaFlashing.classList.remove('flash');
-  void button.offsetWidth; // restart the pulse
-  button.classList.add('flash');
-  mediaFlashing = button;
-  mediaFlashTimer = setTimeout(() => {
-    button.classList.remove('flash');
-    mediaFlashing = null;
-  }, MEDIA_CONFIG.FEEDBACK_MS);
+function showMediaFeedback(command) {
+  let icon;
+  let place;
+  if (command === 'toggle') {
+    icon = mediaState && mediaState.status === 'playing' ? 'play' : 'pause';
+    place = 'center';
+  } else if (command === 'next') {
+    icon = 'next';
+    place = 'right';
+  } else {
+    icon = 'previous';
+    place = 'left';
+  }
+  mediaFeedback.replaceChildren(mediaFeedbackIcons[icon]);
+  mediaFeedback.dataset.place = place;
+  mediaUi.classList.add('feedback');
+  clearTimeout(mediaFeedbackTimer);
+  mediaFeedbackTimer = setTimeout(endMediaFeedback, MEDIA_CONFIG.FEEDBACK_MS);
 }
 
-// Buttons act at once; stopPropagation keeps the click away from the halves' gestures.
-for (const [button, name] of [[mediaPrevious, 'previous'], [mediaToggle, 'toggle'], [mediaNext, 'next']]) {
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (event.button !== 0) return;
-    mediaSend(name);
-  });
+function endMediaFeedback() {
+  clearTimeout(mediaFeedbackTimer);
+  mediaFeedbackTimer = null;
+  mediaUi.classList.remove('feedback');
 }
 
 // Gestures on the halves, counted with timestamps: a single click toggles after
@@ -334,7 +331,7 @@ function onMediaHalfClick(side, event) {
     half.timer = null;
     half.lastClickAt = -Infinity;
     if (side === 'right') {
-      if (mediaSend('next')) flashMediaButton(mediaNext);
+      if (mediaSend('next')) showMediaFeedback('next');
     } else {
       onMediaLeftDouble(now);
     }
@@ -344,7 +341,7 @@ function onMediaHalfClick(side, event) {
   clearTimeout(half.timer);
   half.timer = setTimeout(() => {
     half.timer = null;
-    if (mediaSend('toggle')) flashMediaButton(mediaToggle);
+    if (mediaSend('toggle')) showMediaFeedback('toggle');
   }, MEDIA_CONFIG.SINGLE_CLICK_DELAY_MS);
 }
 
@@ -353,12 +350,12 @@ function onMediaLeftDouble(now) {
   const previousWanted = !seekable || now - mediaLastRestartAt <= MEDIA_CONFIG.PREVIOUS_WINDOW_MS;
   if (previousWanted) {
     mediaLastRestartAt = -Infinity; // the next left double click is a restart again
-    if (mediaSend('previous')) flashMediaButton(mediaPrevious);
+    if (mediaSend('previous')) showMediaFeedback('previous');
     return;
   }
   if (mediaSend('restart')) {
     mediaLastRestartAt = now;
-    flashMediaButton(mediaPrevious);
+    showMediaFeedback('restart');
   }
 }
 
