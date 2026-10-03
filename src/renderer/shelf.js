@@ -36,7 +36,7 @@ const SHELF_EDGE_SCALE = 0.72; // dots shrink toward this near the grid's edges
 const SHELF_ZOOM_MIN = 0.6;
 const SHELF_ZOOM_MAX = 2.5;
 const SHELF_PAN_PAD = 6; // how far content may stay inside the edge when panned fully
-const SHELF_PREVIEW_DELAY_MS = 1000;
+const SHELF_PREVIEW_DELAY_MS = 500; // hovering a dot this long shows its preview
 const SHELF_PREVIEW_TEXT_CHARS = 400;
 const SHELF_MAX_IMAGE_BYTES = 25 * 1024 * 1024; // same cap as main
 
@@ -147,22 +147,83 @@ function setMouthOpen(open) {
   setMascotEating(open);
 }
 
-function isShelfDropTarget(event) {
-  if (shelfDraggingOutId !== null) return false; // our own item on its way out
-  const target = event.target instanceof Element ? event.target : null;
-  if (!target) return false;
-  if (isExpanded()) return surface.contains(target);
-  return !isCircle() && hitArea.contains(target);
+// The window only takes a drag near Xeni (main's dropHover) or over its shape, so a drag
+// anywhere in it is a drag onto Xeni, except our own item on its way out (or Xeni itself
+// being moved).
+function acceptsShelfDrop() {
+  return shelfDraggingOutId === null && !dragState?.active;
+}
+
+// A drag over Xeni lasts from its first dragenter/dragover until the drop, the drag leaving
+// the window, main reporting the left button up, or SHELF_DRAG_IDLE_MS without a
+// dragenter/dragover (one timeout, restarted by each). Moving between elements inside the
+// window never ends it, so the mascot stays big for the whole drag.
+const SHELF_DRAG_IDLE_MS = 300;
+let shelfDragActive = false;
+let shelfDragIdleTimer = null;
+
+// Used by app.js (hover-expand stays off meanwhile).
+function shelfDragOver() {
+  return shelfDragActive;
 }
 
 function onDragOver(event) {
-  if (!isShelfDropTarget(event)) {
-    setMouthOpen(false);
-    return;
-  }
+  if (!acceptsShelfDrop()) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = 'copy'; // never 'move': the source keeps its files
+  if (!shelfDragActive) {
+    shelfDragActive = true;
+    rdiag('drag over Xeni: start'); // TEMP DIAG
+  }
+  clearTimeout(shelfDragIdleTimer);
+  shelfDragIdleTimer = setTimeout(() => endShelfDragOver('idle'), SHELF_DRAG_IDLE_MS);
   setMouthOpen(true);
+}
+
+function stopShelfDragOver() {
+  shelfDragActive = false;
+  clearTimeout(shelfDragIdleTimer);
+  shelfDragIdleTimer = null;
+}
+
+// The drag went away without a drop.
+function endShelfDragOver(reason) {
+  if (!shelfDragActive) return;
+  stopShelfDragOver();
+  rdiag(`drag over Xeni: end (${reason})`); // TEMP DIAG
+  setMouthOpen(false);
+  closePanelAfterDrag();
+}
+
+// Called by app.js when main reports the left button up.
+function shelfLeftButtonUp() {
+  endShelfDragOver('button released');
+}
+
+// The panel opened during the drag can't see a mouseleave (none fire during a drag): if the
+// cursor is now outside it, run the normal mouse-leave handling, with all its guards.
+function closePanelAfterDrag() {
+  if (!isExpanded()) return;
+  window.xeni
+    .cursorOverPanel()
+    .then((over) => {
+      if (!over && isExpanded()) onSurfaceLeave();
+    })
+    .catch(() => {});
+}
+
+// The colour of the dot that flies into the mouth: the item's type colour (as its shelf dot),
+// a neutral one for several items.
+function dropCrumbColor(files, { uriList, html, plain }) {
+  if (files.length > 1) return SHELF_COLORS.other;
+  if (files.length === 1) {
+    const file = files[0];
+    const ext = (/\.([^.\\/]+)$/.exec(file.name || '')?.[1] || '').toLowerCase();
+    return shelfColor({ kind: file.type.startsWith('image/') ? 'image' : 'file', ext });
+  }
+  if (imageOnlySource(html)) return SHELF_COLORS.image;
+  const firstUri = (uriList || '').split(/\r?\n/).find((line) => line && !line.startsWith('#'));
+  return URL_PATTERN.test((firstUri || plain || '').trim()) ? SHELF_COLORS.link : SHELF_COLORS.text;
 }
 
 document.addEventListener('dragenter', (event) => rdiag(`dragenter ${event.target.id || event.target.nodeName}`)); // TEMP DIAG
@@ -174,17 +235,17 @@ document.addEventListener('dragleave', (event) => {
   const outside = event.clientX <= 0 || event.clientY <= 0 ||
     event.clientX >= window.innerWidth || event.clientY >= window.innerHeight;
   rdiag(`dragleave (outside=${outside})`); // TEMP DIAG
-  if (outside) setMouthOpen(false);
+  if (outside) endShelfDragOver('left the window');
 });
 
 document.addEventListener('drop', (event) => {
-  rdiag(`drop (target=${isShelfDropTarget(event)}, expanded=${isExpanded()})`); // TEMP DIAG
-  if (!isShelfDropTarget(event)) {
+  rdiag(`drop (accepted=${acceptsShelfDrop()}, expanded=${isExpanded()})`); // TEMP DIAG
+  stopShelfDragOver();
+  if (!acceptsShelfDrop()) {
     setMouthOpen(false);
     return;
   }
   event.preventDefault();
-  mascotSwallow(); // chew, then shrink back; doesn't wait for the shelf
   // The data is only readable during this event: take everything synchronously.
   const transfer = event.dataTransfer;
   const files = Array.from(transfer.files || []);
@@ -193,6 +254,9 @@ document.addEventListener('drop', (event) => {
     html: transfer.getData('text/html'),
     plain: transfer.getData('text/plain'),
   };
+  // Fly, chew, then shrink back; doesn't wait for the shelf.
+  mascotEat(event.clientX, event.clientY, dropCrumbColor(files, strings));
+  closePanelAfterDrag();
   collectShelfDrop(files, strings)
     .then((descriptors) => {
       if (descriptors.length) window.xeni.shelfAdd(descriptors);

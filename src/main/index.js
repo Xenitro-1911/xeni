@@ -74,6 +74,8 @@ let clickable = null;
 let hitPoll = null;
 let hitGraceUntil = 0;
 let dropHover = false; // left button held near the drop target (see input.js)
+let leftButtonDown = false; // the physical left button, as last sent to the renderer
+let holdOnXeni = false; // the left button went down over Xeni's visible shape (a press, not a drop)
 let shelfDragOutId = null; // a file/folder/image being dragged out with startDrag
 
 if (!app.requestSingleInstanceLock()) {
@@ -815,11 +817,20 @@ let inputWatch = null;
 function startInputWatch() {
   inputWatch = require('./input');
   inputWatch.on('hold', () => {
+    if (!leftButtonDown) {
+      if (win && !quitting && view) {
+        const { inside, x, y } = cursorInWindow();
+        holdOnXeni = inside && overVisibleShape(x, y);
+      }
+      setLeftButton(true);
+    }
     const near = nearDropTarget();
     if (near !== dropHover) {
       diag(`dropHover ${near}`); // TEMP DIAG
       dropHover = near;
       updateHitTest();
+      if (near) growForEating();
+      else restoreAfterEating();
     }
   });
   inputWatch.on('release', () => {
@@ -828,22 +839,34 @@ function startInputWatch() {
       dropHover = false;
       updateHitTest();
     }
+    setLeftButton(false);
+    restoreAfterEating();
     finishShelfDragOut();
   });
   inputWatch.start();
 }
 
-// The cursor is within DROP_MARGIN of the drop target: the collapsed notch pill, or the open
-// panel (top, left or right). The collapsed small circle is not a drop target.
+// The renderer keeps hover-expand off while the button is down (a drag may be coming in), so
+// it is told on every change, wherever the cursor is.
+function setLeftButton(down) {
+  if (down === leftButtonDown) return;
+  leftButtonDown = down;
+  if (win && !quitting) win.webContents.send('xeni:left-button', down);
+}
+
+// The cursor is within DROP_MARGIN of the drop target: the collapsed notch pill, the open
+// panel (top, left or right), or the collapsed docked circle.
 function nearDropTarget() {
-  if (!win || quitting || drag || !view || (view.mode !== 'notch' && !ui.expanded)) return false;
+  if (!win || quitting || drag || tween || !view) return false;
   const scale = view.scale || 1;
   let rect;
   if (ui.expanded) {
     const { w, h } = panelSize(view.vertical);
     rect = { x: view.panelLeft, y: view.panelTop, w, h };
-  } else {
+  } else if (view.mode === 'notch') {
     rect = { x: view.panelLeft + (G.panelWidth - G.pillWidth) / 2, y: view.panelTop, w: G.pillWidth, h: G.pillHeight };
+  } else {
+    rect = { x: view.panelLeft + view.cx - R, y: view.panelTop + view.cy - R, w: 2 * R, h: 2 * R };
   }
   const { x, y } = cursorInWindow();
   return (
@@ -851,6 +874,60 @@ function nearDropTarget() {
     y >= rect.y * scale - DROP_MARGIN && y <= (rect.y + rect.h) * scale + DROP_MARGIN
   );
 }
+
+// Eating room. Docked as the small circle the window has little or no room around the mascot,
+// so while something may be dropped on it (dropHover) the window is enlarged around the circle,
+// away from the screen edge, just enough for the mascot at G.eatMaxScale (clamped to the
+// display). The view shifts by the same amount, so the circle stays where it is on screen.
+// It goes through applyLayout like any other resize (the page is hidden for the swap and only
+// grows the mascot once it is done). The exact previous bounds and view come back once the
+// drop is over: no drop hover, the button up and the renderer done eating.
+let eatRoom = null; // { bounds, view, roomView } while enlarged
+let rendererEating = false;
+
+function growForEating() {
+  if (eatRoom || pendingLayout || !view || view.mode !== 'circle' || ui.expanded || view.menuSpace) return;
+  if (drag || tween || holdOnXeni || ui.pressed || ui.dragOut || shelfDragOutId !== null) return;
+  const b = win.getBounds();
+  const scale = view.scale || 1;
+  const k = G.eatMaxScale;
+  const m = G.eatMargin;
+  // The collapsed mascot's box and the point it grows from (as app.js eatOrigin), window px.
+  const s = G.mascotSize * G.mascotScale * scale;
+  const cx = (view.panelLeft + view.cx) * scale;
+  const cy = (view.panelTop + view.cy) * scale;
+  const edge = view.edge;
+  const sideways = edge === 'left' || edge === 'right';
+  const ox = edge === 'left' ? cx - s / 2 : edge === 'right' ? cx + s / 2 : cx;
+  const oy = sideways ? cy : edge === 'bottom' ? cy + s / 2 : cy - s / 2;
+  const d = screen.getDisplayMatching(b).bounds;
+  const left = Math.min(b.x, Math.max(d.x, Math.floor(b.x + ox + (cx - s / 2 - ox) * k - m)));
+  const top = Math.min(b.y, Math.max(d.y, Math.floor(b.y + oy + (cy - s / 2 - oy) * k - m)));
+  const right = Math.max(b.x + b.width, Math.min(d.x + d.width, Math.ceil(b.x + ox + (cx + s / 2 - ox) * k + m)));
+  const bottom = Math.max(b.y + b.height, Math.min(d.y + d.height, Math.ceil(b.y + oy + (cy + s / 2 - oy) * k + m)));
+  const bounds = { x: left, y: top, width: right - left, height: bottom - top };
+  if (sameBounds(b, bounds)) return;
+  const roomView = { ...view, panelLeft: view.panelLeft + (b.x - left) / scale, panelTop: view.panelTop + (b.y - top) / scale };
+  eatRoom = { bounds: b, view, roomView };
+  diag(`eating room: ${b.width}x${b.height} -> ${bounds.width}x${bounds.height}`); // TEMP DIAG
+  applyLayout({ bounds, view: roomView });
+}
+
+function restoreAfterEating() {
+  if (!eatRoom || dropHover || leftButtonDown || rendererEating) return;
+  const { bounds, view: saved, roomView } = eatRoom;
+  eatRoom = null;
+  // Replaced meanwhile (dragged, docked elsewhere, menu, display change): nothing to restore.
+  if (view !== roomView || drag || tween) return;
+  diag('eating room: restored'); // TEMP DIAG
+  applyLayout({ bounds, view: saved });
+}
+
+ipcMain.on('xeni:eating', (event, busy) => {
+  if (!fromXeni(event) || typeof busy !== 'boolean') return;
+  rendererEating = busy;
+  restoreAfterEating();
+});
 
 ipcMain.on('xeni:shelf-add', (event, descriptors) => {
   // Ignore Xeni's own item being dropped back onto it.

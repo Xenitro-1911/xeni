@@ -53,6 +53,12 @@ contextBridge.exposeInMainWorld('xeni', {
   onShelf: (callback) => {
     ipcRenderer.on('xeni:shelf', (_event, items) => callback(items));
   },
+  // The physical left mouse button went down or up (anywhere on screen; sent on change).
+  onLeftButton: (callback) => {
+    ipcRenderer.on('xeni:left-button', (_event, down) => callback(down === true));
+  },
+  // The mascot started or finished eating (main restores a window enlarged for it).
+  eating: (busy) => ipcRenderer.send('xeni:eating', busy === true),
   // Lost-mouseleave watchdog: main has seen the cursor away from Xeni for a while.
   onCursorOutside: (callback) => {
     ipcRenderer.on('xeni:cursor-outside', () => callback());
