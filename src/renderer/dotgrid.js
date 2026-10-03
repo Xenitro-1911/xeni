@@ -24,7 +24,6 @@ const DOT_PAN_PAD = 6; // how far content may stay inside the edge when panned f
 const DOT_ZOOM_PER_WHEEL = 0.001; // per wheel delta px: one 100 px wheel step is ~10%
 const DOT_ZOOM_PER_PINCH = 0.01; // pinch (and Ctrl + wheel) deltas are much smaller
 const DOT_WHEEL_LINE_PX = 33; // a wheel delta in lines, in px
-const DOT_ZOOM_LOG_MS = 250; // TEMP DIAG
 
 const HEX_DIRECTIONS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 
@@ -60,8 +59,6 @@ function createDotGrid(className) {
   el.style.setProperty('--dot-size', px(DOT_PX));
   const grid = {
     el,
-    name: className.replace(/-grid$/, ''), // TEMP DIAG
-    zoomLoggedAt: 0, // TEMP DIAG
     dots: [], // { el, x, y, shown } in order; x, y: honeycomb position at zoom 1
     view: { zoom: 1, panX: 0, panY: 0 },
     frame: 0,
@@ -169,11 +166,6 @@ function listenDotGrid(grid) {
     view.zoom = zoom;
     el.classList.add('smooth');
     scheduleDotGrid(grid);
-    const now = performance.now();
-    if (now - grid.zoomLoggedAt >= DOT_ZOOM_LOG_MS) {
-      grid.zoomLoggedAt = now;
-      window.xeni.diag(`[xeni-diag] grid zoom: ${grid.name} ${zoom.toFixed(2)}`); // TEMP DIAG
-    }
   }, { passive: false });
 
   // Double-clicking the background: back to zoom 1, centred.

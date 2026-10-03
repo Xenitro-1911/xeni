@@ -8,8 +8,8 @@
 //    raises Xeni (onRaise: moveTop only, never focusing it), at most once per
 //    RAISE_MIN_INTERVAL_MS, whatever Xeni is doing (expanded, animating, hovered).
 // 3. If the same window is still above Xeni on the next two checks after a raise, the raise
-//    didn't work for it: log it, try SetWindowPos(HWND_TOPMOST) on Xeni's own window once, log
-//    the result, and leave that window alone until it is no longer above Xeni.
+//    didn't work for it: try SetWindowPos(HWND_TOPMOST) on Xeni's own window once, and leave
+//    that window alone until it is no longer above Xeni.
 //
 // A window counts as "above Xeni" only if it is above it in z-order, visible, not cloaked,
 // not minimized, not topmost, and overlaps Xeni. That rules out the always-present system shell
@@ -38,7 +38,6 @@ const SWP_NOMOVE = 0x2;
 const SWP_NOACTIVATE = 0x10;
 const ABOVE_WALK_LIMIT = 1000; // windows inspected per check, at most
 const ABOVE_MAX_ENTRIES = 15; // windows above Xeni collected per check, at most
-const DIAG_COVERED_LOG_MS = 1000; // TEMP DIAG
 
 let user32 = null;
 let getCloaked = null;
@@ -103,7 +102,6 @@ function readForeground() {
 }
 
 const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-const rectText = (r) => (r ? `${r.left},${r.top} ${r.right - r.left}x${r.bottom - r.top}` : '?');
 
 // The real windows above Xeni (see the rules at the top), nearest first, as BigInt handles.
 // [] if unknown.
@@ -127,54 +125,6 @@ function windowsAboveHandles() {
   }
 }
 
-function windowsAbove() {
-  return windowsAboveHandles().length;
-}
-
-// --- TEMP DIAG -----------------------------------------------------------------------------------
-
-const diag = (...args) => console.log('[xeni-diag]', new Date().toISOString(), ...args);
-
-let lastState = null;
-let lastCoveredLog = -Infinity;
-
-function logStateIfChanged(win, topmost, label) {
-  const b = win.getBounds();
-  const key = JSON.stringify({
-    topmost,
-    visible: win.isVisible(),
-    minimized: win.isMinimized(),
-    alwaysOnTop: win.isAlwaysOnTop(),
-    bounds: `${b.x},${b.y} ${b.width}x${b.height}`,
-  });
-  if (key === lastState) return;
-  lastState = key;
-  diag(label, key);
-}
-
-function logIneffective(hwnd) {
-  let rect = null;
-  try {
-    rect = windowRect(hwnd);
-  } catch {
-    // Diagnostics only.
-  }
-  diag(`raise ineffective: rect=${rectText(rect)}`);
-}
-
-function logCovered(above) {
-  const now = performance.now();
-  if (now - lastCoveredLog < DIAG_COVERED_LOG_MS) return;
-  lastCoveredLog = now;
-  diag(`covered: ${above.length} window(s) above`);
-}
-
-// For main's stall report: how many windows are above Xeni right now.
-function diagContext() {
-  if (!user32 || ownHwnd === null) return { covered: 0 };
-  return { covered: windowsAboveHandles().length };
-}
-
 // --- Polls ---------------------------------------------------------------------------------------
 
 // win: Xeni's BrowserWindow.
@@ -193,11 +143,6 @@ function start(win, { onLost, onRaise }) {
       return; // unreadable: try again next time
     }
     if (!topmost) onLost();
-    try {
-      logStateIfChanged(win, topmost, 'state changed'); // TEMP DIAG
-    } catch {
-      // Diagnostics only.
-    }
   };
 
   // Per window above Xeni: how many checks it has stayed above since Xeni was raised for it.
@@ -213,7 +158,6 @@ function start(win, { onLost, onRaise }) {
     for (const key of [...checksSinceRaise.keys()]) if (!aboveKeys.has(key)) checksSinceRaise.delete(key);
     for (const key of [...gaveUp]) if (!aboveKeys.has(key)) gaveUp.delete(key);
     if (!above.length) return;
-    logCovered(above); // TEMP DIAG
 
     // Raised for it, and still above two checks later: the raise isn't working for this one.
     for (const hwnd of above) {
@@ -224,14 +168,11 @@ function start(win, { onLost, onRaise }) {
       if (checks < INEFFECTIVE_AFTER_CHECKS) continue;
       checksSinceRaise.delete(key);
       gaveUp.add(key);
-      logIneffective(hwnd); // TEMP DIAG
-      let result;
       try {
-        result = user32.SetWindowPos(ownHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-      } catch (err) {
-        result = `failed: ${err.message}`;
+        user32.SetWindowPos(ownHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      } catch {
+        // Nothing more to try for this window.
       }
-      diag(`SetWindowPos(Xeni, HWND_TOPMOST) returned ${result}`); // TEMP DIAG
     }
 
     const toRaiseFor = above.filter((hwnd) => !gaveUp.has(String(hwnd)));
@@ -248,10 +189,9 @@ function start(win, { onLost, onRaise }) {
 
   let lastForeground = null;
   try {
-    logStateIfChanged(win, isTopmost(ownHwnd), 'startup state'); // TEMP DIAG
     lastForeground = readForeground();
   } catch {
-    // Diagnostics only.
+    // Unreadable: the first foreground poll will set it.
   }
 
   checkTimer = setInterval(checkTopmost, CHECK_MS);
@@ -287,4 +227,4 @@ function stop() {
   checkTimer = aboveTimer = foregroundTimer = null;
 }
 
-module.exports = { start, stop, checkNow, checkAboveNow, windowsAbove, diagContext };
+module.exports = { start, stop, checkNow, checkAboveNow };

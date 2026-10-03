@@ -140,10 +140,7 @@ function setCircleContent(content) {
   setSlotContent(niCircleContent, content);
 }
 
-function clearCircleContent() {
-  setSlotContent(niCircleContent, null);
-}
-
+// Not used yet: kept for the media feature, which will fill the media slot.
 function setMediaContent(content) {
   setSlotContent(niMediaContent, content);
 }
@@ -185,7 +182,7 @@ function scheduleCollapse() {
 function expand() {
   if (dragState?.active || settling || menuOpen) return;
   cancelCollapse();
-  endNotchIntro('expand');
+  endNotchIntro();
   if (isExpanded()) return;
   onMascotStateChange(true);
   markShapeAnimating();
@@ -215,42 +212,35 @@ function collapse() {
 // here and tell main, which forces a repaint (and another one if it is still running later).
 const SHAPE_ANIM_MAX_MS = 3000;
 const SHAPE_ANIM_STALL_MS = 500;
-let shapeAnimation = null; // { name, startedAt, maxTimer, stallTimer }
+let shapeAnimation = null; // { name, maxTimer, stallTimer }
 
 function startShapeAnimation(name) {
-  endShapeAnimation(null);
+  endShapeAnimation();
   if (reducedMotion.matches) return;
-  const startedAt = performance.now();
   shapeAnimation = {
     name,
-    startedAt,
-    maxTimer: setTimeout(() => endShapeAnimation('timed out'), SHAPE_ANIM_MAX_MS),
+    maxTimer: setTimeout(endShapeAnimation, SHAPE_ANIM_MAX_MS),
     stallTimer: setTimeout(() => {
-      const elapsed = performance.now() - startedAt;
       void surface.offsetWidth; // force a layout flush
-      window.xeni.animStall(name, elapsed);
-      window.xeni.diag(`[xeni-diag] animation stalled: ${name} ${Math.round(elapsed)}`); // TEMP DIAG
+      window.xeni.animStall();
     }, SHAPE_ANIM_STALL_MS),
   };
-  rdiag(`${name} animation start (${isCircle() ? 'circle' : 'notch'})`); // TEMP DIAG
   reportUiState();
 }
 
-// reason: what ended it, for the log; null when a newer animation replaces it.
-function endShapeAnimation(reason) {
+function endShapeAnimation() {
   if (!shapeAnimation) return;
-  const { name, startedAt, maxTimer, stallTimer } = shapeAnimation;
+  const { maxTimer, stallTimer } = shapeAnimation;
   clearTimeout(maxTimer);
   clearTimeout(stallTimer);
   shapeAnimation = null;
-  if (reason) rdiag(`${name} animation end (${reason}, ${Math.round(performance.now() - startedAt)} ms)`); // TEMP DIAG
   reportUiState();
 }
 
 for (const piece of [document.getElementById('body'), document.querySelector('.dock-h')]) {
   piece.addEventListener('transitionend', (event) => {
     if (event.target !== piece || event.propertyName !== 'transform') return;
-    endShapeAnimation(piece.id || 'dock-h');
+    endShapeAnimation();
   });
 }
 
@@ -259,12 +249,6 @@ for (const piece of [document.getElementById('body'), document.querySelector('.d
 // never opens. Whether the window takes clicks is decided by main from the real cursor.
 // Each also asks main to re-check click-through right away, so the window is clickable before
 // the user can press (main otherwise polls every 60ms).
-// TEMP DIAG: renderer lines for the hover / glitch investigation, sent to main's log.
-const rdiag = (text) => window.xeni.diag(`${new Date().toISOString()} ${text}`);
-for (const [name, element] of [['hit-area', hitArea], ['mascot-hit', mascotHit], ['surface', surface]]) {
-  element.addEventListener('mouseenter', () => rdiag(`mouseenter ${name} (expanded=${isExpanded()})`));
-  element.addEventListener('mouseleave', () => rdiag(`mouseleave ${name} (expanded=${isExpanded()})`));
-}
 
 // Hover-expand is off while something may be dragged onto Xeni or is being eaten: the left
 // button is down (main reports it from anywhere on screen, so this holds before the cursor
@@ -279,21 +263,17 @@ window.xeni.onLeftButton((down) => {
 });
 
 function hoverExpandBlocked(event) {
-  if (leftDown) return 'leftDown';
-  if (event.buttons !== 0) return 'buttons';
-  if (shelfDragOver()) return 'drag';
-  if (mascotEatingNow()) return 'eating';
-  if (eatHoverHold && (eatDropped || performance.now() - eatEndedAt < EAT_HOVER_HOLD_MS)) return 'post-drop';
-  return null;
+  return (
+    leftDown ||
+    event.buttons !== 0 ||
+    shelfDragOver() ||
+    mascotEatingNow() ||
+    (eatHoverHold && (eatDropped || performance.now() - eatEndedAt < EAT_HOVER_HOLD_MS))
+  );
 }
 
 function hoverExpand(event) {
-  const blocked = hoverExpandBlocked(event);
-  if (blocked) {
-    window.xeni.diag(`[xeni-diag] hover-expand ignored: ${blocked}`); // TEMP DIAG
-    return;
-  }
-  expand();
+  if (!hoverExpandBlocked(event)) expand();
 }
 
 hitArea.addEventListener('mouseenter', (event) => {
@@ -327,9 +307,6 @@ window.xeni.onCursorOutside(() => {
   if (!isExpanded() || collapseTimer !== null || shapeAnimation?.name === 'collapse') return;
   if (needsKeyboard(document.activeElement) || menuOpen) return;
   onSurfaceLeave();
-  if (collapseTimer !== null) {
-    window.xeni.diag('[xeni-diag] watchdog: cursor outside 400 ms while expanded, forcing collapse'); // TEMP DIAG
-  }
 });
 
 // will-change only while a shape animation runs, so nothing holds a layer at rest.
@@ -437,27 +414,21 @@ function instantly(apply) {
 // End settle-type animations (landing, lock badge) at once, so they can't carry on over a new
 // layout or a drag. .instant only stops transitions. The mascot's chew (eating) is left to end
 // on its own.
-function cancelSettleAnimations(caller) {
-  endNotchIntro(caller);
-  const finished = [];
+function cancelSettleAnimations() {
+  endNotchIntro();
   for (const animation of stage.getAnimations({ subtree: true })) {
     if (!(animation instanceof CSSAnimation) || animation.animationName === 'mascot-chew') continue;
-    finished.push(animation.animationName);
     animation.finish();
   }
   // The eaten item's flight is one-shot (WAAPI, outside #stage): finish it too, which goes on
   // to the chew as usual.
-  if (eatCrumb) {
-    finished.push('eat-crumb');
-    eatCrumb.finish();
-  }
-  rdiag(`fast-forward from ${caller}: ${finished.join(',') || 'none'} (eating=${mascotWrap.classList.contains('eating')})`); // TEMP DIAG
+  if (eatCrumb) eatCrumb.finish();
 }
 
 // Lay out for a view from main, as a jump. Arriving in the notch (see the notch intro below)
 // it starts as the circle at the pill's centre, with the mascot and the island hidden.
 function applyLayout(next) {
-  cancelSettleAnimations('applyLayout');
+  cancelSettleAnimations();
   const intro = next.settle === 'notch' && !reducedMotion.matches;
   instantly(() => {
     setGeometry(next);
@@ -465,14 +436,14 @@ function applyLayout(next) {
     stage.dataset.edge = intro ? 'none' : next.edge || 'none';
     if (intro) stage.classList.add('notch-intro');
   });
-  rdiag(`layout applied: ${next.mode}${next.edge ? ` ${next.edge}` : ''}${next.settle ? ` (settle ${next.settle})` : ''} in ${window.innerWidth}x${window.innerHeight}`); // TEMP DIAG
 }
 
 // After moving Xeni, once the window has its final bounds (runSettle is only called then):
 // into the notch, the staged notch intro; to a dock (or with reduced motion), the final layout
-// fades in where it is, over SETTLE_FADE_MS (opacity only, styles.css .settle-fade). Nothing
-// moves across the window change.
+// fades in where it is, over SETTLE_FADE_MS (opacity only; styles.css .settle-fade reads it as
+// --settle-fade-ms). Nothing moves across the window change.
 const SETTLE_FADE_MS = 120;
+document.documentElement.style.setProperty('--settle-fade-ms', `${SETTLE_FADE_MS}ms`);
 
 function runSettle(next) {
   if (next.settle === 'notch' && stage.classList.contains('notch-intro')) {
@@ -514,24 +485,17 @@ for (const [name, value] of Object.entries({
   stage.style.setProperty(name, value);
 }
 
-let notchIntroStartedAt = 0;
-
-const introLog = (text) =>
-  window.xeni.diag(`[xeni-diag] notch intro: ${text} ${Math.round(performance.now() - notchIntroStartedAt)} ms`); // TEMP DIAG
-
 // The circle (laid out by applyLayout, already shown) grows into the pill; the mascot's and
 // the island's stages are CSS animations that started with .notch-intro, delayed.
 function playNotchIntro() {
-  notchIntroStartedAt = performance.now();
   markShapeAnimating();
   void stage.offsetWidth; // the circle is the start of the background's transition
   setMode('notch');
-  introLog('background start');
 }
 
 // Finish it now (its end, or a hover, press, drag or new layout meanwhile): every stage jumps
 // to its end state, which is the normal notch look, so nothing changes visibly afterwards.
-function endNotchIntro(reason) {
+function endNotchIntro() {
   if (!stage.classList.contains('notch-intro')) return;
   for (const animation of stage.getAnimations({ subtree: true })) {
     const target = animation.effect?.target;
@@ -541,25 +505,11 @@ function endNotchIntro(reason) {
     }
   }
   stage.classList.remove('notch-intro');
-  introLog(`end (${reason})`);
 }
 
-document.getElementById('body').addEventListener('transitionend', (event) => {
-  if (event.propertyName === 'transform' && stage.classList.contains('notch-intro')) introLog('background end');
-});
-
-const NOTCH_INTRO_STAGES = { 'notch-intro-mascot-fade': 'mascot', 'notch-intro-islands': 'islands' };
-
-stage.addEventListener('animationstart', (event) => {
-  const name = NOTCH_INTRO_STAGES[event.animationName];
-  if (name) introLog(`${name} start`);
-});
-
+// The islands are the last stage: the intro is over when they have faded in.
 stage.addEventListener('animationend', (event) => {
-  const name = NOTCH_INTRO_STAGES[event.animationName];
-  if (!name) return;
-  introLog(`${name} end`);
-  if (name === 'islands') endNotchIntro('done');
+  if (event.animationName === 'notch-intro-islands') endNotchIntro();
 });
 
 function fadeInSettled() {
@@ -567,13 +517,11 @@ function fadeInSettled() {
   root.classList.remove('settle-fade');
   void document.body.offsetWidth; // restart the fade
   root.classList.add('settle-fade');
-  rdiag('settle fade start'); // TEMP DIAG
 }
 
 document.body.addEventListener('animationend', (event) => {
   if (event.target !== document.body || event.animationName !== 'settle-fade') return;
   document.documentElement.classList.remove('settle-fade');
-  rdiag('settle fade end'); // TEMP DIAG
 });
 
 // Resize handshake with main (see applyLayout in main), so the page never shows a layout in
@@ -622,13 +570,11 @@ function handleLayout(next) {
 function hidePage() {
   if (document.documentElement.classList.contains('swapping')) return;
   document.documentElement.classList.add('swapping');
-  rdiag('page hidden'); // TEMP DIAG
 }
 
 function showPage() {
   if (!document.documentElement.classList.contains('swapping')) return;
   document.documentElement.classList.remove('swapping');
-  rdiag('page shown'); // TEMP DIAG
 }
 
 // A newer layout replaced this one before it finished: only the latest is applied and plays
@@ -645,9 +591,7 @@ function maybeFinishSwap() {
   if (!swap || !swap.boundsApplied || !swap.resized) return;
   const { id } = swap;
   requestAnimationFrame(() => {
-    if (swap?.id !== id) return;
-    rdiag('first frame after resize'); // TEMP DIAG
-    finishSwap();
+    if (swap?.id === id) finishSwap();
   });
 }
 
@@ -669,7 +613,6 @@ window.xeni.onBoundsApplied((id) => {
 });
 
 window.addEventListener('resize', () => {
-  rdiag(`resize event: ${window.innerWidth}x${window.innerHeight}`); // TEMP DIAG
   if (inPlace && inPlaceSized()) finishInPlace();
   if (!swap || swap.resized) return;
   // Only the resize that brings the new size counts (1 px of rounding allowed).
@@ -784,7 +727,7 @@ document.body.addEventListener('pointerdown', (event) => {
     if (!menu.contains(event.target)) closeMenu();
     return;
   }
-  endNotchIntro('press');
+  endNotchIntro();
   if (dragState || settling) return;
   const pressedOnMascot = onMascot(event);
   const canStart = (event.button === 0 && pressedOnMascot) || (event.button === 2 && onShape(event));
@@ -846,7 +789,7 @@ function startDrag(event) {
   dragState.active = true;
   clearLock();
   cancelCollapse();
-  cancelSettleAnimations('startDrag');
+  cancelSettleAnimations();
   clearTimeout(settleTimer);
   stopBlinking();
   stopGlancing();
@@ -1078,7 +1021,7 @@ let pointer = null;
 let eyeCenter = null;
 
 function onMascotStateChange(expanding) {
-  shrinkEatingMascot(expanding ? 'expand' : 'collapse');
+  shrinkEatingMascot();
   if (!expanding) stopFollowing();
   scheduleGlance();
   if (reducedMotion.matches) return;
@@ -1250,12 +1193,6 @@ function eatOrigin() {
   return isCircle() && (edge === 'left' || edge === 'right' || edge === 'bottom') ? edge : 'top';
 }
 
-// TEMP DIAG: where eating happens, for the log.
-function eatState() {
-  const where = isCircle() ? `docked ${stage.dataset.edge}` : 'notch';
-  return `${where}, ${isExpanded() ? 'expanded' : 'collapsed'}`;
-}
-
 // The point the mascot grows from, in its normal box r.
 function eatOriginPoint(r, from) {
   return {
@@ -1300,7 +1237,6 @@ function setMascotEating(open) {
     mascotWrap.classList.add('eating');
     if (!swap && !inPlace) growEatingMascot();
   } else {
-    rdiag(`eating shrink (${eatState()})`); // TEMP DIAG
     mascotWrap.classList.remove('eat-big');
     // Nothing to shrink back from (no transition started): done now.
     const shrinking = mascot.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === 'scale');
@@ -1315,8 +1251,6 @@ function growEatingMascot() {
   mascotWrap.dataset.eatFrom = from;
   mascotWrap.style.setProperty('--eat-scale', scale.toFixed(3));
   mascotWrap.classList.add('eat-big');
-  window.xeni.diag(`[xeni-diag] eating scale: ${scale.toFixed(3)} (${eatState()})`); // TEMP DIAG
-  startEatFrameWatch(); // TEMP DIAG
   // Main extends its drop zone to the grown mascot, so the drag can reach its mouth.
   const r = mascotWrap.getBoundingClientRect();
   const { ox, oy } = eatOriginPoint(r, from);
@@ -1341,9 +1275,8 @@ function fitEatingMascot() {
 // The panel opens or closes while the mascot is big (e.g. the hover right after a drop): the
 // size it grew to was worked out for the old state, so shrink back now, with the panel's own
 // animation. A chew in progress carries on at normal size.
-function shrinkEatingMascot(reason) {
+function shrinkEatingMascot() {
   if (!mascotWrap.classList.contains('eat-big')) return;
-  rdiag(`eating: ${reason} while big, shrinking now`); // TEMP DIAG
   mascotWrap.classList.remove('eat-big');
 }
 
@@ -1351,11 +1284,7 @@ function endEating() {
   if (mascotWrap.classList.contains('eat-big')) return;
   // Still opening wide for a drag that waits for a resize: not over.
   if (mascot.classList.contains('mouth-open') && !reducedMotion.matches && !mascot.classList.contains('chewing')) return;
-  if (mascotWrap.classList.contains('eating')) {
-    rdiag('eating end'); // TEMP DIAG
-    eatEndedAt = performance.now();
-  }
-  stopEatFrameWatch(); // TEMP DIAG
+  if (mascotWrap.classList.contains('eating')) eatEndedAt = performance.now();
   mascotWrap.classList.remove('eating');
   delete mascotWrap.dataset.eatFrom;
   mascotWrap.style.removeProperty('--eat-scale');
@@ -1385,7 +1314,6 @@ function mascotEat(x, y, color) {
     { duration: EAT_CRUMB_MS, easing: 'cubic-bezier(0.55, 0, 0.8, 0.4)', fill: 'forwards' },
   );
   eatCrumb = flight;
-  rdiag('eating crumb'); // TEMP DIAG
   const done = () => {
     if (eatCrumb !== flight) return;
     eatCrumb = null;
@@ -1409,13 +1337,11 @@ function mascotSwallow() {
     return;
   }
   mascot.classList.add('chewing');
-  rdiag('eating chew'); // TEMP DIAG
   reportEating();
 }
 
 function onChewEnd(event) {
   if (event.animationName !== 'mascot-chew') return;
-  rdiag(`eating chew ${event.type === 'animationend' ? 'end' : 'cancelled'}`); // TEMP DIAG
   mascot.classList.remove('chewing');
   setMascotEating(false);
   shelfSwallowed(); // shelf.js: the count and tint now
@@ -1423,26 +1349,6 @@ function onChewEnd(event) {
 
 function onEatTransitionEnd(event) {
   if (event.target === mascot && event.propertyName === 'scale') endEating();
-}
-
-// TEMP DIAG: frame gaps over 50 ms while eating (the loop runs only while eating).
-let eatFrame = 0;
-let eatFrameAt = 0;
-
-function startEatFrameWatch() {
-  if (eatFrame) return;
-  eatFrameAt = performance.now();
-  const tick = (now) => {
-    if (now - eatFrameAt > 50) rdiag(`eating frame gap: ${Math.round(now - eatFrameAt)} ms`);
-    eatFrameAt = now;
-    eatFrame = requestAnimationFrame(tick);
-  };
-  eatFrame = requestAnimationFrame(tick);
-}
-
-function stopEatFrameWatch() {
-  cancelAnimationFrame(eatFrame);
-  eatFrame = 0;
 }
 
 mascot.addEventListener('animationend', onChewEnd);

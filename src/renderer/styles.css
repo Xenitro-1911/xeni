@@ -289,7 +289,7 @@ html, body {
    where it is, once the window has its final bounds (app.js runSettle; SETTLE_FADE_MS).
    Opacity only. Into the notch it plays the notch intro instead (below). */
 .settle-fade body {
-  animation: settle-fade 120ms ease-out;
+  animation: settle-fade var(--settle-fade-ms) ease-out;
 }
 
 @keyframes settle-fade {

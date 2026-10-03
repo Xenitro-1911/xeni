@@ -17,12 +17,13 @@ Xeni is a lightweight, always-on-top overlay that sits at the top-center of your
 
     xeni/
     |-- src/
-    |   |-- main/          Electron main process
+    |   |-- main/          Electron main process (window, placement, always on top;
+    |   |                  shelf.js: the shelf's items and temp copies)
     |   |-- preload/       bridge between main and UI
-    |   |-- renderer/      pill UI
-    |   `-- modules/
-    |       |-- shelf/     file shelf
-    |       `-- claude/    Claude Code status
+    |   |-- renderer/      pill UI (shelf.js: drops, the dots grid and drag-out;
+    |   |                  launcher.js and dotgrid.js: the panel's first island)
+    |   |-- shared/        geometry shared by main and the UI
+    |   `-- modules/       placeholders for future widgets (empty for now)
     |-- assets/
     |-- .gitignore
     |-- LICENSE

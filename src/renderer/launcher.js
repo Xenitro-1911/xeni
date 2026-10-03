@@ -63,7 +63,7 @@ function registerFeature(entry) {
   back.setAttribute('role', 'button');
   back.setAttribute('aria-label', 'Back');
   back.append(svgIcon(BACK_ICON));
-  back.addEventListener('click', () => showI1Layer(I1_HOME, 'back'));
+  back.addEventListener('click', () => showI1Layer(I1_HOME));
   makeI1Layer(entry.id).append(entry.content, back);
   entry.dot = makeFeatureDot(entry);
   launcherGrid.setDots(features.map((feature) => feature.dot));
@@ -99,10 +99,9 @@ function refreshFeatureBadges() {
 // --- Layers ------------------------------------------------------------------------------
 // Switching cross-fades the two layers (styles.css .i1-layer, ~180 ms, opacity and transform).
 
-function showI1Layer(to, reason) {
+function showI1Layer(to) {
   const from = i1Layer;
   if (to === from || !i1Layers.has(to)) return;
-  window.xeni.diag(`[xeni-diag] I1 layer: ${from} -> ${to} (${reason})`); // TEMP DIAG
   i1Layer = to;
   i1Layers.get(from).classList.remove('active');
   i1Layers.get(to).classList.add('active');
@@ -113,13 +112,13 @@ function showI1Layer(to, reason) {
 function openFeature(id, reason) {
   const entry = features.find((feature) => feature.id === id);
   if (!entry) return;
-  showI1Layer(id, reason);
+  showI1Layer(id);
   entry.onOpen?.(reason);
 }
 
 // The panel opened (app.js expand): island 1 always starts on the home layer.
 function launcherPanelShown() {
-  showI1Layer(I1_HOME, 'expand');
+  showI1Layer(I1_HOME);
   launcherGrid.schedule();
 }
 

@@ -94,7 +94,6 @@ window.xeni.onShelf((items) => {
     if (!out || (out.kind !== 'text' && out.kind !== 'link')) shelfDraggingOutId = null;
   }
   reportUiState();
-  rdiag(`shelf update: ${shelfItems.length} item(s) (swallowing=${mascotSwallowing()})`); // TEMP DIAG
   // Right after a drop the item is still flying in or being chewed: the count and the tint
   // follow once, when it is swallowed (app.js calls shelfSwallowed).
   if (mascotSwallowing()) {
@@ -113,7 +112,6 @@ function showShelfCount() {
   setCircleContent(count ? (count > 99 ? '99+' : String(count)) : null);
   mascot.classList.toggle('tummy-full', count > 0);
   refreshFeatureBadges(); // the launcher's shelf dot shows the same count
-  rdiag(`NI count set: ${count}`); // TEMP DIAG
 }
 
 // Called by app.js when a dropped item has been swallowed (after the chew).
@@ -131,9 +129,9 @@ function shelfLayerShown() {
 }
 
 // --- Receiving drops ---------------------------------------------------------------------
-// Drop target: the collapsed notch pill, or an open panel (top, left or right). The collapsed
-// small circle is not one. Main keeps the window able to receive the drag while the left
-// button is held nearby (input.js). The window never takes focus for a drop.
+// Drop target: the collapsed notch pill, an open panel (top, left or right), or the docked
+// circle. Main keeps the window able to receive the drag while the left button is held nearby
+// (input.js). The window never takes focus for a drop.
 
 // Opening the mouth also starts the mascot eating (app.js setMascotEating).
 function setMouthOpen(open) {
@@ -164,12 +162,9 @@ function onDragOver(event) {
   if (!acceptsShelfDrop()) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = 'copy'; // never 'move': the source keeps its files
-  if (!shelfDragActive) {
-    shelfDragActive = true;
-    rdiag('drag over Xeni: start'); // TEMP DIAG
-  }
+  shelfDragActive = true;
   clearTimeout(shelfDragIdleTimer);
-  shelfDragIdleTimer = setTimeout(() => endShelfDragOver('idle'), SHELF_DRAG_IDLE_MS);
+  shelfDragIdleTimer = setTimeout(endShelfDragOver, SHELF_DRAG_IDLE_MS);
   setMouthOpen(true);
 }
 
@@ -180,17 +175,16 @@ function stopShelfDragOver() {
 }
 
 // The drag went away without a drop.
-function endShelfDragOver(reason) {
+function endShelfDragOver() {
   if (!shelfDragActive) return;
   stopShelfDragOver();
-  rdiag(`drag over Xeni: end (${reason})`); // TEMP DIAG
   setMouthOpen(false);
   closePanelAfterDrag();
 }
 
 // Called by app.js when main reports the left button up.
 function shelfLeftButtonUp() {
-  endShelfDragOver('button released');
+  endShelfDragOver();
 }
 
 // The panel opened during the drag can't see a mouseleave (none fire during a drag): if the
@@ -219,7 +213,6 @@ function dropCrumbColor(files, { uriList, html, plain }) {
   return URL_PATTERN.test((firstUri || plain || '').trim()) ? SHELF_COLORS.link : SHELF_COLORS.text;
 }
 
-document.addEventListener('dragenter', (event) => rdiag(`dragenter ${event.target.id || event.target.nodeName}`)); // TEMP DIAG
 document.addEventListener('dragenter', onDragOver);
 document.addEventListener('dragover', onDragOver);
 
@@ -227,12 +220,10 @@ document.addEventListener('dragleave', (event) => {
   // Leaving the window (moves between elements inside it are followed by a dragover).
   const outside = event.clientX <= 0 || event.clientY <= 0 ||
     event.clientX >= window.innerWidth || event.clientY >= window.innerHeight;
-  rdiag(`dragleave (outside=${outside})`); // TEMP DIAG
-  if (outside) endShelfDragOver('left the window');
+  if (outside) endShelfDragOver();
 });
 
 document.addEventListener('drop', (event) => {
-  rdiag(`drop (accepted=${acceptsShelfDrop()}, expanded=${isExpanded()})`); // TEMP DIAG
   stopShelfDragOver();
   if (!acceptsShelfDrop()) {
     setMouthOpen(false);

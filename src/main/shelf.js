@@ -27,6 +27,7 @@ const fs = require('fs');
 const nodeNet = require('net');
 const path = require('path');
 const { app, nativeImage, net } = require('electron');
+const { describeError } = require('./errors');
 
 const MAX_ITEMS_PER_DROP = 100;
 const MAX_TEXT_BYTES = 100 * 1024; // one text item
@@ -116,7 +117,7 @@ function clearTempDir() {
       fs.unlinkSync(dir);
     }
   } catch (err) {
-    if (err.code !== 'ENOENT') console.warn('[xeni] shelf: could not clear temp folder:', err.message);
+    if (err.code !== 'ENOENT') console.warn('[xeni] shelf: could not clear temp folder:', describeError(err));
   }
   imageBytesWritten = 0;
 }
@@ -438,7 +439,7 @@ async function add(descriptors) {
       textTotal += bytes;
       added.push({ id: String(nextId++), addedAt: Date.now(), missing: false, ...item });
     } catch (err) {
-      console.warn('[xeni] shelf: could not add an item:', err.message);
+      console.warn('[xeni] shelf: could not add an item:', describeError(err));
     }
   }
   if (added.length) {
@@ -458,8 +459,8 @@ async function exists(item) {
 }
 
 // Re-check whether files/folders stored by reference still exist: one item (a dot hovered;
-// network paths are skipped then), or all of them when id is null (the shelf opened; network
-// paths too, each with a timeout). No watchers, no timers. Tells main only if something changed.
+// network paths are skipped then), or all of them when id is null (the shelf layer opened;
+// network paths too, each with a timeout). No watchers, no timers. Tells main only if something changed.
 async function check(id = null) {
   const targets = items.filter(
     (item) => (item.kind === 'file' || item.kind === 'folder') && (id === null ? true : item.id === id && !isUncPath(item.path)),
