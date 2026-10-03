@@ -462,6 +462,8 @@ html, body {
   width: 100%;
   height: 100%;
   transform-origin: 50% 100%;
+  /* Eating (shelf drops): shrinks back from --eat-scale. */
+  transition: scale 250ms ease-in-out;
 }
 
 /*
@@ -843,8 +845,8 @@ html, body {
 }
 
 /* --- Shelf (F1) ------------------------------------------------------------------------
-   Mascot: open mouth while something is dragged over Xeni, a full tummy while the shelf holds
-   something. Island 1: the dots grid (positions and scales come from shelf.js as transforms).
+   Mascot: open mouth and eating while something is dragged over Xeni, a dark spot in its
+   tummy while the shelf holds something. Island 1: the dots grid (positions and scales come from shelf.js as transforms).
    Island 2: the hover preview. The NI circle slot shows the item count. */
 .drop-mouth {
   opacity: 0;
@@ -859,17 +861,50 @@ html, body {
   transform: none;
 }
 
-.belly {
-  opacity: 0;
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-  transform: scale(0.85);
-  transition: opacity 200ms ease-out, transform 200ms ease-out;
+/* Two quick bites after a drop (app.js mascotSwallow); the mascot shrinks back once they end. */
+.chewing .drop-mouth {
+  animation: mascot-chew 500ms ease-in-out;
 }
 
-.tummy-full .belly {
+@keyframes mascot-chew {
+  0%, 50%, 100% { transform: none; }
+  25%, 75%      { transform: scale(1, 0.15); }
+}
+
+/*
+ * Eating: the SVG grows (individual `scale`, so it stacks on the land/yawn transforms) up to
+ * --eat-scale, which app.js sets so it stays inside the window. It grows from the side facing
+ * free space (data-eat-from). Only the mascot wrap's own box is used for hit tests, and while
+ * eating it takes no pointer events, so the bigger drawing never changes what is hoverable.
+ * z-index lifts it over the islands, which otherwise paint over it.
+ */
+.mascot-wrap.eating {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.eating .mascot {
+  will-change: scale;
+}
+
+.eat-big .mascot {
+  scale: var(--eat-scale, 1);
+  transition: scale 200ms ease-out;
+}
+
+[data-eat-from="top"] .mascot    { transform-origin: 50% 0; }
+[data-eat-from="left"] .mascot   { transform-origin: 0 50%; }
+[data-eat-from="right"] .mascot  { transform-origin: 100% 50%; }
+[data-eat-from="bottom"] .mascot { transform-origin: 50% 100%; }
+
+/* Something on the shelf: a soft near-black spot in the tummy (only opacity changes). */
+.tummy-spot {
+  opacity: 0;
+  transition: opacity 250ms ease-in-out;
+}
+
+.tummy-full .tummy-spot {
   opacity: 1;
-  transform: none;
 }
 
 /* The item count in the NI circle slot. */
@@ -1059,13 +1094,19 @@ html, body {
     transform: none;
   }
 
-  /* Shelf mouth and tummy: plain fades. */
+  /* Shelf mouth: a plain fade; no growing or chewing (app.js skips them too). */
   .drop-mouth,
-  .mouth-open .drop-mouth,
-  .belly,
-  .tummy-full .belly {
+  .mouth-open .drop-mouth {
     transform: none;
     transition: opacity 120ms ease-out;
+  }
+
+  .chewing .drop-mouth {
+    animation: none;
+  }
+
+  .eat-big .mascot {
+    scale: none;
   }
 
   /* Islands: plain fades in place, no growth. */

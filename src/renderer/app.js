@@ -584,7 +584,9 @@ function within(rect, event) {
 
 function onMascot(event) {
   const collapsedCircle = isCircle() && !isExpanded();
-  return within((collapsedCircle ? hitArea : mascot).getBoundingClientRect(), event);
+  // While eating the SVG is drawn bigger; its wrap keeps the normal box.
+  const art = mascotWrap.classList.contains('eating') ? mascotWrap : mascot;
+  return within((collapsedCircle ? hitArea : art).getBoundingClientRect(), event);
 }
 
 function onShape(event) {
@@ -1002,6 +1004,83 @@ function wakeUp() {
 }
 
 window.xeni.onWake(wakeUp);
+
+// Eating (shelf drops, from shelf.js): while a drop hovers over Xeni the mouth opens and the
+// mascot grows up to 3x toward free space (CSS scale on the SVG only); a drop is chewed, then
+// it shrinks back. Purely visual: never waits for the shelf. Reduced motion: mouth only.
+const EAT_MAX_SCALE = 3;
+const EAT_MARGIN_PX = 4;
+
+// Grow away from the screen edge: down from the notch, sideways from a side dock.
+function eatOrigin() {
+  const edge = stage.dataset.edge;
+  return isCircle() && (edge === 'left' || edge === 'right' || edge === 'bottom') ? edge : 'top';
+}
+
+// The largest scale (at most 3) that keeps the grown mascot inside the window, with a margin.
+function eatScale(from) {
+  const r = mascotWrap.getBoundingClientRect(); // the SVG's normal box (it fills the wrap)
+  const ox = from === 'left' ? r.left : from === 'right' ? r.right : (r.left + r.right) / 2;
+  const oy = from === 'top' ? r.top : from === 'bottom' ? r.bottom : (r.top + r.bottom) / 2;
+  const room = (space, extent) => (extent > 0 ? space / extent : Infinity);
+  const scale = Math.min(
+    EAT_MAX_SCALE,
+    room(ox - EAT_MARGIN_PX, ox - r.left),
+    room(window.innerWidth - EAT_MARGIN_PX - ox, r.right - ox),
+    room(oy - EAT_MARGIN_PX, oy - r.top),
+    room(window.innerHeight - EAT_MARGIN_PX - oy, r.bottom - oy),
+  );
+  return Math.max(1, scale);
+}
+
+function setMascotEating(open) {
+  if (mascot.classList.contains('chewing')) return; // ends on its own (onChewEnd)
+  if (open === mascot.classList.contains('mouth-open')) return;
+  mascot.classList.toggle('mouth-open', open);
+  if (reducedMotion.matches) return;
+  if (open) {
+    const from = eatOrigin();
+    mascotWrap.dataset.eatFrom = from;
+    mascotWrap.style.setProperty('--eat-scale', eatScale(from).toFixed(3));
+    mascotWrap.classList.add('eating', 'eat-big');
+  } else {
+    mascotWrap.classList.remove('eat-big');
+    // Nothing to shrink back from (no transition started): done now.
+    const shrinking = mascot.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === 'scale');
+    if (!shrinking) endEating();
+  }
+}
+
+function endEating() {
+  if (mascotWrap.classList.contains('eat-big')) return;
+  mascotWrap.classList.remove('eating');
+  delete mascotWrap.dataset.eatFrom;
+  mascotWrap.style.removeProperty('--eat-scale');
+}
+
+// A drop was accepted: two quick bites while still big, then shrink back.
+function mascotSwallow() {
+  if (reducedMotion.matches || !mascotWrap.classList.contains('eat-big')) {
+    setMascotEating(false);
+    return;
+  }
+  mascot.classList.add('chewing');
+}
+
+function onChewEnd(event) {
+  if (event.animationName !== 'mascot-chew') return;
+  mascot.classList.remove('chewing');
+  setMascotEating(false);
+}
+
+function onEatTransitionEnd(event) {
+  if (event.target === mascot && event.propertyName === 'scale') endEating();
+}
+
+mascot.addEventListener('animationend', onChewEnd);
+mascot.addEventListener('animationcancel', onChewEnd);
+mascot.addEventListener('transitionend', onEatTransitionEnd);
+mascot.addEventListener('transitioncancel', onEatTransitionEnd);
 
 function resetIdleMotion() {
   scheduleBlink();

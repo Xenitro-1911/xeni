@@ -125,8 +125,9 @@ function shelfPanelShown() {
 // small circle is not one. Main keeps the window able to receive the drag while the left
 // button is held nearby (input.js). The window never takes focus for a drop.
 
+// Opening the mouth also starts the mascot eating (app.js setMascotEating).
 function setMouthOpen(open) {
-  mascot.classList.toggle('mouth-open', open);
+  setMascotEating(open);
 }
 
 function isShelfDropTarget(event) {
@@ -158,9 +159,12 @@ document.addEventListener('dragleave', (event) => {
 });
 
 document.addEventListener('drop', (event) => {
-  setMouthOpen(false);
-  if (!isShelfDropTarget(event)) return;
+  if (!isShelfDropTarget(event)) {
+    setMouthOpen(false);
+    return;
+  }
   event.preventDefault();
+  mascotSwallow(); // chew, then shrink back; doesn't wait for the shelf
   // The data is only readable during this event: take everything synchronously.
   const transfer = event.dataTransfer;
   const files = Array.from(transfer.files || []);

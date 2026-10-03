@@ -37,10 +37,17 @@
                 <stop offset="0.45" stop-color="#ffffff"/>
                 <stop offset="1" stop-color="#dfe3ea"/>
               </linearGradient>
+              <!-- Tummy spot: near-black core fading out into a faint dark glow. -->
+              <radialGradient id="tummy-spot-fill" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#050506" stop-opacity="1"/>
+                <stop offset="0.38" stop-color="#0b0c0e" stop-opacity="0.92"/>
+                <stop offset="0.62" stop-color="#1c1f24" stop-opacity="0.38"/>
+                <stop offset="1" stop-color="#2a2e35" stop-opacity="0"/>
+              </radialGradient>
             </defs>
             <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#mascot-shade)"/>
-            <!-- Full tummy: shown while the shelf holds something. -->
-            <ellipse class="belly" cx="37" cy="59" rx="19" ry="9.5" fill="#e6eaf0" stroke="#d3d9e2" stroke-width="0.8"/>
+            <!-- Tummy spot: something inside, shown while the shelf holds anything. -->
+            <ellipse class="tummy-spot" cx="37" cy="60.5" rx="12" ry="7.5" fill="url(#tummy-spot-fill)"/>
             <g class="eyes" id="eyes" fill="#141518">
               <ellipse class="eye" cx="30.5" cy="42" rx="3.4" ry="5"/>
               <ellipse class="eye" cx="43.5" cy="42" rx="3.4" ry="5"/>
