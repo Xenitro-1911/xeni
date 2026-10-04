@@ -110,13 +110,213 @@ function zipPromptShowing() {
   return typeof longIsland === 'object' && longIsland.prompt === zipPrompt && niMediaPart.classList.contains('show-prompt');
 }
 
-function showZipPromptSlide(on) {
+// --- The long island's slide for the zip prompt ------------------------------------------------------
+// The prompt's slide in and out is driven here, not by the island's CSS transitions (which can be
+// left unfinished on screen, with nothing to complete them, when they start as the window is
+// resized after the eating): the island's transitions are switched off (.instant) while the
+// island's state changes (system.js setLongIslandPrompt puts every slide at its final place), each
+// slide that moves is animated from where it was with element.animate (same ZIP_SLIDE_MS,
+// ease-out, same direction), and when that is done (its finished promise, or ZIP_SLIDE_FALLBACK_MS
+// at the latest) the animations are dropped and the final places are set again explicitly
+// (renderLongIsland(true)). A visual self-check (zipCheckVisuals) then confirms what the island
+// really shows, and puts it right if it doesn't match.
+const ZIP_SLIDE_FALLBACK_MS = 400;
+const ZIP_ANIMATION_MAX_MS = 600;
+const ZIP_VISUAL_FIRST_CHECK_MS = 400;
+const ZIP_VISUAL_CHECK_MS = 1000;
+const ZIP_DIAG_FIRST_MS = 500; // TEMP-DIAG
+const zipSlide = { token: 0, running: false, startedAt: 0, animations: [] };
+let zipVisualTimer = null;
+let zipVisualTicks = 0;
+let zipLastSampleAt = null; // TEMP-DIAG
+let zipSignalsSentAt = null; // TEMP-DIAG
+
+const zipSlides = () => [['media', niMediaContent], ['system', systemLine], ['prompt', zipPrompt]];
+
+// The long island and everything around it, up to the page: none of them is ever scrolled (the
+// island's slides are placed by transforms alone). A scrolled one shifts every slide at once.
+function zipScrollChain() {
+  const chain = [];
+  for (let el = niMediaPart; el; el = el.parentElement) chain.push(el);
+  if (document.scrollingElement && !chain.includes(document.scrollingElement)) chain.push(document.scrollingElement);
+  return chain;
+}
+
+function zipScrolled() {
+  return zipScrollChain().filter((el) => el.scrollTop !== 0 || el.scrollLeft !== 0);
+}
+
+// Puts every scroll offset back to 0; logs any that wasn't (TEMP-DIAG). Returns whether one was.
+function zipResetScroll(origin) {
+  const scrolled = zipScrolled();
+  if (!scrolled.length) return false;
+  console.log(`[TEMP-DIAG] zip #${zipFlow ? zipFlow.n : '-'}: SCROLL RESET (${origin}): ${scrolled.map((el) => `${describeElement(el)} ${el.scrollLeft},${el.scrollTop}`).join('; ')}`); // TEMP-DIAG
+  for (const el of scrolled) {
+    el.scrollTop = 0;
+    el.scrollLeft = 0;
+  }
+  return true;
+}
+
+function cancelZipSlideAnimations() {
+  for (const [, el] of zipSlides()) for (const animation of el.getAnimations()) animation.cancel();
+}
+
+// on: the prompt slides in (true) or out (false). quiet: no safety check afterwards (a reset).
+function showZipPromptSlide(on, quiet = false) {
+  const token = ++zipSlide.token;
+  cancelZipSlideAnimations();
+  const from = new Map(zipSlides().map(([, el]) => [el, el.isConnected ? el.style.transform || 'none' : null]));
+  niMediaPart.classList.add('instant');
+  if (on) zipResetScroll('prompt shown');
   setLongIslandPrompt(on ? zipPrompt : null);
-  zipDiag(`prompt ${on ? 'shown' : 'hidden'}`);
+  void niMediaPart.offsetWidth;
+  const animations = [];
+  if (!reducedMotion.matches) {
+    for (const [el, start] of from) {
+      const end = el.style.transform || 'none';
+      if (start === null || !el.isConnected || start === end) continue;
+      animations.push(el.animate([{ transform: start }, { transform: end }], { duration: ZIP_SLIDE_MS, easing: 'ease-out' }));
+    }
+  }
+  zipSlide.running = true;
+  zipSlide.startedAt = performance.now();
+  zipSlide.animations = animations;
+  zipDiag(`prompt slide ${on ? 'in' : 'out'} started (${animations.length} animations)`);
+  Promise.race([Promise.all(animations.map((animation) => animation.finished.catch(() => {}))), zipWait(ZIP_SLIDE_FALLBACK_MS)])
+    .catch(() => {})
+    .finally(() => finishZipSlide(token, on));
   // This transparent window can keep presenting an old frame of the island: ask main to repaint.
   window.xeni.animStall();
-  zipSafetyCheck(on ? 'prompt shown' : 'prompt hidden');
+  clearTimeout(zipVisualTimer);
+  zipVisualTicks = 0;
+  zipVisualTimer = setTimeout(() => zipVisualTick(on), ZIP_VISUAL_FIRST_CHECK_MS);
+  if (on) setTimeout(() => zipFlow && zipFlow.stage === 'prompt' && zipVisualDiag('500 ms after the prompt was shown'), ZIP_DIAG_FIRST_MS); // TEMP-DIAG
+  if (!quiet) zipSafetyCheck(on ? 'prompt shown' : 'prompt hidden');
 }
+
+// The slide is over (or its time is): every slide at its final place, explicitly; the lock goes.
+function finishZipSlide(token, on) {
+  if (token !== zipSlide.token) return;
+  try {
+    for (const animation of zipSlide.animations) animation.cancel();
+    cancelZipSlideAnimations();
+    renderLongIsland(true);
+    if (!on) zipPrompt.style.zIndex = zipPrompt.style.pointerEvents = ''; // a repair's, if any
+    zipResetScroll(`slide ${on ? 'in' : 'out'} finished`);
+  } finally {
+    zipSlide.animations = [];
+    zipSlide.running = false;
+    niMediaPart.classList.remove('instant');
+    void niMediaPart.offsetWidth;
+    zipDiag(`prompt slide ${on ? 'in' : 'out'} finished`);
+  }
+}
+
+// The self-check, ZIP_VISUAL_FIRST_CHECK_MS after a slide and every ZIP_VISUAL_CHECK_MS while the
+// prompt is up (and a TEMP-DIAG snapshot every second tick).
+function zipVisualTick(on) {
+  zipVisualTimer = null;
+  zipCheckVisuals(on ? 'prompt up' : 'after the slide back');
+  if (!on || !zipFlow || (zipFlow.stage !== 'prompt' && zipFlow.stage !== 'finishing')) return;
+  zipVisualTicks += 1;
+  if (zipVisualTicks % 2 === 0) zipVisualDiag('every 2 s while the prompt is up'); // TEMP-DIAG
+  zipVisualTimer = setTimeout(() => zipVisualTick(true), ZIP_VISUAL_CHECK_MS);
+}
+
+function describeElement(el) {
+  if (!el) return 'none';
+  const cls = typeof el.className === 'string' ? el.className.split(' ').filter(Boolean).slice(0, 3).join('.') : '';
+  return `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${cls ? `.${cls}` : ''}`;
+}
+
+// What the island really shows, from computed styles, rects and hit testing. Puts it right when it
+// doesn't match what it should show: animations dropped, final places set inline, the prompt on
+// top and taking the pointer, a repaint asked for. Returns whether it was right.
+function zipCheckVisuals(phase) {
+  const wantPrompt = zipPromptShowing();
+  const part = niMediaPart.getBoundingClientRect();
+  if (!part.height) return true; // the island isn't laid out (docked, travelling): nothing to check
+  const inPlace = (el) => {
+    const r = el.getBoundingClientRect();
+    return el.isConnected && r.height > 0 && Math.abs(r.top - part.top) < 1.5 && Math.abs(r.bottom - part.bottom) < 1.5;
+  };
+  const problems = [];
+  const scrolled = zipScrolled();
+  if (scrolled.length) problems.push(`scrolled: ${scrolled.map((el) => `${describeElement(el)} ${el.scrollLeft},${el.scrollTop}`).join(', ')}`);
+  if (!systemLine.isConnected) problems.push('system line: not mounted');
+  if (wantPrompt && !zipPrompt.isConnected) problems.push('prompt: not mounted');
+  const now = performance.now();
+  for (const [name, el] of zipSlides()) {
+    for (const animation of el.getAnimations()) {
+      if (animation.playState === 'running' && now - zipSlide.startedAt > ZIP_ANIMATION_MAX_MS) problems.push(`${name}: an animation running for over ${ZIP_ANIMATION_MAX_MS} ms`);
+    }
+  }
+  if (wantPrompt) {
+    const style = getComputedStyle(zipPrompt);
+    if (style.display === 'none' || style.visibility !== 'visible') problems.push('prompt: not displayed');
+    if (Number(style.opacity) < 0.95) problems.push(`prompt: opacity ${style.opacity}`);
+    if (!inPlace(zipPrompt)) problems.push('prompt: not in place');
+    if (inPlace(systemLine)) problems.push('system line: still in place');
+    if (inPlace(niMediaContent)) problems.push('media: still in place');
+    const r = zipInput.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit || !zipPrompt.contains(hit)) problems.push(`input covered by ${describeElement(hit)}`);
+  } else {
+    if (zipPrompt.isConnected && inPlace(zipPrompt)) problems.push('prompt: still in place');
+    const current = !longIsland.media || longIsland.current === 'system' ? systemLine : niMediaContent;
+    if (!inPlace(current)) problems.push(`${current === systemLine ? 'system line' : 'media'}: not in place`);
+  }
+  if (!problems.length) return true;
+  console.log(`[TEMP-DIAG] zip #${zipFlow ? zipFlow.n : '-'}: VISUAL FIX (${phase}): ${problems.join('; ')}`); // TEMP-DIAG
+  ++zipSlide.token; // a slide still finishing is overtaken
+  cancelZipSlideAnimations();
+  zipSlide.animations = [];
+  zipSlide.running = false;
+  // A slide taken out of the island goes back where system.js put it.
+  if (!systemLine.isConnected) niMediaPart.insertBefore(systemLine, niMediaContent.nextSibling);
+  if (!zipPrompt.isConnected) niMediaPart.insertBefore(zipPrompt, systemLine.nextSibling);
+  zipResetScroll(`visual fix, ${phase}`);
+  renderLongIsland(true);
+  zipPrompt.style.zIndex = wantPrompt ? '2' : '';
+  zipPrompt.style.pointerEvents = wantPrompt ? 'auto' : '';
+  niMediaPart.classList.remove('instant');
+  void niMediaPart.offsetWidth;
+  window.xeni.animStall();
+  return false;
+}
+
+// TEMP-DIAG: a snapshot of the long island (state names and numbers only).
+window.xeni.onSystem(() => { zipLastSampleAt = performance.now(); }); // TEMP-DIAG
+function zipVisualDiag(when) { // TEMP-DIAG
+  const rect = (el) => { const r = el.getBoundingClientRect(); return `${r.left.toFixed(0)},${r.top.toFixed(0)} ${r.width.toFixed(0)}x${r.height.toFixed(0)}`; }; // TEMP-DIAG
+  const slide = ([name, el]) => { if (!el.isConnected) return `${name}: not mounted`; const st = getComputedStyle(el); return `${name}: [${el.className}] display ${st.display}, visibility ${st.visibility}, opacity ${st.opacity}, transform ${st.transform}, pointer-events ${st.pointerEvents}, z-index ${st.zIndex}, rect ${rect(el)}`; }; // TEMP-DIAG
+  const anims = document.getAnimations().map((a) => `${a.constructor.name}:${a.playState}@${describeElement(a.effect && a.effect.target)}`); // TEMP-DIAG
+  const part = niMediaPart.getBoundingClientRect(); // TEMP-DIAG
+  const input = zipInput.getBoundingClientRect(); // TEMP-DIAG
+  const at = (x, y) => describeElement(document.elementFromPoint(x, y)); // TEMP-DIAG
+  const age = (t) => (t === null ? 'never' : `${(performance.now() - t).toFixed(0)} ms`); // TEMP-DIAG
+  console.log(`[TEMP-DIAG] zip #${zipFlow ? zipFlow.n : '-'}: SNAPSHOT (${when}) | ${zipSlides().map(slide).join(' | ')}` + // TEMP-DIAG
+    ` | animations ${anims.length}: ${anims.join(', ') || 'none'}` + // TEMP-DIAG
+    ` | carousel: media ${longIsland.media}, current ${longIsland.current}, prompt ${longIsland.prompt === zipPrompt ? 'zip' : longIsland.prompt ? 'other' : 'none'}; slide running ${zipSlide.running}, token ${zipSlide.token}, visual timer ${zipVisualTimer !== null}; island classes [${niMediaPart.className}]` + // TEMP-DIAG
+    ` | island rect ${rect(niMediaPart)}, window ${window.innerWidth}x${window.innerHeight}` + // TEMP-DIAG
+    ` | active ${describeElement(document.activeElement)} ${document.activeElement ? rect(document.activeElement) : ''}` + // TEMP-DIAG
+    ` | hit at island centre ${at(part.left + part.width / 2, part.top + part.height / 2)}, at input centre ${at(input.left + input.width / 2, input.top + input.height / 2)}` + // TEMP-DIAG
+    ` | last system sample ${age(zipLastSampleAt)} ago, sampler signal ${systemWatching} (re-sent by zip ${age(zipSignalsSentAt)} ago)` + // TEMP-DIAG
+    ` | scroll chain: ${zipScrollChain().map((el) => { const st = getComputedStyle(el); return `${describeElement(el)} ${el.scrollLeft},${el.scrollTop} overflow ${st.overflowX}/${st.overflowY}`; }).join('; ')}`); // TEMP-DIAG
+} // TEMP-DIAG
+function zipScrollDiag(when) { // TEMP-DIAG
+  if (!zipFlow) return; // TEMP-DIAG
+  const tops = zipSlides().map(([name, el]) => `${name} ${el.isConnected ? el.getBoundingClientRect().top.toFixed(0) : '-'}`).join(', '); // TEMP-DIAG
+  const offsets = zipScrollChain().map((el) => `${describeElement(el)} ${el.scrollLeft},${el.scrollTop}`).join('; '); // TEMP-DIAG
+  console.log(`[TEMP-DIAG] zip #${zipFlow.n}: SCROLL (${when}) island top ${niMediaPart.getBoundingClientRect().top.toFixed(0)} | slides ${tops} | ${offsets}`); // TEMP-DIAG
+} // TEMP-DIAG
+window.addEventListener('blur', () => zipScrollDiag('window blur')); // TEMP-DIAG
+window.addEventListener('focus', () => zipScrollDiag('window focus')); // TEMP-DIAG
+zipInput.addEventListener('focus', () => zipScrollDiag('input focus')); // TEMP-DIAG
+zipInput.addEventListener('blur', () => zipScrollDiag('input blur')); // TEMP-DIAG
+zipPrompt.addEventListener('pointerdown', () => zipScrollDiag('prompt click'), true); // TEMP-DIAG
+document.addEventListener('scroll', (event) => { if (zipScrollChain().includes(event.target) || event.target === document) zipScrollDiag(`scrolled: ${describeElement(event.target === document ? document.scrollingElement : event.target)}`); }, true); // TEMP-DIAG
 
 // --- Stages ----------------------------------------------------------------------------------------
 
@@ -163,7 +363,7 @@ function zipResetAll(reason) {
   zipInput.placeholder = ZIP_PLACEHOLDER;
   zipInput.blur();
   releaseKeyboard('zip');
-  if (typeof longIsland === 'object' && longIsland.prompt === zipPrompt) setLongIslandPrompt(null);
+  if (typeof longIsland === 'object' && longIsland.prompt === zipPrompt) showZipPromptSlide(false, true);
   if (flow && flow.tripped) startSettling();
   window.xeni.zipLeaveNotch(); // a visit still on its way is sent home when it arrives (openZipPrompt)
   // The notch is shown again: the sampler and the privacy poller are told so (sent even if
@@ -176,6 +376,7 @@ function zipResetAll(reason) {
     privacyWatching = null;
     updatePrivacyWatch();
   }
+  zipSignalsSentAt = performance.now(); // TEMP-DIAG
   console.log(`[TEMP-DIAG] zip: visibility signals re-sent (system ${systemWatching}, privacy ${typeof privacyWatching === 'boolean' ? privacyWatching : 'n/a'})`); // TEMP-DIAG
   window.xeni.animStall(); // repaint
   stopZipSafety();
@@ -325,7 +526,7 @@ async function openZipPrompt(flow) {
 function takeZipKeyboard(flow) {
   zipDiag(`keyboard asked (page focus ${document.hasFocus()})`);
   requestKeyboard('zip');
-  zipInput.focus();
+  zipInput.focus({ preventScroll: true });
   clearTimeout(zipFocusTimer);
   zipFocusTimer = setTimeout(() => {
     zipFocusTimer = null;
@@ -346,7 +547,7 @@ window.addEventListener('focus', () => {
   zipDiag('window focused: field focused');
   zipInput.placeholder = ZIP_PLACEHOLDER;
   zipPrompt.classList.remove('needs-click');
-  if (document.activeElement !== zipInput) zipInput.focus();
+  if (document.activeElement !== zipInput) zipInput.focus({ preventScroll: true });
 });
 
 // The notch is laid out and its intro (after the trip) is over.
@@ -418,6 +619,7 @@ async function closeZipPrompt(flow, failed) {
 }
 
 zipInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === 'Escape') zipVisualDiag(`${event.key} pressed`); // TEMP-DIAG
   if (event.key === 'Enter') {
     event.preventDefault();
     const flow = zipFlow;
@@ -433,7 +635,7 @@ zipPrompt.addEventListener('pointerdown', () => {
   if (!zipFlow || (zipFlow.stage !== 'prompt' && zipFlow.stage !== 'finishing')) return;
   zipDiag(`prompt clicked: keyboard asked again (page focus ${document.hasFocus()})`);
   window.xeni.keyboard(true);
-  requestAnimationFrame(() => zipInput.focus());
+  requestAnimationFrame(() => zipInput.focus({ preventScroll: true }));
 });
 
 // From main: progress while scanning and writing (progress after Enter keeps the flow alive), or
