@@ -754,6 +754,8 @@ function focusRestore() {
 
 ipcMain.on('xeni:keyboard', (event, wanted) => {
   if (!fromXeni(event) || typeof wanted !== 'boolean') return;
+  console.log(`[TEMP-DIAG] main: keyboard ${wanted} asked (focused before: ${win.isFocused()})`); // TEMP-DIAG
+  setTimeout(() => { if (win && !win.isDestroyed()) console.log(`[TEMP-DIAG] main: keyboard ${wanted} result after 300 ms: focused ${win.isFocused()}`); }, 300); // TEMP-DIAG
   if (wanted) {
     if (!win.isFocused()) focusRestore().rememberForeground(win.getNativeWindowHandle());
     win.setFocusable(true);
@@ -1290,6 +1292,7 @@ ipcMain.handle('xeni:zip-start', (event, paths) => {
     .slice(0, shelf.MAX_ITEMS_PER_DROP)
     .filter((p) => shelf.validDescriptor({ kind: 'path', path: p }));
   if (!valid.length) return { ok: false, reason: 'empty' };
+  console.log(`[TEMP-DIAG] main zip: start (${valid.length} paths; job before: ${zip.state().state || 'none'})`); // TEMP-DIAG
   return zip.start(valid);
 });
 
@@ -1302,6 +1305,9 @@ ipcMain.on('xeni:zip-cancel', (event) => {
   if (fromXeni(event)) zip.cancel().catch(() => {});
 });
 
+// The job's state (read-only; safe at any time, any number of times).
+ipcMain.handle('xeni:zip-state', (event) => (fromXeni(event) ? zip.state() : null));
+
 // The circle's centre on screen, from the current view.
 function circleOnScreen() {
   const bounds = win.getBounds();
@@ -1313,6 +1319,7 @@ function circleOnScreen() {
 // home) without saving it. Resolves true once Xeni is in the notch (at once if it already is).
 ipcMain.handle('xeni:zip-visit-notch', (event) => {
   if (!fromXeni(event) || !win || quitting) return false;
+  console.log(`[TEMP-DIAG] main zip: visit the notch asked (placement ${placement.mode}, trip ${zipTrip ? 'yes' : 'no'})`); // TEMP-DIAG
   if (placement.mode !== 'dock' || zipTrip) return view?.mode === 'notch';
   if (drag || tween) return false;
   eatRoom = null; // the eating room's restore is replaced by the trip
@@ -1359,6 +1366,7 @@ ipcMain.handle('xeni:zip-visit-notch', (event) => {
 // The prompt closed: back to the dock it came from (shrink to the circle, travel, settle as the
 // dock, like a drop there). If that display is gone, wherever placementLayout puts it.
 ipcMain.on('xeni:zip-leave-notch', (event) => {
+  console.log(`[TEMP-DIAG] main zip: leave the notch asked (trip ${zipTrip ? 'yes' : 'no'})`); // TEMP-DIAG
   if (!fromXeni(event) || !zipTrip || !win || quitting) return;
   placement = zipTrip.placement;
   zipTrip = null;
@@ -1676,6 +1684,10 @@ function createWindow() {
   });
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // TEMP-DIAG: the page's TEMP-DIAG lines (zip flow), printed in this terminal.
+  win.webContents.on('console-message', (event) => { // TEMP-DIAG
+    if (String(event.message).startsWith('[TEMP-DIAG]')) console.log(event.message); // TEMP-DIAG
+  }); // TEMP-DIAG
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   // Reload and DevTools shortcuts never reach the page (while Xeni has the keyboard).
   win.webContents.on('before-input-event', (event, input) => {

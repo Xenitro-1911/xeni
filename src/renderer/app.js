@@ -258,9 +258,11 @@ function scheduleCollapse() {
 }
 
 function expand() {
-  // Safety net: the zip guard without a zip under way is stale; clear it.
-  if (islandPromptHeld && !(typeof zipBusy === 'function' && zipBusy())) {
-    islandPromptHeld = false;
+  // Safety net: the zip flow's guard is checked first (zip.js zipSafetyCheck resets a stale flow
+  // or a guard with no flow, so the panel opens).
+  if (islandPromptHeld) {
+    if (typeof zipSafetyCheck === 'function') zipSafetyCheck('hover');
+    else islandPromptHeld = false;
   }
   if (dragState?.active || settling || menuOpen || islandPromptHeld) return;
   cancelCollapse();
@@ -356,6 +358,8 @@ function hoverExpandBlocked(event) {
 }
 
 function hoverExpand(event) {
+  // Every hover checks the zip flow's guard first (a stale one is reset; zip.js).
+  if (islandPromptHeld && typeof zipSafetyCheck === 'function') zipSafetyCheck('hover');
   if (!hoverExpandBlocked(event)) expand();
 }
 

@@ -107,6 +107,8 @@ contextBridge.exposeInMainWorld('xeni', {
   zipStart: (paths) => ipcRenderer.invoke('xeni:zip-start', Array.isArray(paths) ? paths.slice(0, 100).map(String) : []),
   zipFinish: (name) => ipcRenderer.invoke('xeni:zip-finish', String(name).slice(0, 1000)),
   zipCancel: () => ipcRenderer.send('xeni:zip-cancel'),
+  // Whether main has a zip job, and its stage ({ job, state }), for the renderer's safety check.
+  zipState: () => ipcRenderer.invoke('xeni:zip-state'),
   onZipStatus: (callback) => {
     ipcRenderer.on('xeni:zip-status', (_event, status) => callback(status));
   },

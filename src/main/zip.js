@@ -538,6 +538,7 @@ async function finish(typedName, addToShelf) {
 // Esc: stop writing and delete the temp file.
 async function cancel() {
   const current = job;
+  console.log(`[TEMP-DIAG] main zip: cancel (${current ? `job was ${current.state}` : 'no job'})`); // TEMP-DIAG
   if (!current) return;
   current.aborted = true;
   job = null;
@@ -554,4 +555,10 @@ function stop() {
   clearTempDir();
 }
 
-module.exports = { init, start, finish, cancel, stop, zipFileName };
+// Whether a zip job exists, and its stage: { job, state }. For the renderer's safety check (a
+// flow it thinks is under way, while main has none, is stale).
+function state() {
+  return { job: job !== null, state: job ? job.state : null };
+}
+
+module.exports = { init, start, finish, cancel, stop, state, zipFileName };

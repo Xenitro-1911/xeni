@@ -239,8 +239,9 @@ document.addEventListener('drop', (event) => {
     return;
   }
   event.preventDefault();
-  // A zip's name is being asked for (zip.js): nothing more until it is done.
-  if (zipBusy()) {
+  // A zip's name is being asked for (zip.js): nothing more until it is done. A guard left by a
+  // stale flow is reset by the safety check, and the drop goes ahead.
+  if ((zipBusy() || islandPromptHeld) && !zipSafetyCheck('drop')) {
     setMouthOpen(false);
     shakeMascot();
     closePanelAfterDrag();

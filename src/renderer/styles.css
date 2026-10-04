@@ -2584,6 +2584,11 @@ html, body {
   font-weight: 400;
 }
 
+/* Windows didn't give Xeni the keyboard: the field says "Click to type". */
+.ni-zip.needs-click .zip-input::placeholder {
+  color: rgba(255, 255, 255, 0.7);
+}
+
 /* Enter on a zip still being written: "Zipping… 42%" over a thin bar (scaleX only). */
 .zip-working {
   position: absolute;
