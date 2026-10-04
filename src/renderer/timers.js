@@ -154,7 +154,7 @@ function makePickerColumn(key, max, label) {
   for (let value = 0; value <= max; value++) track.append(timerEl('div', 'picker-value', two(value)));
   const unit = timerEl('div', 'picker-unit', label[0].toLowerCase());
   column.append(track, unit);
-  const wheel = { total: 0 };
+  const wheel = { total: 0, lastAt: -Infinity };
   // Just the column. (The Start button is built after the columns, so building them must not
   // touch it: show() is also the initial placement.)
   const show = (value) => {
@@ -168,11 +168,17 @@ function makePickerColumn(key, max, label) {
     show(value);
     renderPickerStart();
   };
-  // A mouse-wheel notch is one step; a trackpad scroll steps every PICKER_SMOOTH_STEP_PX.
+  // The picker scrolls continuously (unlike the carousels, app.js createSwipe): a mouse-wheel
+  // notch is one step; a trackpad steps every PICKER_SMOOTH_STEP_PX. What is left over from a
+  // swipe is dropped when it ends (no events for SWIPE_END_MS) or turns around, and jitter
+  // (below SWIPE_JITTER_PX) is ignored.
   column.addEventListener('wheel', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 33 : event.deltaY;
+    const delta = wheelDeltaPx(event);
+    if (event.timeStamp - wheel.lastAt > SWIPE_END_MS || Math.sign(delta) !== Math.sign(wheel.total)) wheel.total = 0;
+    wheel.lastAt = event.timeStamp;
+    if (Math.abs(delta) < SWIPE_JITTER_PX) return;
     if (Math.abs(delta) >= PICKER_NOTCH_PX) {
       wheel.total = 0;
       set(pickerValues[key] + Math.sign(delta));

@@ -6,6 +6,8 @@
 //   link           a copy of the URL
 //   image          an image with no file on disk, copied to a temp file in the shelf folder
 //                  (dropped bytes, a data: URL, or an http(s) URL downloaded once)
+//   zip            (a 'file' item) a zip made in zip mode (zip.js), moved into its own folder in
+//                  the shelf folder under the name chosen for it
 //
 // Copies live only in <temp>/xeni-shelf, which is emptied on startup and on quit (and only
 // then: a copy dragged out stays until then, for drop targets that read it later), so the
@@ -487,6 +489,29 @@ function remove(id) {
   onChange();
 }
 
+// A finished zip (zip.js) joins the shelf as a normal file item: moved into a folder of its own
+// in the shelf folder, so it keeps exactly its name there (dragged out, the file is called that).
+// If an item on the shelf already has that name: "name (2).zip", "name (3).zip", ...
+async function adoptFile(sourcePath, fileName) {
+  const taken = new Set(items.map((item) => item.name.toLowerCase()));
+  const ext = path.extname(fileName);
+  const stem = fileName.slice(0, fileName.length - ext.length);
+  let name = fileName;
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${stem} (${n})${ext}`;
+  const folder = path.join(await ensureTempDir(), crypto.randomUUID());
+  await fs.promises.mkdir(folder);
+  const target = path.join(folder, name);
+  try {
+    await fs.promises.rename(sourcePath, target);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    await fs.promises.copyFile(sourcePath, target, fs.constants.COPYFILE_EXCL);
+    await fs.promises.rm(sourcePath, { force: true });
+  }
+  items = items.concat({ id: String(nextId++), addedAt: Date.now(), missing: false, kind: 'file', name, ext: extensionOf(name), path: target, thumb: null });
+  onChange();
+}
+
 function get(id) {
   return items.find((entry) => entry.id === id) || null;
 }
@@ -528,6 +553,7 @@ module.exports = {
   add,
   check,
   remove,
+  adoptFile,
   get,
   list,
   dragIcon,

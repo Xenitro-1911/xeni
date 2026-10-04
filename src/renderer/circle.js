@@ -9,11 +9,11 @@
 // Loaded after app.js (stage, reducedMotion, islandPill via the DOM); used by shelf.js and
 // timers.js through setCircleItem, setCircleAlert, showCircleItem and onCircleClick.
 //
-// No timers: the slide is a CSS transition, and the wheel is throttled with timestamps.
+// No timers but one fallback per leaving item: the slide is a CSS transition, and the wheel is
+// read as swipes (app.js createSwipe: one swipe, one item).
 
 const CIRCLE_ORDER = ['shelf', 'timer', 'pomodoro'];
-const CIRCLE_GESTURE_GAP_MS = 200; // wheel events closer than this belong to one swipe
-const CIRCLE_WHEEL_STEP_PX = 30; // how far a swipe must go to move one item
+const CIRCLE_LEAVE_FALLBACK_MS = 400; // a leaving item is removed by then even without transitionend
 
 const niCircle = document.getElementById('ni-circle');
 const niCircleHost = document.getElementById('ni-circle-content');
@@ -91,9 +91,18 @@ function removeCircleItem(id) {
   if (instant) {
     leaving.remove();
   } else {
+    // Gone when its slide ends, or after the fallback if no transition runs (e.g. under
+    // .instant), so it can never stay behind.
     leaving.style.transform = 'translateY(-100%)';
-    leaving.addEventListener('transitionend', () => leaving.remove(), { once: true });
-    leaving.addEventListener('transitioncancel', () => leaving.remove(), { once: true });
+    const gone = () => {
+      clearTimeout(fallback);
+      leaving.removeEventListener('transitionend', gone);
+      leaving.removeEventListener('transitioncancel', gone);
+      leaving.remove();
+    };
+    const fallback = setTimeout(gone, CIRCLE_LEAVE_FALLBACK_MS);
+    leaving.addEventListener('transitionend', gone);
+    leaving.addEventListener('transitioncancel', gone);
   }
   renderCircle();
 }
@@ -157,25 +166,13 @@ function cycleCircle(direction) {
 }
 
 // Wheel over the circle: only cycles (never reaches the media part, the panel or a dot grid).
-// One swipe (events less than CIRCLE_GESTURE_GAP_MS apart) moves one item.
-const circleWheel = { lastAt: -Infinity, total: 0, moved: false };
+// One swipe moves one item (app.js createSwipe).
+const circleSwipe = createSwipe(cycleCircle);
 
 niCircle.addEventListener('wheel', (event) => {
   event.preventDefault();
   event.stopPropagation();
-  const now = performance.now();
-  if (now - circleWheel.lastAt > CIRCLE_GESTURE_GAP_MS) {
-    circleWheel.total = 0;
-    circleWheel.moved = false;
-  }
-  circleWheel.lastAt = now;
-  if (circleWheel.moved) return;
-  const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 33 : event.deltaY;
-  circleWheel.total += delta;
-  if (Math.abs(circleWheel.total) >= CIRCLE_WHEEL_STEP_PX) {
-    circleWheel.moved = true;
-    cycleCircle(circleWheel.total > 0 ? 1 : -1);
-  }
+  circleSwipe(event);
 }, { passive: false });
 
 // An item's alert ring: 'pulse' (three pulses, then gone: a pomodoro phase ended), 'hold'

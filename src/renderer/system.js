@@ -5,7 +5,9 @@
 //     slot; when media shows, its view slides in; when it goes, the system line slides back. The
 //     wheel or a two-finger swipe over the long island switches between them (one swipe, one
 //     item; the same throttle and position dots as the circle carousel), and the choice stays
-//     until media goes. Media's click gestures apply only on the media view (media.js)
+//     until media goes. Media's click gestures apply only on the media view (media.js). A
+//     prompt (the zip name, zip.js) can slide in over both (setLongIslandPrompt) and away again,
+//     back to whichever was shown; the wheel doesn't switch views meanwhile
 //   - launcher: a System dot (no layer of its own) opens the System view in island 2: download
 //     and upload (each with its peak over the last 60 s), CPU and RAM, each with a 60-second
 //     sparkline. It updates only while open; it closes when the panel closes or another view
@@ -14,8 +16,8 @@
 // docked or being moved), or while the System view is open. The 60-sample history is kept here.
 // Loaded after app.js, launcher.js and circle.js, whose globals it uses (stage, reducedMotion,
 // isExpanded, niMediaPart, niMediaContent, niPill, registerFeature, FEATURE_COLORS, claimIsland2,
-// CIRCLE_GESTURE_GAP_MS, CIRCLE_WHEEL_STEP_PX); media.js (loaded after it) calls
-// setLongIslandMedia.
+// createSwipe); media.js (loaded after it) calls
+// setLongIslandMedia, zip.js setLongIslandPrompt.
 //
 // No timers: main's samples drive every update, the slide is a CSS transition.
 
@@ -104,7 +106,8 @@ const gigabytes = (bytes) => (bytes / 1024 ** 3).toFixed(1);
 
 // --- The long island: the media view and the system line ------------------------------------------
 
-const longIsland = { media: false, current: 'system' }; // current: 'media' | 'system'
+// current: 'media' | 'system'; prompt: an element shown over them (zip.js), or null.
+const longIsland = { media: false, current: 'system', prompt: null };
 
 // The system line, one centred block: "↓ 0.7K  ↑ 0.4K | 23% | 61%". Each arrow and its speed are
 // one tight group; speeds in silver-blue, CPU in amber, RAM in coral, dim separators. Every value
@@ -146,18 +149,27 @@ niPill.append(longIslandDots);
 
 // Media first, the system line second: each sits one slot-height from the shown one. Without
 // media the system line is shown and the (empty) media slide waits above. show-system on the slot
-// tells the stylesheet (gestures off, the slot takes the wheel) and media.js (no wave).
+// tells the stylesheet (gestures off, the slot takes the wheel) and media.js (no wave). A prompt
+// comes up from below while the shown view goes up, and goes back down the same way; the view
+// choice underneath is untouched. show-prompt on the slot (and prompt-on on the pill): the
+// prompt takes the pointer, nothing else does.
+const longIslandPrompts = new Set(); // prompt elements mounted in the slot
+
 function renderLongIsland(instant = false) {
   const showSystem = !longIsland.media || longIsland.current === 'system';
+  const prompt = longIsland.prompt;
   if (instant) niMediaPart.classList.add('instant');
-  niMediaContent.style.transform = showSystem ? 'translateY(-100%)' : 'translateY(0)';
-  systemLine.style.transform = showSystem ? 'translateY(0)' : 'translateY(100%)';
+  niMediaContent.style.transform = prompt || showSystem ? 'translateY(-100%)' : 'translateY(0)';
+  systemLine.style.transform = showSystem ? (prompt ? 'translateY(-100%)' : 'translateY(0)') : 'translateY(100%)';
+  for (const element of longIslandPrompts) element.style.transform = element === prompt ? 'translateY(0)' : 'translateY(100%)';
   niMediaPart.classList.toggle('show-system', showSystem);
+  niMediaPart.classList.toggle('show-prompt', Boolean(prompt));
+  niPill.classList.toggle('prompt-on', Boolean(prompt));
   if (instant) {
     void niMediaPart.offsetWidth;
     niMediaPart.classList.remove('instant');
   }
-  if (longIsland.media) {
+  if (longIsland.media && !prompt) {
     longIslandDots.replaceChildren(
       ...['media', 'system'].map((id) => sysEl('span', id === longIsland.current ? 'ni-dot current' : 'ni-dot')),
     );
@@ -177,38 +189,46 @@ function setLongIslandMedia(shown) {
   renderLongIsland();
 }
 
+// Show a prompt element in the long island (null: back to the view it covered). The element is
+// mounted in the slot the first time, below it.
+function setLongIslandPrompt(element) {
+  if (element && !longIslandPrompts.has(element)) {
+    longIslandPrompts.add(element);
+    element.classList.add('ni-long-prompt');
+    element.style.transform = 'translateY(100%)';
+    niMediaPart.insertBefore(element, systemLine.nextSibling);
+    void element.offsetWidth; // starts below, so it slides in
+  }
+  if ((element || null) === longIsland.prompt) return;
+  longIsland.prompt = element || null;
+  renderLongIsland();
+}
+
 function cycleLongIsland() {
-  if (!longIsland.media) return;
+  if (!longIsland.media || longIsland.prompt) return;
   longIsland.current = longIsland.current === 'media' ? 'system' : 'media';
   renderLongIsland();
 }
 
 // Wheel over the long island: only switches views (never reaches the panel or a dot grid). One
-// swipe (events less than CIRCLE_GESTURE_GAP_MS apart) moves one item. The slot only gets wheel
-// events in the collapsed notch while media shows (styles.css), the only time there is a choice.
-const longIslandWheel = { lastAt: -Infinity, total: 0, moved: false };
+// swipe moves one item (app.js createSwipe). The slot only gets wheel events in the collapsed
+// notch while media shows (styles.css), the only time there is a choice.
+const longIslandSwipe = createSwipe(() => cycleLongIsland());
 
 niMediaPart.addEventListener('wheel', (event) => {
   event.preventDefault();
   event.stopPropagation();
-  const now = performance.now();
-  if (now - longIslandWheel.lastAt > CIRCLE_GESTURE_GAP_MS) {
-    longIslandWheel.total = 0;
-    longIslandWheel.moved = false;
-  }
-  longIslandWheel.lastAt = now;
-  if (longIslandWheel.moved) return;
-  const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 33 : event.deltaY;
-  longIslandWheel.total += delta;
-  if (Math.abs(longIslandWheel.total) >= CIRCLE_WHEEL_STEP_PX) {
-    longIslandWheel.moved = true;
-    cycleLongIsland();
-  }
+  longIslandSwipe(event);
 }, { passive: false });
 
 // The system line is drawn only while it can be seen: in the collapsed notch, as the shown view.
 function systemLineVisible() {
-  return stage.classList.contains('mode-notch') && !stage.classList.contains('expanded') && niMediaPart.classList.contains('show-system');
+  return (
+    stage.classList.contains('mode-notch') &&
+    !stage.classList.contains('expanded') &&
+    niMediaPart.classList.contains('show-system') &&
+    !longIsland.prompt
+  );
 }
 
 function renderSystemLine() {

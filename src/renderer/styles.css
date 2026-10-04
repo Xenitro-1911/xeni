@@ -928,6 +928,34 @@ html, body {
   opacity: 1;
 }
 
+/* Zip mode (F9, app.js): the mascot fades to light pink (only opacity changes), in place of the
+   blue tint, notch and docked alike. */
+.zip-tint {
+  opacity: 0;
+  transition: opacity 300ms ease-in-out;
+}
+
+.zip-mode .zip-tint {
+  opacity: 1;
+}
+
+.zip-mode .shelf-tint {
+  opacity: 0;
+}
+
+/* "No" (a refused zip, a drop while a zip's name is asked for): a short sideways shake. */
+.mascot-wrap.shake {
+  animation: mascot-shake 400ms ease-in-out;
+}
+
+@keyframes mascot-shake {
+  0%, 100% { translate: 0 0; }
+  15% { translate: -3px 0; }
+  35% { translate: 3px 0; }
+  55% { translate: -2px 0; }
+  75% { translate: 2px 0; }
+}
+
 /* --- Media (F3, media.js): the NI media slot -----------------------------------------------
    One centred line (title · artist) over a wave along the bottom, in an accent colour from the
    album art (--media-accent, set by media.js; its changes fade over 300 ms). Clicks are gestures
@@ -2166,6 +2194,96 @@ html, body {
   opacity: 0.16;
 }
 
+/* --- Zip name prompt (F9, zip.js) -------------------------------------------------------------
+   A slide of the long island (system.js setLongIslandPrompt): it comes up from below as the shown
+   view goes up, like the media/system slide. While it shows, it alone takes the pointer there. */
+.ni-long-prompt {
+  position: absolute;
+  inset: 0;
+  transition: transform 250ms ease-out;
+}
+
+.mode-notch:not(.expanded) .island-pill.prompt-on {
+  z-index: 1;
+}
+
+.mode-notch:not(.expanded) .ni-media.show-prompt {
+  pointer-events: auto;
+}
+
+.mode-notch:not(.expanded) .ni-media.show-prompt .ni-media-half {
+  pointer-events: none;
+}
+
+.ni-zip {
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+  box-sizing: border-box;
+}
+
+.zip-input {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  caret-color: #ff9cc5;
+  text-align: center;
+  font: 600 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  transition: opacity 120ms ease-out;
+}
+
+.zip-input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+  font-weight: 400;
+}
+
+/* Enter on a zip still being written: "Zipping… 42%" over a thin bar (scaleX only). */
+.zip-working {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.75);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.ni-zip.working .zip-input {
+  opacity: 0;
+}
+
+.ni-zip.working .zip-working {
+  opacity: 1;
+}
+
+.zip-bar {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 5px;
+  height: 2px;
+  border-radius: 1px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.zip-bar-fill {
+  position: absolute;
+  inset: 0;
+  background: #ff9cc5;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  transition: transform 200ms ease-out;
+}
+
 /* --- Context menu ---------------------------------------------------------------------
    Positioned in window coords by app.js; scales in from the corner (or edge) nearest the
    cursor or circle. */
@@ -2291,8 +2409,24 @@ html, body {
 
   /* System glance: the long island switches views without sliding. */
   .ni-media > .ni-content,
-  .ni-system {
+  .ni-system,
+  .ni-long-prompt {
     transition: none;
+  }
+
+  /* Zip mode: the pink just appears; "no" is a blink instead of a shake. */
+  .zip-tint {
+    transition: none;
+  }
+
+  .mascot-wrap.shake,
+  .expanded .mascot-wrap.shake {
+    animation: mascot-no 400ms ease-in-out;
+  }
+
+  @keyframes mascot-no {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
   }
 
   .ni-circle-item.alert-pulse .ni-alert-ring,

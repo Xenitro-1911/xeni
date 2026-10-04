@@ -160,13 +160,14 @@ window.xeni.onMediaState((state) => {
 // --- Wave motion -------------------------------------------------------------------------------
 
 // The island is visible in the collapsed notch (not expanded, not docked, not being moved),
-// showing the media view (not the system line).
+// showing the media view (not the system line or a prompt).
 function mediaIslandVisible() {
   return (
     stage.classList.contains('mode-notch') &&
     !stage.classList.contains('expanded') &&
     !stage.classList.contains('dragging') &&
-    !niMedia.classList.contains('show-system')
+    !niMedia.classList.contains('show-system') &&
+    !niMedia.classList.contains('show-prompt')
   );
 }
 
@@ -370,7 +371,7 @@ function cancelMediaGestures() {
 }
 
 function onMediaHalfClick(side, event) {
-  if (event.button !== 0 || !mediaShown || niMedia.classList.contains('show-system')) return;
+  if (event.button !== 0 || !mediaShown || niMedia.classList.contains('show-system') || niMedia.classList.contains('show-prompt')) return;
   const half = mediaHalves[side];
   const now = performance.now();
   if (half.timer !== null && now - half.lastClickAt <= MEDIA_CONFIG.SINGLE_CLICK_DELAY_MS) {

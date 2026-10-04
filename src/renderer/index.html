@@ -14,6 +14,7 @@
   <script src="projects.js" defer></script>
   <script src="timers.js" defer></script>
   <script src="system.js" defer></script>
+  <script src="zip.js" defer></script>
   <script src="media.js" defer></script>
 </head>
 <body>
@@ -60,13 +61,30 @@
                 <stop offset="0.85" stop-color="#5aa9ff" stop-opacity="0.25"/>
                 <stop offset="1" stop-color="#5aa9ff" stop-opacity="0"/>
               </radialGradient>
+              <!-- Zip mode tint: light pink, in place of the shelf's blue. -->
+              <linearGradient id="zip-body" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#fff2f7"/>
+                <stop offset="0.55" stop-color="#ffd6e6"/>
+                <stop offset="1" stop-color="#f9b9d2"/>
+              </linearGradient>
+              <radialGradient id="zip-glow" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0.7" stop-color="#ff8fbd" stop-opacity="0.55"/>
+                <stop offset="0.85" stop-color="#ff8fbd" stop-opacity="0.22"/>
+                <stop offset="1" stop-color="#ff8fbd" stop-opacity="0"/>
+              </radialGradient>
             </defs>
             <!-- Shelf tint, glow: just around the body (the body hides its middle). -->
             <ellipse class="shelf-tint" cx="37" cy="38" rx="38" ry="37" fill="url(#tint-glow)"/>
+            <ellipse class="zip-tint" cx="37" cy="38" rx="38" ry="37" fill="url(#zip-glow)"/>
             <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#mascot-shade)"/>
             <!-- Shelf tint, body: blue over the white, with a static glossy highlight. -->
             <g class="shelf-tint">
               <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#tint-body)"/>
+              <ellipse cx="35" cy="21.5" rx="19" ry="8" fill="url(#tint-gloss)"/>
+            </g>
+            <!-- Zip mode tint, body: pink over the white (and over the shelf's blue). -->
+            <g class="zip-tint">
+              <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#zip-body)"/>
               <ellipse cx="35" cy="21.5" rx="19" ry="8" fill="url(#tint-gloss)"/>
             </g>
             <g class="eyes" id="eyes" fill="#141518">

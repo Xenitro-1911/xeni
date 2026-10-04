@@ -130,6 +130,83 @@ function setGeometry(next) {
 
 setStaticGeometry();
 
+// --- Wheel and trackpad swipes ------------------------------------------------------------------
+// One swipe = one step, for a mouse wheel (a notch is ~100 px at once) and a precision trackpad
+// (many small deltas, then inertia) alike. createSwipe is used by the mascot's zip toggle, the
+// circle carousel (circle.js) and the long island (system.js); the picker columns (timers.js)
+// scroll continuously and only share wheelDeltaPx and SWIPE_END_MS.
+//   - deltas are in px (lines x WHEEL_LINE_PX, pages x WHEEL_PAGE_PX); tiny jitter is ignored
+//   - a swipe's deltas add up, and it steps once they pass SWIPE_STEP_PX
+//   - after its step, the rest of the swipe (its inertia too) is ignored, until a new swipe
+//     starts: the events stop for SWIPE_END_MS, or the deltas grow clearly again after decaying
+//     (a new swipe during the old one's inertia), or they reverse with force
+// Nothing here waits for an animation: a carousel just goes to its latest target (its CSS
+// transition retargets), so the last swipe always wins.
+const WHEEL_LINE_PX = 33;
+const WHEEL_PAGE_PX = 400;
+const SWIPE_STEP_PX = 40;
+const SWIPE_END_MS = 120;
+const SWIPE_JITTER_PX = 1.5;
+const SWIPE_REVERSE_PX = 6; // an opposite delta this big after a step starts a new swipe
+const SWIPE_REGROW_RATIO = 2.5; // a delta this many times the decayed low starts a new swipe
+const SWIPE_REGROW_MIN_PX = 8;
+const SWIPE_DECAYED = 0.5; // inertia counts as decaying below this share of the swipe's peak
+
+function wheelDeltaPx(event) {
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE_PX : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? WHEEL_PAGE_PX : 1;
+  return event.deltaY * unit;
+}
+
+// A wheel handler that calls onStep(direction) once per swipe (direction 1: down, -1: up).
+function createSwipe(onStep) {
+  const swipe = { lastAt: -Infinity, direction: 0, total: 0, stepped: false, peak: 0, low: Infinity };
+  const begin = (direction) => {
+    swipe.direction = direction;
+    swipe.total = 0;
+    swipe.stepped = false;
+    swipe.peak = 0;
+    swipe.low = Infinity;
+  };
+  return (event) => {
+    const delta = wheelDeltaPx(event);
+    const size = Math.abs(delta);
+    const now = event.timeStamp;
+    if (now - swipe.lastAt > SWIPE_END_MS) begin(0);
+    swipe.lastAt = now;
+    if (size < SWIPE_JITTER_PX) return;
+    const direction = Math.sign(delta);
+    if (swipe.stepped) {
+      const reversed = direction !== swipe.direction && size >= SWIPE_REVERSE_PX;
+      const regrown =
+        direction === swipe.direction &&
+        swipe.low < swipe.peak * SWIPE_DECAYED &&
+        size >= SWIPE_REGROW_MIN_PX &&
+        size >= swipe.low * SWIPE_REGROW_RATIO;
+      if (!reversed && !regrown) {
+        // Still this swipe (or its inertia): follow how it fades, and ignore it.
+        if (direction === swipe.direction) {
+          if (size > swipe.peak) {
+            swipe.peak = size;
+            swipe.low = size;
+          } else {
+            swipe.low = Math.min(swipe.low, size);
+          }
+        }
+        return;
+      }
+      begin(direction);
+    } else if (direction !== swipe.direction) {
+      begin(direction); // turned around before stepping: count from here
+    }
+    swipe.total += size;
+    swipe.peak = Math.max(swipe.peak, size);
+    if (swipe.total < SWIPE_STEP_PX) return;
+    swipe.stepped = true;
+    swipe.low = size;
+    onStep(direction);
+  };
+}
+
 // --- Notch island slots --------------------------------------------------------------------
 // The collapsed pill's island is split into a circle slot (#ni-circle: the shelf count, timer
 // and pomodoro, run by circle.js) and a media slot (#ni-media, run by media.js through the
@@ -161,6 +238,9 @@ function clearMediaContent() {
 // --- Expand / collapse -------------------------------------------------------------------
 
 let collapseTimer = null;
+// The zip name prompt (zip.js) owns the notch, from its drop until it is done: the panel doesn't
+// open and Xeni can't be moved meanwhile.
+let islandPromptHeld = false;
 
 function isExpanded() {
   return stage.classList.contains('expanded');
@@ -189,7 +269,12 @@ function scheduleCollapse() {
 }
 
 function expand() {
-  if (dragState?.active || settling || menuOpen) return;
+  // Safety net: the zip guard without a zip under way is stale; clear it.
+  if (islandPromptHeld && !(typeof zipBusy === 'function' && zipBusy())) {
+    console.log('[TEMP-DIAG] zip guard was set with no zip under way: cleared'); // TEMP-DIAG
+    islandPromptHeld = false;
+  }
+  if (dragState?.active || settling || menuOpen || islandPromptHeld) return;
   cancelCollapse();
   endNotchIntro();
   if (isExpanded()) return;
@@ -203,6 +288,7 @@ function expand() {
 
 function collapse() {
   cancelCollapse();
+  forgetMascotSpot();
   if (!isExpanded()) return;
   releaseFieldFocus();
   onMascotStateChange(false);
@@ -287,13 +373,39 @@ function hoverExpand(event) {
 
 hitArea.addEventListener('mouseenter', (event) => {
   window.xeni.pointerIn();
-  if (isCircle() && !isBottomDocked() && !suppressHover) hoverExpand(event);
+  if (isCircle() && !isBottomDocked() && !suppressHover) {
+    rememberMascotSpot(hitArea);
+    hoverExpand(event);
+  }
 });
 
 // In the collapsed notch the mascot is the only hover target that opens the panel.
 mascotHit.addEventListener('mouseenter', (event) => {
-  if (event.target === mascotHit && !suppressHover) hoverExpand(event);
+  if (event.target === mascotHit && !suppressHover) {
+    rememberMascotSpot(mascotHit);
+    hoverExpand(event);
+  }
 });
+
+// Hovering the collapsed mascot opens the panel, and the mascot moves away from under the
+// cursor (in the notch, island 1's dot grid takes its place). So that the wheel there still
+// means the mascot (the zip toggle) rather than zooming the grid, the spot it was at counts as
+// the mascot until the cursor leaves it or the panel closes.
+let mascotSpot = null; // DOMRect (client px) of the collapsed mascot the cursor rests on
+
+function rememberMascotSpot(element) {
+  mascotSpot = element.getBoundingClientRect();
+  document.addEventListener('mousemove', onMoveFromMascotSpot);
+}
+
+function forgetMascotSpot() {
+  mascotSpot = null;
+  document.removeEventListener('mousemove', onMoveFromMascotSpot);
+}
+
+function onMoveFromMascotSpot(event) {
+  if (!mascotSpot || !within(mascotSpot, event)) forgetMascotSpot();
+}
 
 // Open panel: entering it again cancels a pending collapse. Collapsed, the surface fires this
 // too when the cursor enters the media slot's controls (they take pointer events inside it), and
@@ -779,7 +891,7 @@ document.body.addEventListener('pointerdown', (event) => {
   endNotchIntro();
   if (dragState || settling) return;
   const pressedOnMascot = onMascot(event);
-  const canStart = (event.button === 0 && pressedOnMascot) || (event.button === 2 && onShape(event));
+  const canStart = !islandPromptHeld && ((event.button === 0 && pressedOnMascot) || (event.button === 2 && onShape(event)));
   if (!canStart) return;
   dragState = {
     pointerId: event.pointerId,
@@ -858,10 +970,16 @@ function startDrag(event) {
 
 function endDrag() {
   stage.classList.remove('dragging');
+  startSettling();
+  window.xeni.dragEnd();
+}
+
+// Main is about to move Xeni somewhere and settle it there (a drag's end, going home, the zip
+// prompt's visit to the notch and back): hover waits until it has (or SETTLE_FALLBACK_MS).
+function startSettling() {
   settling = true;
   clearTimeout(settleTimer);
   settleTimer = setTimeout(settleDone, SETTLE_FALLBACK_MS);
-  window.xeni.dragEnd();
 }
 
 // Main sent a layout marked cancelled: it turned down a drag, or called off a return home
@@ -884,9 +1002,7 @@ function abortPending() {
 function goHome() {
   stopBlinking();
   stopGlancing();
-  settling = true;
-  clearTimeout(settleTimer);
-  settleTimer = setTimeout(settleDone, SETTLE_FALLBACK_MS);
+  startSettling();
   window.xeni.goHome();
 }
 
@@ -1208,6 +1324,31 @@ function reportEating() {
   if (busy === eatReported) return;
   eatReported = busy;
   window.xeni.eating(busy);
+  if (!busy) eatingDone();
+}
+
+// Resolves once the mascot has finished eating (at once if it isn't), or after timeoutMs.
+const eatingDoneWaiters = [];
+
+function whenMascotDoneEating(timeoutMs) {
+  return new Promise((resolve) => {
+    if (!mascotEatingNow()) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => done(), timeoutMs);
+    const done = () => {
+      clearTimeout(timer);
+      const index = eatingDoneWaiters.indexOf(done);
+      if (index >= 0) eatingDoneWaiters.splice(index, 1);
+      resolve();
+    };
+    eatingDoneWaiters.push(done);
+  });
+}
+
+function eatingDone() {
+  for (const done of eatingDoneWaiters.slice()) done();
 }
 
 // The cursor left Xeni (over the transparent part of the window, or out of it): hover may
@@ -1397,6 +1538,55 @@ mascot.addEventListener('animationend', onChewEnd);
 mascot.addEventListener('animationcancel', onChewEnd);
 mascot.addEventListener('transitionend', onEatTransitionEnd);
 mascot.addEventListener('transitioncancel', onEatTransitionEnd);
+
+// --- Zip mode (F9) ---------------------------------------------------------------------------
+// A swipe down over the mascot turns zip mode on, a swipe up turns it off (createSwipe: one
+// swipe, one step; already in that state: nothing). The wheel there does nothing else: it is
+// caught first (capture), before a grid under the mascot's old spot could zoom. In zip mode the
+// mascot is light pink (a tint over it fades in, opacity only; it replaces the shelf's blue
+// tint), docked too, and drops become zips (shelf.js, zip.js). The pink is a class on the SVG,
+// set only here, so it can't get out of step with the mode (layouts never replace the SVG). Not
+// saved: Xeni always starts with it off.
+const SHAKE_MS = 400;
+
+let zipMode = false;
+
+function zipModeOn() {
+  return zipMode;
+}
+
+function setZipMode(on) {
+  if (on === zipMode) return;
+  zipMode = on;
+  mascot.classList.toggle('zip-mode', on);
+  console.log(`[TEMP-DIAG] zip mode ${on ? 'on' : 'off'}`); // TEMP-DIAG
+}
+
+const zipModeSwipe = createSwipe((direction) => setZipMode(direction > 0));
+
+// Over the mascot (or the spot it was at, see rememberMascotSpot).
+function overMascotForWheel(event) {
+  return (mascotSpot !== null && within(mascotSpot, event)) || onMascot(event);
+}
+
+window.addEventListener('wheel', (event) => {
+  if (dragState || !overMascotForWheel(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  zipModeSwipe(event);
+}, { capture: true, passive: false });
+
+// "No": a short sideways shake of the mascot (translate only; a blink of opacity with reduced
+// motion). For a refused zip or a drop while a zip's name is being asked for.
+let shakeTimer = null;
+
+function shakeMascot() {
+  mascotWrap.classList.remove('shake');
+  void mascotWrap.offsetWidth; // restart it
+  mascotWrap.classList.add('shake');
+  clearTimeout(shakeTimer);
+  shakeTimer = setTimeout(() => mascotWrap.classList.remove('shake'), SHAKE_MS);
+}
 
 function resetIdleMotion() {
   scheduleBlink();

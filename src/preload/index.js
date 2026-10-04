@@ -101,6 +101,17 @@ contextBridge.exposeInMainWorld('xeni', {
     ipcRenderer.on('xeni:system', (_event, sample) => callback(sample));
   },
   systemWatch: (wanted) => ipcRenderer.send('xeni:system-watch', wanted === true),
+  // Zip mode (F9): start a zip of dropped paths ({ ok, reason }), finish it under a name (it
+  // joins the shelf; { ok }), or cancel it; its progress and failure; and the docked Xeni's visit
+  // to the notch for the name prompt (resolves true once there) and its way back.
+  zipStart: (paths) => ipcRenderer.invoke('xeni:zip-start', Array.isArray(paths) ? paths.slice(0, 100).map(String) : []),
+  zipFinish: (name) => ipcRenderer.invoke('xeni:zip-finish', String(name).slice(0, 1000)),
+  zipCancel: () => ipcRenderer.send('xeni:zip-cancel'),
+  onZipStatus: (callback) => {
+    ipcRenderer.on('xeni:zip-status', (_event, status) => callback(status));
+  },
+  zipVisitNotch: () => ipcRenderer.invoke('xeni:zip-visit-notch'),
+  zipLeaveNotch: () => ipcRenderer.send('xeni:zip-leave-notch'),
   mediaCommand: (name, seconds) =>
     ipcRenderer.send('xeni:media-command', String(name), typeof seconds === 'number' ? seconds : null),
   // The mascot started or finished eating (main restores a window enlarged for it). rect: the

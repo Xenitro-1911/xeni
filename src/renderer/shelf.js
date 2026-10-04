@@ -2,7 +2,9 @@
 // in the main process (src/main/shelf.js); this file receives it, and handles drops, the count
 // in the notch island's circle slot, the mascot's mouth and tummy, the dots grid in its island
 // 1 layer (the shared dot grid, dotgrid.js), the hover preview in island 2, and dragging items
-// back out. It registers itself with the launcher (launcher.js).
+// back out. It registers itself with the launcher (launcher.js). In zip mode (app.js) dropped
+// files and folders go to zip.js instead, as one zip; while a zip is under way, drops are refused
+// with a shake.
 // Loaded after app.js, dotgrid.js, launcher.js and circle.js, whose globals it uses (stage,
 // surface, hitArea, mascot, isExpanded, isCircle, setCircleItem, reportUiState, reducedMotion,
 // px, layout, createDotGrid, registerFeature, openFeature, refreshFeatureBadges, FEATURE_COLORS).
@@ -236,6 +238,13 @@ document.addEventListener('drop', (event) => {
     return;
   }
   event.preventDefault();
+  // A zip's name is being asked for (zip.js): nothing more until it is done.
+  if (zipBusy()) {
+    setMouthOpen(false);
+    shakeMascot();
+    closePanelAfterDrag();
+    return;
+  }
   // The data is only readable during this event: take everything synchronously.
   const transfer = event.dataTransfer;
   const files = Array.from(transfer.files || []);
@@ -244,6 +253,17 @@ document.addEventListener('drop', (event) => {
     html: transfer.getData('text/html'),
     plain: transfer.getData('text/plain'),
   };
+  // Zip mode: the dropped files and folders become one zip (anything without a path, like text,
+  // a link or an image from a browser, goes to the shelf as usual). The panel isn't switched to
+  // the shelf: zip.js closes it for the name prompt.
+  if (zipModeOn()) {
+    const paths = files.map((file) => window.xeni.pathForFile(file)).filter(Boolean);
+    if (paths.length) {
+      mascotEat(event.clientX, event.clientY, SHELF_COLORS.archive);
+      zipDrop(paths);
+      return;
+    }
+  }
   // Fly, chew, then shrink back; doesn't wait for the shelf.
   mascotEat(event.clientX, event.clientY, dropCrumbColor(files, strings));
   // Open panel: show the shelf, so the item can be seen landing. Collapsed: nothing opens.

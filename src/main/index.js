@@ -7,6 +7,7 @@ const media = require('./media');
 const projects = require('./projects');
 const timers = require('./timers');
 const system = require('./system');
+const zip = require('./zip');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -137,6 +138,8 @@ if (!app.requestSingleInstanceLock()) {
       if (!quitting) focusRestore();
     }, FOCUS_PRELOAD_MS);
     shelf.init(sendShelf);
+    // Zip mode (zip.js): its temp folder is emptied now (left over from a crash) and on quit.
+    zip.init(sendZipStatus);
     startInputWatch();
     screen.on('display-added', reflow);
     screen.on('display-removed', reflow);
@@ -748,6 +751,7 @@ ipcMain.on('xeni:keyboard', (event, wanted) => {
     if (!win.isFocused()) focusRestore().rememberForeground(win.getNativeWindowHandle());
     win.setFocusable(true);
     win.focus();
+    reapplyClickThrough();
     raiseIfCovered();
     return;
   }
@@ -759,8 +763,18 @@ ipcMain.on('xeni:keyboard', (event, wanted) => {
   } else {
     focusRestore().forgetForeground();
   }
+  reapplyClickThrough();
   raiseIfCovered();
 });
+
+// setFocusable rewrites the window's extended style; the click-through setting is applied again
+// right after (not just from the cached value), so the window can never be left ignoring the
+// mouse, or taking it, against what the cursor says.
+function reapplyClickThrough() {
+  if (!win || win.isDestroyed()) return;
+  clickable = null;
+  updateHitTest();
+}
 
 // --- Placement persistence ---------------------------------------------------------------
 
@@ -1247,6 +1261,119 @@ function finishShelfDragOut() {
   rearmCursorAway();
 }
 
+// --- Zip mode (F9) ----------------------------------------------------------------------------
+// In zip mode a drop becomes one zip (zip.js): started at the drop, written while the renderer
+// asks for its name in the long island, then moved into the shelf (or deleted on Esc). Paths
+// are checked like shelf drops; the name is only a string here (zip.js cleans it).
+// Docked, Xeni visits the notch for the prompt: it travels there like a click on the bottom
+// dock does (and back like a drop at its dock), but the visit is never saved: placement holds
+// the notch meanwhile (so reflows keep it there) and gets the dock back on the way home.
+
+const MAX_ZIP_NAME_CHARS = 1000;
+const ZIP_VISIT_MAX_MS = 3000; // the visit's answer comes by then whatever happens on the way
+let zipTrip = null; // { placement } while a docked Xeni is in the notch for the prompt
+
+function sendZipStatus(status) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:zip-status', status);
+}
+
+ipcMain.handle('xeni:zip-start', (event, paths) => {
+  if (!fromXeni(event) || !Array.isArray(paths) || !paths.length || shelfDragOutId !== null) return { ok: false, reason: 'failed' };
+  const valid = paths
+    .slice(0, shelf.MAX_ITEMS_PER_DROP)
+    .filter((p) => shelf.validDescriptor({ kind: 'path', path: p }));
+  if (!valid.length) return { ok: false, reason: 'empty' };
+  return zip.start(valid);
+});
+
+ipcMain.handle('xeni:zip-finish', (event, name) => {
+  if (!fromXeni(event) || typeof name !== 'string' || name.length > MAX_ZIP_NAME_CHARS) return { ok: false };
+  return zip.finish(name, shelf.adoptFile);
+});
+
+ipcMain.on('xeni:zip-cancel', (event) => {
+  if (fromXeni(event)) zip.cancel().catch(() => {});
+});
+
+// The circle's centre on screen, from the current view.
+function circleOnScreen() {
+  const bounds = win.getBounds();
+  const scale = view.scale || 1;
+  return { x: bounds.x + (view.panelLeft + view.cx) * scale, y: bounds.y + (view.panelTop + view.cy) * scale };
+}
+
+// Docked: travel to the notch (shrink to the circle, travel, settle as the notch, like going
+// home) without saving it. Resolves true once Xeni is in the notch (at once if it already is).
+ipcMain.handle('xeni:zip-visit-notch', (event) => {
+  if (!fromXeni(event) || !win || quitting) return false;
+  if (placement.mode !== 'dock' || zipTrip) return view?.mode === 'notch';
+  if (drag || tween) return false;
+  eatRoom = null; // the eating room's restore is replaced by the trip
+  const saved = placement;
+  const circle = circleOnScreen();
+  const display = displayNearest(circle);
+  const target = notchLayout(display);
+  console.log('[TEMP-DIAG] zip trip: to the notch'); // TEMP-DIAG
+  return new Promise((done) => {
+    // Answered once: when Xeni is laid out in the notch, or by ZIP_VISIT_MAX_MS (a travel cut
+    // short, a resize that never commits), with whether it got there.
+    let answered = false;
+    const limit = setTimeout(() => resolve(view?.mode === 'notch'), ZIP_VISIT_MAX_MS);
+    const resolve = (arrived) => {
+      if (answered) return;
+      answered = true;
+      clearTimeout(limit);
+      console.log(`[TEMP-DIAG] zip trip: ${arrived ? 'in the notch' : 'did not arrive'}`); // TEMP-DIAG
+      done(arrived);
+    };
+    const travel = () =>
+      tweenCircleTo(target.circle, () => {
+        // Too late: the renderer was told it didn't arrive and won't send it back, so it settles
+        // back at its dock instead (placement was never changed).
+        if (answered) {
+          applyLayout(placementLayout(), 'dock');
+          return;
+        }
+        zipTrip = { placement: saved };
+        placement = { mode: 'notch', displayId: display.id }; // not saved
+        applyLayout(target, 'notch', () => resolve(true), () => resolve(true));
+      });
+    const small = dragLayout(circle);
+    circleInWindow = small.circleInWindow;
+    if (sameBounds(win.getBounds(), small.bounds)) {
+      travel();
+    } else {
+      applyLayout(small, null, travel, () => {
+        win.webContents.send('xeni:layout', { ...view, settle: null, id: ++layoutSeq, swap: false, cancelled: true });
+        resolve(false);
+      });
+    }
+  });
+});
+
+// The prompt closed: back to the dock it came from (shrink to the circle, travel, settle as the
+// dock, like a drop there). If that display is gone, wherever placementLayout puts it.
+ipcMain.on('xeni:zip-leave-notch', (event) => {
+  if (!fromXeni(event) || !zipTrip || !win || quitting) return;
+  placement = zipTrip.placement;
+  zipTrip = null;
+  console.log('[TEMP-DIAG] zip trip: back to the dock'); // TEMP-DIAG
+  if (drag || tween) return; // the move under way ends in a layout from placement anyway
+  const target = placementLayout();
+  if (target.view.mode !== 'circle') {
+    applyLayout(target);
+    return;
+  }
+  const small = dragLayout(circleOnScreen());
+  circleInWindow = small.circleInWindow;
+  applyLayout(
+    small,
+    null,
+    () => tweenCircleTo(target.circle, () => applyLayout(placementLayout(), 'dock')),
+    () => applyLayout(placementLayout()),
+  );
+});
+
 // Stall watchdog: the renderer reports an expand/collapse animation that hasn't ended 500 ms
 // after it started. Force a repaint; if it still hasn't ended 300 ms later, force another.
 const STALL_RECHECK_MS = 300;
@@ -1333,6 +1460,7 @@ function shutdown() {
   media.stop().catch(() => {}); // closes its stdin; killed after 1 s if still there
   timers.stop(); // timers end with Xeni
   system.stop(); // no more sampling
+  zip.stop(); // a zip being written is dropped, with its temp file
 }
 
 ipcMain.on('xeni:quit', (event) => {
