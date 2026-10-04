@@ -13,6 +13,8 @@
 // If koffi or user32 is unavailable, nothing is polled and the button reads as up.
 
 const { EventEmitter } = require('events');
+const { describeError } = require('./errors');
+const { systemDll } = require('./sysdll');
 
 const POLL_MS = 100;
 const VK_LBUTTON = 0x01;
@@ -23,11 +25,11 @@ let getAsyncKeyState = null;
 try {
   if (process.platform === 'win32') {
     const koffi = require('koffi');
-    const lib = koffi.load('user32.dll');
+    const lib = koffi.load(systemDll('user32.dll'));
     getAsyncKeyState = lib.func('__stdcall', 'GetAsyncKeyState', 'short', ['int']);
   }
 } catch (err) {
-  console.warn('[xeni] left-button watch unavailable:', err.message);
+  console.warn('[xeni] left-button watch unavailable:', describeError(err));
   getAsyncKeyState = null;
 }
 

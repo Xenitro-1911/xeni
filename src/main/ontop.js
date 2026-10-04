@@ -39,13 +39,16 @@ const SWP_NOACTIVATE = 0x10;
 const ABOVE_WALK_LIMIT = 1000; // windows inspected per check, at most
 const ABOVE_MAX_ENTRIES = 15; // windows above Xeni collected per check, at most
 
+const { describeError } = require('./errors');
+const { systemDll } = require('./sysdll');
+
 let user32 = null;
 let getCloaked = null;
 
 try {
   if (process.platform === 'win32') {
     const koffi = require('koffi');
-    const lib = koffi.load('user32.dll');
+    const lib = koffi.load(systemDll('user32.dll'));
     // Handles are passed as plain pointers (BigInt values in koffi 3).
     const RECT = koffi.struct('XeniOnTopRect', { left: 'int', top: 'int', right: 'int', bottom: 'int' });
     user32 = {
@@ -59,7 +62,7 @@ try {
       SetWindowPos: lib.func('__stdcall', 'SetWindowPos', 'int', ['void *', 'intptr_t', 'int', 'int', 'int', 'int', 'uint']),
     };
     try {
-      const dwm = koffi.load('dwmapi.dll');
+      const dwm = koffi.load(systemDll('dwmapi.dll'));
       const DwmGetWindowAttribute = dwm.func('__stdcall', 'DwmGetWindowAttribute', 'long',
         ['void *', 'uint', koffi.out(koffi.pointer('uint32')), 'uint']);
       getCloaked = (hwnd) => {
@@ -71,7 +74,7 @@ try {
     }
   }
 } catch (err) {
-  console.warn('[xeni] topmost check unavailable:', err.message);
+  console.warn('[xeni] topmost check unavailable:', describeError(err));
   user32 = null;
 }
 

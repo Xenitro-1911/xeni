@@ -20,6 +20,7 @@
 // quick on/off doesn't flicker; the renderer gets { mic, camera } (names) only on a change.
 
 const path = require('path');
+const { systemDll } = require('./sysdll');
 const { describeError } = require('./errors');
 
 const POLL_MS = 1000;
@@ -55,7 +56,7 @@ function load() {
   try {
     if (process.platform !== 'win32') throw new Error('not Windows');
     const koffi = require('koffi');
-    const lib = koffi.load('advapi32.dll');
+    const lib = koffi.load(systemDll('advapi32.dll'));
     api = {
       koffi,
       // LSTATUS RegOpenKeyExW(HKEY, LPCWSTR subKey, DWORD options, REGSAM, PHKEY result)

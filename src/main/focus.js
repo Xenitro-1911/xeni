@@ -10,12 +10,15 @@
 // It never reads window contents, titles or processes, and never moves, resizes or closes
 // any window. If koffi or user32 is unavailable, every call here quietly does nothing.
 
+const { describeError } = require('./errors');
+const { systemDll } = require('./sysdll');
+
 let user32 = null;
 
 try {
   if (process.platform === 'win32') {
     const koffi = require('koffi');
-    const lib = koffi.load('user32.dll');
+    const lib = koffi.load(systemDll('user32.dll'));
     // HWND is a pointer-sized handle; koffi 3 passes pointers around as BigInt values.
     const HWND = koffi.pointer('HWND', koffi.opaque());
     user32 = {
@@ -27,7 +30,7 @@ try {
     };
   }
 } catch (err) {
-  console.warn('[xeni] focus hand-back unavailable:', err.message);
+  console.warn('[xeni] focus hand-back unavailable:', describeError(err));
   user32 = null;
 }
 

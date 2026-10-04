@@ -26,7 +26,8 @@ Xeni is a lightweight, always-on-top overlay that sits at the top-center of your
     |   |                  media.js: the media capsule in the notch)
     |   |-- shared/        geometry shared by main and the UI
     |   `-- modules/       placeholders for future widgets (empty for now)
-    |-- scripts/           build-helper.js: builds the media helper (npm run build:helper)
+    |-- scripts/           build-helper.js: builds the media helper (npm run build:helper);
+    |                      check-package.js: checks a build or the install (npm run check:package)
     |-- tools/
     |   `-- media-spike/   XeniMedia.cs, the media helper's source, and its protocol (README)
     |-- assets/
@@ -55,6 +56,27 @@ Framework 4.8; no SDK, no packages, no network). It is the only child process Xe
 - It talks to Xeni only over stdin/stdout (one JSON object per line, see
   `tools/media-spike/README.md`), has no network code, and exits when Xeni closes its stdin.
 - Without a successful build:helper, Xeni runs normally with media turned off.
+
+## Installer (per machine)
+
+`npm run dist` builds `dist\Xeni Setup <version>.exe`, an NSIS installer that installs for all
+users into `C:\Program Files\Xeni` (it asks for admin rights once; the folder can't be changed,
+so Xeni never ends up in a folder a standard user can write). Xeni itself always runs as the
+signed-in user (`asInvoker`), never elevated. The installer adds a Start menu shortcut; the
+uninstaller keeps your data in `%APPDATA%\Xeni`.
+
+Everything Xeni trusts lives in the install folder and is checked: `resources\app.asar` (Electron
+refuses a modified one: embedded asar integrity, and the app is only loaded from it), the media
+helper `resources\media\XeniMedia.exe` (its SHA-256, recorded inside `app.asar`, is checked before
+every start) and koffi's native module (`resources\app.asar.unpacked`).
+
+`npm run check:package` checks a build: layout, fuses, the asar integrity record, the
+`asInvoker` manifest, the helper's hash and what `app.asar` contains (`dist\win-unpacked` by
+default, or a folder you pass). After installing, run it from a normal (not elevated) terminal
+as `npm run check:package -- --installed` to also check that the install folder is read-only for
+standard users and registered for the machine. Add `--tamper` (with Xeni closed) to run the
+tamper tests on copies in `%TEMP%`: a modified `app.asar` must stop Xeni from starting, and a
+modified `XeniMedia.exe` must be refused. They need no admin rights.
 
 ## Roadmap
 

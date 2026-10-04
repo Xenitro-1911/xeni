@@ -11,6 +11,7 @@
 // any window. If koffi, user32 or advapi32 is unavailable, everything here reports failure.
 
 const { describeError } = require('./errors');
+const { systemDll } = require('./sysdll');
 
 const SPI_SETDESKWALLPAPER = 0x0014;
 const SPI_GETDESKWALLPAPER = 0x0073;
@@ -36,8 +37,8 @@ function load() {
   try {
     if (process.platform !== 'win32') throw new Error('not Windows');
     const koffi = require('koffi');
-    const user32 = koffi.load('user32.dll');
-    const advapi32 = koffi.load('advapi32.dll');
+    const user32 = koffi.load(systemDll('user32.dll'));
+    const advapi32 = koffi.load(systemDll('advapi32.dll'));
     api = {
       SystemParametersInfoW: user32.func('__stdcall', 'SystemParametersInfoW', 'int', ['uint', 'uint', 'void *', 'uint']),
       // LSTATUS RegGetValueW(HKEY, LPCWSTR subKey, LPCWSTR value, DWORD flags, LPDWORD type,

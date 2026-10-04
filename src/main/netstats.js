@@ -15,6 +15,7 @@
 // crosses a physical adapter.
 
 const { describeError } = require('./errors');
+const { systemDll } = require('./sysdll');
 
 const IF_TYPE_SOFTWARE_LOOPBACK = 24;
 const IF_TYPE_TUNNEL = 131;
@@ -79,7 +80,7 @@ function load() {
       OutQLen: 'uint64',
     });
     const TABLE = koffi.struct('XeniNetIfTable2', { NumEntries: 'uint32', Table: koffi.array(ROW, 1) });
-    const lib = koffi.load('iphlpapi.dll');
+    const lib = koffi.load(systemDll('iphlpapi.dll'));
     const offsets = {};
     for (const name of ['InterfaceLuid', 'Type', 'InterfaceAndOperStatusFlags', 'OperStatus', 'MediaConnectState', 'InOctets', 'OutOctets']) {
       offsets[name] = koffi.offsetof(ROW, name);
