@@ -2683,6 +2683,25 @@ html, body {
   background: rgba(255, 255, 255, 0.1);
 }
 
+/* Every row keeps room for a tick, so the labels line up; it shows on a checked item. */
+.menu-tick {
+  display: inline-block;
+  width: 16px;
+  visibility: hidden;
+}
+
+.menu-item.checked .menu-tick {
+  visibility: visible;
+}
+
+.menu-item.disabled {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.menu-item.disabled:hover {
+  background: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   /* Shapes swap with a plain cross-fade; no travel, spring, lift or squash. */
   .notch-piece,

@@ -1067,7 +1067,9 @@ function clearLock() {
 
 // Menu items: add more entries here. Every item closes the menu first, which gives the
 // keyboard back (and focus to the previous window) before the action runs, Quit included.
+// check: the item shows a tick when on (refreshed each time the menu opens).
 const MENU_ITEMS = [
+  { id: 'startup', label: 'Start with Windows', check: true, action: () => toggleStartWithWindows() },
   { label: 'Quit Xeni', action: () => window.xeni.quit() },
 ];
 const MENU_GAP_PX = 4;
@@ -1078,17 +1080,58 @@ const MENU_SPACE_FALLBACK_MS = 300; // if main never makes room
 let menuOpen = false;
 let menuSpaceTimer = null;
 
+const menuRows = new Map(); // item id -> row
+
 for (const item of MENU_ITEMS) {
   const row = document.createElement('div');
   row.className = 'menu-item';
-  row.setAttribute('role', 'menuitem');
-  row.textContent = item.label;
+  row.setAttribute('role', item.check ? 'menuitemcheckbox' : 'menuitem');
+  const tick = document.createElement('span');
+  tick.className = 'menu-tick';
+  tick.textContent = '✓';
+  const label = document.createElement('span');
+  label.textContent = item.label;
+  row.append(tick, label);
   row.addEventListener('click', () => {
+    if (row.classList.contains('disabled')) return;
     closeMenu();
     item.action();
   });
+  if (item.id) menuRows.set(item.id, row);
   menu.append(row);
 }
+
+function setMenuCheck(id, { available, on }) {
+  const row = menuRows.get(id);
+  if (!row) return;
+  row.classList.toggle('checked', on);
+  row.classList.toggle('disabled', !available);
+  row.setAttribute('aria-checked', String(on));
+  row.setAttribute('aria-disabled', String(!available));
+}
+
+// Start with Windows (main's startup.js): the tick is what Windows will really do at login
+// (unticked if it was disabled in Task Manager); unavailable (greyed) when not installed.
+let startWithWindows = { available: false, on: false };
+
+function refreshStartWithWindows() {
+  window.xeni.startupState().then((state) => {
+    if (!state) return;
+    startWithWindows = state;
+    setMenuCheck('startup', state);
+  }).catch(() => {});
+}
+
+function toggleStartWithWindows() {
+  if (!startWithWindows.available) return;
+  window.xeni.startupSet(!startWithWindows.on).then((state) => {
+    if (!state) return;
+    startWithWindows = state;
+    setMenuCheck('startup', state);
+  }).catch(() => {});
+}
+
+setMenuCheck('startup', startWithWindows);
 
 // The part of the window that is on screen, in window coords.
 function visibleArea() {
@@ -1103,6 +1146,7 @@ function visibleArea() {
 
 function openMenu(x, y) {
   menuOpen = true;
+  refreshStartWithWindows();
   cancelCollapse();
   requestKeyboard('menu'); // so Escape (and losing focus) can close it
   if (isBottomDocked()) {

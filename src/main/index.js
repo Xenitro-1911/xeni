@@ -10,6 +10,7 @@ const system = require('./system');
 const zip = require('./zip');
 const wallpapers = require('./wallpapers');
 const privacy = require('./privacy');
+const startup = require('./startup');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -125,6 +126,8 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler(() => false);
     // No application menu, so none of its shortcuts (reload, DevTools, ...) exist.
     Menu.setApplicationMenu(null);
+    // Start with Windows (startup.js): on by default the first time, then the saved choice.
+    startup.init();
     createWindow();
     // The media helper (media.js): Xeni's only child process.
     media.start(sendMediaState);
@@ -1470,6 +1473,13 @@ function shutdown() {
   privacy.stop(); // no more polling
   zip.stop(); // a zip being written is dropped, with its temp file
 }
+
+// Start with Windows, for the menu: { available, on } (what Windows will really do at login).
+ipcMain.handle('xeni:startup-state', (event) => (fromXeni(event) ? startup.state() : null));
+ipcMain.handle('xeni:startup-set', (event, on) => {
+  if (!fromXeni(event) || typeof on !== 'boolean') return null;
+  return startup.set(on);
+});
 
 ipcMain.on('xeni:quit', (event) => {
   if (!fromXeni(event)) return;

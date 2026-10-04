@@ -62,8 +62,37 @@ Framework 4.8; no SDK, no packages, no network). It is the only child process Xe
 `npm run dist` builds `dist\Xeni Setup <version>.exe`, an NSIS installer that installs for all
 users into `C:\Program Files\Xeni` (it asks for admin rights once; the folder can't be changed,
 so Xeni never ends up in a folder a standard user can write). Xeni itself always runs as the
-signed-in user (`asInvoker`), never elevated. The installer adds a Start menu shortcut; the
-uninstaller keeps your data in `%APPDATA%\Xeni`.
+signed-in user (`asInvoker`), never elevated. The installer adds a Start menu shortcut named
+Xeni and no desktop shortcut; the uninstaller keeps your data in `%APPDATA%\Xeni`.
+
+The icon (exe, installer, uninstaller, Start menu shortcut) is the mascot on a dark rounded
+tile: `build/icon.ico` (16 to 256 px) and `build/icon.png` (1024 px), made by
+`npm run make:icon` (`scripts/make-icon.js`, which renders every size separately from the
+mascot's SVG, with a pixel-aligned face at 16, 24 and 32 px, and writes a preview sheet to
+`%TEMP%\xeni-icon-preview`). `build/` and `scripts/` are used at build time only and never end
+up in `app.asar`.
+
+### Start with Windows
+
+Right-click the mascot: **Start with Windows** (above Quit Xeni) has a tick while Windows will
+start Xeni when you sign in. It is on by default: the first time the installed Xeni runs, it
+registers itself for your user. After that your choice wins: updates and reinstalls never turn
+it back on once you turned it off. The choice is kept in `%APPDATA%\Xeni\settings.json`.
+
+- It is a normal per-user startup entry: the value `Xeni` under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, starting the installed `Xeni.exe` with
+  no arguments. Xeni starts quietly: no window takes the focus, no sound, no wake animation.
+- The tick shows what Windows will really do. If you disable Xeni in Task Manager > Startup apps
+  (or Settings > Apps > Startup), the menu shows it unticked; ticking it turns it on again
+  (Electron clears the "disabled" mark Task Manager keeps under
+  `...\Explorer\StartupApproved\Run`). A later start of Xeni never re-enables an entry you
+  disabled there.
+- While running from source (`npm start`) the item is greyed out, so `electron.exe` is never
+  registered.
+- Uninstalling removes the `Xeni` startup entry (and its Task Manager state) for the user who
+  runs the uninstaller; an update doesn't. Other users' entries can't be removed from there; a
+  leftover entry points at the removed `Xeni.exe` and does nothing when they sign in (they can
+  delete it in Task Manager > Startup apps).
 
 Everything Xeni trusts lives in the install folder and is checked: `resources\app.asar` (Electron
 refuses a modified one: embedded asar integrity, and the app is only loaded from it), the media
@@ -72,9 +101,12 @@ every start) and koffi's native module (`resources\app.asar.unpacked`).
 
 `npm run check:package` checks a build: layout, fuses, the asar integrity record, the
 `asInvoker` manifest, the helper's hash and what `app.asar` contains (`dist\win-unpacked` by
-default, or a folder you pass). After installing, run it from a normal (not elevated) terminal
-as `npm run check:package -- --installed` to also check that the install folder is read-only for
-standard users and registered for the machine. Add `--tamper` (with Xeni closed) to run the
+default, or a folder you pass; no icon or other `build/` file may be in it). It also checks the
+build config: the icons are set and exist, no desktop shortcut, the Start menu shortcut, and the
+uninstall step for the startup entry (`build/installer.nsh`). After installing, run it from a
+normal (not elevated) terminal as `npm run check:package -- --installed` to also check that the
+install folder is read-only for standard users and registered for the machine, and that there is
+a Start menu shortcut but no desktop shortcut. Add `--tamper` (with Xeni closed) to run the
 tamper tests on copies in `%TEMP%`: a modified `app.asar` must stop Xeni from starting, and a
 modified `XeniMedia.exe` must be refused. They need no admin rights.
 

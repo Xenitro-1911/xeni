@@ -6,6 +6,12 @@
 //   node scripts/check-package.js --installed        %ProgramFiles%\Xeni (run it NOT elevated)
 //   add --tamper                                     also the tamper tests (see below)
 //
+// Config checks (the repo's package.json and build folder, not the built copy):
+//   icon       build.win.icon and the installer/uninstaller icons point at build/icon.ico, which
+//              holds 16 to 256 px PNG images (scripts/make-icon.js); build/icon.png is 1024 RGBA
+//   shortcuts  no desktop shortcut, a Start menu shortcut named Xeni
+//   uninstall  build/installer.nsh is included and removes the "Xeni" Run / StartupApproved values
+//
 // Static checks (no Xeni process is started):
 //   layout     Xeni.exe, resources\app.asar, resources\media\XeniMedia.exe, koffi.node unpacked
 //              next to the asar: everything Xeni trusts is inside this folder
@@ -16,9 +22,10 @@
 //   helper     XeniMedia.exe has the size and SHA-256 recorded in app.asar
 //              (src/main/generated/media-helper.json)
 //   contents   app.asar holds only Xeni's sources, package.json and koffi's runtime files: no
-//              source maps, tests, .env, docs, tools or headers
-//   install    (Program Files only) a standard user can't write the install folder, and the
-//              uninstaller is registered for the machine (HKLM), not the user
+//              source maps, tests, .env, docs, tools, headers or the build-time icon
+//   install    (Program Files only) a standard user can't write the install folder, the
+//              uninstaller is registered for the machine (HKLM), not the user, and there is a
+//              Start menu shortcut but no desktop shortcut
 //
 // Tamper tests (--tamper): each works on its own copy of the folder in %TEMP% (so nothing in
 // Program Files is touched and no admin rights are needed), starts the copy's Xeni.exe, and
@@ -55,7 +62,7 @@ const ALLOWED = [
   /^node_modules\/koffi\/src(\/koffi(\/(index|indirect)\.c?js|\/src(\/(static\.c?js|trampolines\.cjs|abi))?)?)?$/,
   /^node_modules\/@koromix\/koffi-win32-x64(\/(index\.js|package\.json|win32_x64(\/koffi\.node)?))?$/,
 ];
-const FORBIDDEN = /\.(map|md|env|pdb|lib|h|hh|cs)$|(^|\/)(tests?|__tests__|docs?|tools|\.env)(\/|$)/i;
+const FORBIDDEN = /\.(map|md|env|pdb|lib|h|hh|cs|ico)$|(^|\/)(tests?|__tests__|docs?|tools|build|\.env)(\/|$)|(^|\/)icon\.png$/i;
 
 const args = process.argv.slice(2);
 const tamper = args.includes('--tamper');
@@ -85,6 +92,70 @@ function isElevated() {
   } catch {
     return false;
   }
+}
+
+// --- Config checks ---------------------------------------------------------------------------------
+
+const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+// A PNG's size and colour type from its IHDR chunk, or null.
+function pngInfo(fileOrData) {
+  try {
+    const data = Buffer.isBuffer(fileOrData) ? fileOrData : fs.readFileSync(fileOrData);
+    if (data.length < 33 || !data.subarray(0, 8).equals(PNG_SIGNATURE) || data.toString('latin1', 12, 16) !== 'IHDR') return null;
+    return { width: data.readUInt32BE(16), height: data.readUInt32BE(20), colorType: data[25] };
+  } catch {
+    return null;
+  }
+}
+
+// The sizes in an ICO whose every entry is a square PNG matching its directory entry ([] if not).
+function icoSizes(file) {
+  try {
+    const data = fs.readFileSync(file);
+    if (data.readUInt16LE(0) !== 0 || data.readUInt16LE(2) !== 1) return [];
+    const sizes = [];
+    for (let i = 0; i < data.readUInt16LE(4); i++) {
+      const at = 6 + 16 * i;
+      const size = data[at] || 256;
+      const length = data.readUInt32LE(at + 8);
+      const offset = data.readUInt32LE(at + 12);
+      const png = offset + length <= data.length ? pngInfo(data.subarray(offset, offset + length)) : null;
+      if (!png || png.width !== size || png.height !== size || (data[at + 1] || 256) !== size) return [];
+      sizes.push(size);
+    }
+    return sizes;
+  } catch {
+    return [];
+  }
+}
+
+function configChecks() {
+  const repo = path.join(__dirname, '..');
+  const build = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')).build || {};
+  const win = build.win || {};
+  const nsis = build.nsis || {};
+  const iconOk = (file) => typeof file === 'string' && /\.ico$/i.test(file) && fs.existsSync(path.join(repo, file));
+  report(iconOk(win.icon), 'config: build.win.icon is an .ico that exists', String(win.icon));
+  for (const key of ['installerIcon', 'uninstallerIcon', 'installerHeaderIcon']) {
+    report(iconOk(nsis[key]), `config: build.nsis.${key} is an .ico that exists`, String(nsis[key]));
+  }
+  const ico = icoSizes(path.join(repo, 'build', 'icon.ico'));
+  report(ico.join() === ICO_SIZES.join(), `config: build/icon.ico holds ${ICO_SIZES.join(', ')} px PNG images`, ico.length ? ico.join(', ') : 'missing or not a valid ICO');
+  const png = pngInfo(path.join(repo, 'build', 'icon.png'));
+  report(Boolean(png) && png.width === 1024 && png.height === 1024 && png.colorType === 6, 'config: build/icon.png is 1024x1024 RGBA', png ? `${png.width}x${png.height}, colour type ${png.colorType}` : 'missing or not a PNG');
+  report(nsis.createDesktopShortcut === false, 'config: no desktop shortcut (nsis.createDesktopShortcut false)');
+  report(nsis.createStartMenuShortcut === true && nsis.shortcutName === 'Xeni', 'config: Start menu shortcut "Xeni"');
+  const include = typeof nsis.include === 'string' ? path.join(repo, nsis.include) : null;
+  const script = include && fs.existsSync(include) ? fs.readFileSync(include, 'utf8') : '';
+  report(
+    /^!macro customUnInstall\s*$/m.test(script) &&
+      script.includes('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "Xeni"') &&
+      script.includes('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run" "Xeni"'),
+    'config: nsis.include removes the "Xeni" Run and StartupApproved values on uninstall',
+    String(nsis.include),
+  );
 }
 
 // --- Static checks ---------------------------------------------------------------------------------
@@ -157,6 +228,10 @@ function installChecks() {
   user = query('HKCU');
   report(/DisplayName\s+REG_SZ\s+Xeni/i.test(machine), 'uninstaller registered for the machine (HKLM)');
   report(!/DisplayName\s+REG_SZ\s+Xeni/i.test(user), 'no per-user install registered (HKCU)');
+  const desktops = [path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop'), path.join(os.homedir(), 'Desktop')];
+  report(!desktops.some((dir) => fs.existsSync(path.join(dir, 'Xeni.lnk'))), 'no desktop shortcut');
+  const startMenu = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Xeni.lnk');
+  report(fs.existsSync(startMenu), 'Start menu shortcut for all users');
 }
 
 // --- Tamper tests ----------------------------------------------------------------------------------
@@ -239,6 +314,7 @@ async function tamperChecks() {
 
 (async () => {
   try {
+    configChecks();
     await staticChecks();
     if (tamper) await tamperChecks();
     else note('tamper tests skipped (add --tamper)');

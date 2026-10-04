@@ -23,6 +23,9 @@ contextBridge.exposeInMainWorld('xeni', {
   getLayout: () => ipcRenderer.invoke('xeni:get-layout'),
   ready: () => ipcRenderer.send('xeni:ready'),
   quit: () => ipcRenderer.send('xeni:quit'),
+  // Start with Windows: { available, on }, and setting it (resolves the new state).
+  startupState: () => ipcRenderer.invoke('xeni:startup-state'),
+  startupSet: (on) => ipcRenderer.invoke('xeni:startup-set', on === true),
   onLayout: (callback) => {
     ipcRenderer.on('xeni:layout', (_event, layout) => callback(layout));
   },
