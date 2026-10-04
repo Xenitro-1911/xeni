@@ -538,7 +538,6 @@ async function finish(typedName, addToShelf) {
 // Esc: stop writing and delete the temp file.
 async function cancel() {
   const current = job;
-  console.log(`[TEMP-DIAG] main zip: cancel (${current ? `job was ${current.state}` : 'no job'})`); // TEMP-DIAG
   if (!current) return;
   current.aborted = true;
   job = null;
