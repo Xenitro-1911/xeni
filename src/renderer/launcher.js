@@ -28,6 +28,7 @@ const FEATURE_COLORS = {
   timer: '#2fa35a',
   pomodoro: '#d9483b',
   system: '#5f8794',
+  wallpapers: '#7b52d6',
 };
 
 const I1_HOME = 'home';

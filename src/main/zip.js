@@ -461,10 +461,8 @@ function start(paths) {
   if (job) return Promise.resolve({ ok: false, reason: 'busy' });
   const current = { id: crypto.randomUUID(), aborted: false, tempPath: null, state: 'scanning', started: null, promise: null, writeError: null };
   job = current;
-  console.log(`[TEMP-DIAG] zip: start, ${paths.length} dropped`); // TEMP-DIAG
   current.started = scanAndWrite(current, paths).then(
     (result) => {
-      console.log(`[TEMP-DIAG] zip: scan ${result.ok ? 'ok' : `refused (${result.reason})`}`); // TEMP-DIAG
       if (!result.ok && job === current) job = null;
       return result;
     },
@@ -478,14 +476,12 @@ function start(paths) {
 }
 
 async function scanAndWrite(current, paths) {
-  const began = Date.now();
   let scanned;
   try {
     scanned = await scan(paths, current);
   } catch (err) {
     return { ok: false, reason: err instanceof ZipRefused ? 'too-big' : 'failed' };
   }
-  console.log(`[TEMP-DIAG] zip: scanned ${scanned.entries.length} entries, ${scanned.bytes} bytes in ${Date.now() - began} ms`); // TEMP-DIAG
   if (current.aborted) return { ok: false, reason: 'failed' };
   if (!scanned.entries.length) return { ok: false, reason: 'empty' };
   try {
@@ -496,19 +492,14 @@ async function scanAndWrite(current, paths) {
   }
   if (current.aborted) return { ok: false, reason: 'failed' };
   current.state = 'writing';
-  const writing = Date.now();
   current.promise = writeZip(current, scanned).then(
     () => {
       current.state = 'done';
-      console.log(`[TEMP-DIAG] zip: written in ${Date.now() - writing} ms`); // TEMP-DIAG
     },
     async (err) => {
       current.state = 'failed';
       await removeTemp(current);
-      if (current.aborted) {
-        console.log('[TEMP-DIAG] zip: writing stopped (cancelled)'); // TEMP-DIAG
-        return;
-      }
+      if (current.aborted) return;
       console.warn('[xeni] zip: could not write the zip:', describeError(err));
       if (job === current) job = null;
       send({ state: 'failed' });
@@ -534,7 +525,6 @@ async function finish(typedName, addToShelf) {
   }
   try {
     await addToShelf(current.tempPath, zipFileName(typedName));
-    console.log('[TEMP-DIAG] zip: added to the shelf'); // TEMP-DIAG
     return { ok: true };
   } catch (err) {
     console.warn('[xeni] zip: could not add the zip to the shelf:', describeError(err));
@@ -549,7 +539,6 @@ async function finish(typedName, addToShelf) {
 async function cancel() {
   const current = job;
   if (!current) return;
-  console.log(`[TEMP-DIAG] zip: cancel (was ${current.state})`); // TEMP-DIAG
   current.aborted = true;
   job = null;
   await current.started.catch(() => {});

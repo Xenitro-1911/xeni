@@ -4,7 +4,7 @@
 // 1 layer (the shared dot grid, dotgrid.js), the hover preview in island 2, and dragging items
 // back out. It registers itself with the launcher (launcher.js). In zip mode (app.js) dropped
 // files and folders go to zip.js instead, as one zip; while a zip is under way, drops are refused
-// with a shake.
+// with a shake. Pictures dropped on the open wallpapers grid go to wallpapers.js.
 // Loaded after app.js, dotgrid.js, launcher.js and circle.js, whose globals it uses (stage,
 // surface, hitArea, mascot, isExpanded, isCircle, setCircleItem, reportUiState, reducedMotion,
 // px, layout, createDotGrid, registerFeature, openFeature, refreshFeatureBadges, FEATURE_COLORS).
@@ -173,7 +173,8 @@ function onDragOver(event) {
   shelfDragActive = true;
   clearTimeout(shelfDragIdleTimer);
   shelfDragIdleTimer = setTimeout(endShelfDragOver, SHELF_DRAG_IDLE_MS);
-  setMouthOpen(true);
+  // Over the open wallpapers grid the drop is for the wallpapers: the mascot doesn't eat it.
+  setMouthOpen(!wallpapersDropZone(event));
 }
 
 function stopShelfDragOver() {
@@ -253,6 +254,11 @@ document.addEventListener('drop', (event) => {
     html: transfer.getData('text/html'),
     plain: transfer.getData('text/plain'),
   };
+  // On the open wallpapers grid: the pictures are added there (wallpapers.js).
+  if (wallpapersTakeDrop(event, files)) {
+    setMouthOpen(false);
+    return;
+  }
   // Zip mode: the dropped files and folders become one zip (anything without a path, like text,
   // a link or an image from a browser, goes to the shelf as usual). The panel isn't switched to
   // the shelf: zip.js closes it for the name prompt.

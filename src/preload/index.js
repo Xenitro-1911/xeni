@@ -112,6 +112,32 @@ contextBridge.exposeInMainWorld('xeni', {
   },
   zipVisitNotch: () => ipcRenderer.invoke('xeni:zip-visit-notch'),
   zipLeaveNotch: () => ipcRenderer.send('xeni:zip-leave-notch'),
+  // Wallpapers (F10): the list, each one's thumbnail and preview, the picker, adding dropped
+  // pictures, applying and removing. Wallpapers are named by id ("original" for the Original);
+  // main checks everything again.
+  wallpapersList: () => ipcRenderer.invoke('xeni:wallpapers-list'),
+  wallpapersThumb: (id) => ipcRenderer.invoke('xeni:wallpapers-thumb', String(id)),
+  wallpapersPreview: (id) => ipcRenderer.invoke('xeni:wallpapers-preview', String(id)),
+  wallpapersPick: () => ipcRenderer.invoke('xeni:wallpapers-pick'),
+  wallpapersAdd: (paths) => ipcRenderer.invoke('xeni:wallpapers-add', Array.isArray(paths) ? paths.slice(0, 50).map(String) : []),
+  wallpapersApply: (id) => ipcRenderer.invoke('xeni:wallpapers-apply', String(id)),
+  wallpapersRemove: (id) => ipcRenderer.invoke('xeni:wallpapers-remove', String(id)),
+  onWallpapers: (callback) => {
+    ipcRenderer.on('xeni:wallpapers', (_event, list) => callback(list));
+  },
+  // Converting a webp or bmp to png: main sends { id, bytes, type, width, height }; the page
+  // answers with the png's bytes (or null).
+  onWallpaperConvert: (callback) => {
+    ipcRenderer.on('xeni:wallpapers-convert', (_event, job) => callback(job));
+  },
+  wallpaperConverted: (id, bytes) =>
+    ipcRenderer.send('xeni:wallpapers-converted', String(id), bytes instanceof Uint8Array ? bytes : null),
+  // Mic and location indicators (F11): the apps using them ({ mic, location }: names, sent on a
+  // change), and whether the renderer shows the mascot (polling runs only then).
+  onPrivacy: (callback) => {
+    ipcRenderer.on('xeni:privacy', (_event, state) => callback(state));
+  },
+  privacyWatch: (wanted) => ipcRenderer.send('xeni:privacy-watch', wanted === true),
   mediaCommand: (name, seconds) =>
     ipcRenderer.send('xeni:media-command', String(name), typeof seconds === 'number' ? seconds : null),
   // The mascot started or finished eating (main restores a window enlarged for it). rect: the

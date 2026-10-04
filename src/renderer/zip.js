@@ -17,7 +17,7 @@
 // further drops are refused with a shake, and the wheel over the long island does nothing. It
 // stays until Enter or Esc, whatever else is clicked; clicking the island focuses the field.
 //
-// Every stage change goes through setZipStage (logged, TEMP-DIAG) and re-arms one watchdog: a
+// Every stage change goes through setZipStage, which re-arms one watchdog: a
 // stage that makes no progress for too long (the prompt not shown ZIP_OPEN_LIMIT_MS after the
 // drop, no progress from main for ZIP_FINISH_STALL_MS after Enter, a close that doesn't end)
 // resets everything: the zip is cancelled (main deletes its temp file), the prompt closes, the
@@ -41,7 +41,6 @@ const ZIP_CLOSE_LIMIT_MS = 3000; // closing -> done
 // outcome ('pending' | 'ok' | 'refused'); tripped: a docked Xeni went to (or is on its way to)
 // the notch for it; arrived: it got there.
 let zipFlow = null;
-let zipFlowCount = 0;
 let zipWorkingTimer = null;
 let zipWatchdog = null;
 
@@ -51,10 +50,6 @@ function zipBusy() {
 }
 
 const zipWait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function zipLog(flow, text) {
-  console.log(`[TEMP-DIAG] zip #${flow.n}: ${text}`); // TEMP-DIAG
-}
 
 // --- The prompt (a slide of the long island, system.js) -------------------------------------------
 
@@ -95,7 +90,6 @@ function showZipWorking(on) {
 // --- Stages and the watchdog -----------------------------------------------------------------------
 
 function setZipStage(flow, stage, why) {
-  zipLog(flow, `${flow.stage} -> ${stage}${why ? ` (${why})` : ''}`);
   flow.stage = stage;
   armZipWatchdog(flow);
 }
@@ -114,7 +108,6 @@ function armZipWatchdog(flow) {
 // Back to a clean state at once, whatever the flow was doing.
 function resetZipFlow(flow, why) {
   if (zipFlow !== flow) return;
-  zipLog(flow, `reset (${why})`);
   window.xeni.zipCancel();
   showZipWorking(false);
   zipInput.blur();
@@ -132,7 +125,6 @@ function endZipFlow(flow) {
   if (zipFlow !== flow) return;
   clearTimeout(zipWatchdog);
   zipWatchdog = null;
-  zipLog(flow, 'done');
   zipFlow = null;
   islandPromptHeld = false;
 }
@@ -142,11 +134,10 @@ function endZipFlow(flow) {
 // shelf.js: a drop in zip mode (absolute paths of the dropped files and folders).
 function zipDrop(paths) {
   if (zipFlow) {
-    zipLog(zipFlow, `drop refused (busy, stage "${zipFlow.stage}")`);
     shakeMascot();
     return;
   }
-  const flow = { n: ++zipFlowCount, stage: 'idle', started: 'pending', tripped: false, arrived: false };
+  const flow = { stage: 'idle', started: 'pending', tripped: false, arrived: false };
   zipFlow = flow;
   islandPromptHeld = true;
   setZipProgress(0);
@@ -158,7 +149,6 @@ function zipDrop(paths) {
     .then((result) => {
       if (zipFlow !== flow) return;
       flow.started = result && result.ok === true ? 'ok' : 'refused';
-      zipLog(flow, `scan ${flow.started}${result && result.reason ? ` (${result.reason})` : ''}`);
       if (flow.started === 'refused') return closeZipPrompt(flow, true);
       return null;
     })
@@ -170,9 +160,7 @@ function zipDrop(paths) {
 
 async function openZipPrompt(flow) {
   if (zipFlow !== flow || flow.stage !== 'starting') return;
-  zipLog(flow, 'eaten');
   if (isExpanded()) {
-    zipLog(flow, 'closing the panel');
     clearLock();
     collapse();
     await zipWait(ZIP_COLLAPSE_MS);
@@ -180,11 +168,9 @@ async function openZipPrompt(flow) {
   if (zipFlow !== flow || flow.stage !== 'starting') return;
   if (isCircle()) {
     flow.tripped = true;
-    zipLog(flow, 'docked: visiting the notch');
     startSettling();
     const arrived = await window.xeni.zipVisitNotch().catch(() => false);
     flow.arrived = arrived === true;
-    zipLog(flow, `visit: ${flow.arrived ? 'arrived' : 'failed'}`);
     if (zipFlow !== flow || flow.stage !== 'starting') {
       // It ended on the way (a refusal or reset): back to the dock now that it has arrived.
       if (flow.arrived) {
@@ -239,7 +225,6 @@ async function confirmZip() {
   const result = await window.xeni.zipFinish(zipInput.value).catch(() => null);
   if (zipFlow !== flow || flow.stage !== 'finishing') return;
   const ok = Boolean(result && result.ok === true);
-  zipLog(flow, `finish ${ok ? 'ok' : 'failed'}`);
   await closeZipPrompt(flow, !ok);
 }
 
@@ -299,7 +284,6 @@ window.xeni.onZipStatus((status) => {
     setZipProgress(status.progress);
     if (flow.stage === 'finishing') armZipWatchdog(flow);
   } else if (status.state === 'failed' && flow.stage !== 'finishing') {
-    zipLog(flow, 'main: failed');
     closeZipPrompt(flow, true).catch((err) => resetZipFlow(flow, `error closing: ${err && err.message}`));
   }
 });

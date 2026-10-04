@@ -418,4 +418,3 @@ registerFeature({
 
 renderLongIsland(true);
 updateSystemWatch();
-console.log('[TEMP-DIAG] system.js loaded'); // TEMP-DIAG

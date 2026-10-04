@@ -943,6 +943,139 @@ html, body {
   opacity: 0;
 }
 
+/* --- Mic and location indicators (F11, privacy.js) --------------------------------------------
+   Glow sticks in the mascot's SVG (in its 72-unit art, so they follow its size, eating growth
+   and shake): green on the left while the mic is in use, blue on the right for the location.
+   Each slides out from behind the body and fades in (250 ms), held by a nub of the body's colour,
+   tilted outward, swaying gently, its glow pulsing (opacity). The sway and pulse run only while
+   it shows. They never take the pointer. */
+.privacy-stick {
+  --stick-in: 5px;
+  opacity: 0;
+  transform-box: view-box;
+  transform-origin: var(--hand-x) var(--hand-y);
+  transform: translateX(var(--stick-in));
+  transition: opacity 250ms ease-out, transform 250ms ease-out;
+  pointer-events: none;
+}
+
+.stick-right {
+  --stick-in: -5px;
+}
+
+.mic-on .stick-mic,
+.location-on .stick-location {
+  opacity: 1;
+  transform: none;
+}
+
+.stick-mic {
+  --stick: #3ddc84;
+  --stick-core: #e4fff0;
+}
+
+.stick-location {
+  --stick: #4da3ff;
+  --stick-core: #e3f0ff;
+}
+
+.stick-fit,
+.stick-sway {
+  transform-box: view-box;
+  transform-origin: var(--hand-x) var(--hand-y);
+}
+
+/* On the docked dot: a little smaller, so they stay inside it. */
+.mode-circle:not(.expanded) .stick-fit {
+  transform: scale(0.82);
+}
+
+.wand-glow {
+  fill: var(--stick);
+  opacity: 0.3;
+}
+
+.wand-body {
+  fill: var(--stick);
+}
+
+.wand-core {
+  fill: var(--stick-core);
+  opacity: 0.9;
+}
+
+.mic-on .stick-mic .stick-sway,
+.location-on .stick-location .stick-sway {
+  animation: stick-sway 3.2s ease-in-out infinite alternate;
+}
+
+.stick-right .stick-sway {
+  animation-delay: -1.6s;
+}
+
+.mic-on .stick-mic .wand-glow,
+.location-on .stick-location .wand-glow {
+  animation: stick-glow 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes stick-sway {
+  from { transform: rotate(-3deg); }
+  to { transform: rotate(3deg); }
+}
+
+@keyframes stick-glow {
+  from { opacity: 0.16; }
+  to { opacity: 0.42; }
+}
+
+/* The nub: the body's colour (blue with a full shelf, pink in zip mode). */
+.stick-nub {
+  fill: #eceef3;
+  transition: fill 300ms ease-in-out;
+}
+
+.tummy-full .stick-nub {
+  fill: #c3e0fd;
+}
+
+.zip-mode .stick-nub {
+  fill: #ffd9e8;
+}
+
+/* The tooltip: the app names, under (or over) the stick. */
+.privacy-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 30;
+  max-width: 220px;
+  padding: 3px 8px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: rgba(24, 24, 24, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.92);
+  font: 500 11px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.privacy-tip.shown {
+  opacity: 1;
+}
+
+.privacy-tip[data-kind="mic"] {
+  box-shadow: inset 2px 0 0 #3ddc84;
+}
+
+.privacy-tip[data-kind="location"] {
+  box-shadow: inset 2px 0 0 #4da3ff;
+}
+
 /* "No" (a refused zip, a drop while a zip's name is asked for): a short sideways shake. */
 .mascot-wrap.shake {
   animation: mascot-shake 400ms ease-in-out;
@@ -1805,7 +1938,7 @@ html, body {
   display: none;
 }
 
-.island-content:has(> .shelf-preview:not([hidden]), > .feature-preview:not([hidden]), > .projects-preview:not([hidden])) > :is(.timer-panel, .system-panel) {
+.island-content:has(> .shelf-preview:not([hidden]), > .feature-preview:not([hidden]), > .projects-preview:not([hidden]), > .wall-preview.shown) > :is(.timer-panel, .system-panel) {
   opacity: 0;
   pointer-events: none;
 }
@@ -2194,6 +2327,216 @@ html, body {
   opacity: 0.16;
 }
 
+/* --- Wallpapers (F10, wallpapers.js) ---------------------------------------------------------------
+   Island 1's wallpapers layer: the shared dot grid of round thumbnails (the Original first, "+"
+   last). The one in use has a subtle ring; an applied one shows a check that fades out (opacity
+   only). Island 2: the hover preview, fading in and out. */
+.wall-content {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.wall-dot {
+  --dot-color: #2b2b33;
+}
+
+.wall-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+
+.wall-thumb.loaded {
+  opacity: 1;
+}
+
+/* The Original: a small restore sign over its picture (on its own while there is none). */
+.wall-glyph {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 11px;
+  height: 11px;
+  padding: 1.5px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  pointer-events: none;
+}
+
+.wall-original:not(:has(.wall-thumb.loaded)) .wall-glyph {
+  inset: 0;
+  width: auto;
+  height: auto;
+  padding: 7px;
+  background: none;
+}
+
+.wall-glyph svg,
+.wall-check svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.wall-dot.disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.wall-dot.current::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+}
+
+.wall-check {
+  position: absolute;
+  inset: 0;
+  padding: 25%;
+  border-radius: 50%;
+  background: rgba(123, 82, 214, 0.55);
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wall-dot.applied .wall-check {
+  animation: wall-applied 900ms ease-out;
+}
+
+@keyframes wall-applied {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.wall-add {
+  box-sizing: border-box;
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.wall-add svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+/* Converting a webp or bmp: the "+" pulses (opacity). */
+.wall-add.working svg {
+  animation: wall-working 700ms ease-in-out infinite alternate;
+}
+
+@keyframes wall-working {
+  from { opacity: 1; }
+  to { opacity: 0.25; }
+}
+
+/* Right-click a wallpaper: Remove. */
+.wall-menu {
+  position: absolute;
+  z-index: 5;
+  min-width: 84px;
+  padding: 3px;
+  box-sizing: border-box;
+  background: rgba(31, 31, 31, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: scale(0.92);
+  transform-origin: 0 0;
+  pointer-events: none;
+  transition: opacity 100ms ease-out, transform 100ms ease-out;
+}
+
+.wall-menu.open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.wall-menu-item {
+  padding: 4px 9px;
+  border-radius: 5px;
+  color: #ff8a82;
+  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  cursor: default;
+}
+
+.wall-menu-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* The hover preview: the picture (fit, rounded corners), its name and size. */
+.wall-preview {
+  position: absolute;
+  inset: 0;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+
+.wall-preview.shown {
+  opacity: 1;
+}
+
+.wall-preview-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wall-preview-frame[hidden] {
+  display: none;
+}
+
+.wall-preview-img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.wall-preview-name {
+  max-width: 100%;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wall-preview-size {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- Zip name prompt (F9, zip.js) -------------------------------------------------------------
    A slide of the long island (system.js setLongIslandPrompt): it comes up from below as the shown
    view goes up, like the media/system slide. While it shows, it alone takes the pointer there. */
@@ -2412,6 +2755,38 @@ html, body {
   .ni-system,
   .ni-long-prompt {
     transition: none;
+  }
+
+  /* Mic and location sticks: a plain fade, no slide, sway or pulse. */
+  .privacy-stick,
+  .mic-on .stick-mic,
+  .location-on .stick-location {
+    transform: none;
+    transition: opacity 250ms ease-out;
+  }
+
+  .mic-on .stick-mic .stick-sway,
+  .location-on .stick-location .stick-sway,
+  .mic-on .stick-mic .wand-glow,
+  .location-on .stick-location .wand-glow {
+    animation: none;
+  }
+
+  /* Wallpapers: the check, menu and preview appear without fading or scaling. */
+  .wall-dot.applied .wall-check {
+    animation: none;
+  }
+
+  .wall-add.working svg {
+    animation: none;
+    opacity: 0.45;
+  }
+
+  .wall-menu,
+  .wall-preview,
+  .wall-thumb {
+    transition: none;
+    transform: none;
   }
 
   /* Zip mode: the pink just appears; "no" is a blink instead of a shake. */

@@ -477,7 +477,6 @@ registerFeature({
   closeView: closeTimerView,
   onPanelShown: closeTimerView,
 });
-console.log('[TEMP-DIAG] timers.js: Timer dot registered'); // TEMP-DIAG
 
 registerFeature({
   id: 'pomodoro',
@@ -488,7 +487,5 @@ registerFeature({
   onOpen: () => openTimerView('pomodoro'),
   closeView: closeTimerView,
 });
-console.log('[TEMP-DIAG] timers.js: Pomodoro dot registered'); // TEMP-DIAG
 
 renderPickerStart();
-console.log('[TEMP-DIAG] timers.js loaded'); // TEMP-DIAG

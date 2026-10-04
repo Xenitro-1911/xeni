@@ -8,6 +8,8 @@ const projects = require('./projects');
 const timers = require('./timers');
 const system = require('./system');
 const zip = require('./zip');
+const wallpapers = require('./wallpapers');
+const privacy = require('./privacy');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -130,8 +132,12 @@ if (!app.requestSingleInstanceLock()) {
     projects.init(() => (win && !win.isDestroyed() ? win : null), sendProjects);
     // Timers (timers.js): the countdown timer and the pomodoro.
     timers.init(sendTimers, sendTimerEnded);
+    // Wallpapers (wallpapers.js): the stored pictures and the desktop wallpaper.
+    wallpapers.init(() => (win && !win.isDestroyed() ? win : null), sendWallpapers, sendWallpaperConversion);
     // System glance (system.js): network, CPU and RAM, sampled only while the renderer shows them.
     system.init(sendSystem);
+    // Mic and location indicators (privacy.js): polled only while the renderer shows the mascot.
+    privacy.init(sendPrivacy);
     // Load the focus helper (koffi + user32) in the background, so the first context menu
     // doesn't pause on it. focusRestore() still loads it on demand if this hasn't run yet.
     setTimeout(() => {
@@ -647,6 +653,7 @@ function setSystemPaused(key, value) {
   systemPaused[key] = value;
   const after = systemPaused.suspended || systemPaused.locked;
   system.setPaused(after);
+  privacy.setPaused(after);
   if (after !== before && win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
     win.webContents.send('xeni:power', after);
   }
@@ -1313,7 +1320,6 @@ ipcMain.handle('xeni:zip-visit-notch', (event) => {
   const circle = circleOnScreen();
   const display = displayNearest(circle);
   const target = notchLayout(display);
-  console.log('[TEMP-DIAG] zip trip: to the notch'); // TEMP-DIAG
   return new Promise((done) => {
     // Answered once: when Xeni is laid out in the notch, or by ZIP_VISIT_MAX_MS (a travel cut
     // short, a resize that never commits), with whether it got there.
@@ -1323,7 +1329,6 @@ ipcMain.handle('xeni:zip-visit-notch', (event) => {
       if (answered) return;
       answered = true;
       clearTimeout(limit);
-      console.log(`[TEMP-DIAG] zip trip: ${arrived ? 'in the notch' : 'did not arrive'}`); // TEMP-DIAG
       done(arrived);
     };
     const travel = () =>
@@ -1357,7 +1362,6 @@ ipcMain.on('xeni:zip-leave-notch', (event) => {
   if (!fromXeni(event) || !zipTrip || !win || quitting) return;
   placement = zipTrip.placement;
   zipTrip = null;
-  console.log('[TEMP-DIAG] zip trip: back to the dock'); // TEMP-DIAG
   if (drag || tween) return; // the move under way ends in a layout from placement anyway
   const target = placementLayout();
   if (target.view.mode !== 'circle') {
@@ -1460,6 +1464,7 @@ function shutdown() {
   media.stop().catch(() => {}); // closes its stdin; killed after 1 s if still there
   timers.stop(); // timers end with Xeni
   system.stop(); // no more sampling
+  privacy.stop(); // no more polling
   zip.stop(); // a zip being written is dropped, with its temp file
 }
 
@@ -1484,6 +1489,8 @@ ipcMain.on('xeni:ready', (event) => {
   sendMediaState(media.stateForRenderer(true)); // the renderer has just loaded: everything, art too
   sendProjects(projects.list()); // the project list (folders are checked when the layer opens)
   sendTimers(timers.state());
+  sendWallpapers(wallpapers.list());
+  sendPrivacy(privacy.current());
 });
 
 // --- Media (F3) ------------------------------------------------------------------------------
@@ -1530,6 +1537,65 @@ ipcMain.on('xeni:system-watch', (event, wanted) => {
   if (!fromXeni(event) || typeof wanted !== 'boolean') return;
   system.setWanted(wanted);
 });
+
+// --- Mic and location indicators (F11) ---------------------------------------------------------
+// privacy.js polls Windows' consent store while the renderer shows the mascot (it says so: a
+// boolean, nothing else) and sends { mic, location } (app names) on a change.
+
+function sendPrivacy(state) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:privacy', state);
+}
+
+ipcMain.on('xeni:privacy-watch', (event, wanted) => {
+  if (!fromXeni(event) || typeof wanted !== 'boolean') return;
+  privacy.setWanted(wanted);
+});
+
+// --- Wallpapers (F10) --------------------------------------------------------------------------
+// wallpapers.js keeps the pictures (copies in userData) and applies them with wallpaper.js. The
+// renderer names them by id only (a UUID, or "original"); dropped pictures come as absolute paths,
+// which wallpapers.js checks again like the picker's.
+
+const MAX_WALLPAPER_DROP = 50;
+
+function sendWallpapers(list) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:wallpapers', list);
+}
+
+// webp and bmp are converted to png by the renderer (it decodes with Chromium, sandboxed and off
+// its UI thread): main sends the picture's bytes and the size to make, and takes back only a png
+// for a request it is waiting for (wallpapers.converted checks it).
+const MAX_CONVERTED_PNG_BYTES = 200 * 1024 * 1024;
+
+function sendWallpaperConversion(job) {
+  if (!win || quitting || win.webContents.isDestroyed()) return false;
+  win.webContents.send('xeni:wallpapers-convert', job);
+  return true;
+}
+
+ipcMain.on('xeni:wallpapers-converted', (event, id, bytes) => {
+  if (!fromXeni(event) || typeof id !== 'string' || id.length !== 36) return;
+  const ok = bytes instanceof Uint8Array && bytes.length <= MAX_CONVERTED_PNG_BYTES;
+  wallpapers.converted(id, ok ? bytes : null);
+});
+
+ipcMain.handle('xeni:wallpapers-list', (event) => (fromXeni(event) ? wallpapers.refresh() : null));
+
+ipcMain.handle('xeni:wallpapers-thumb', (event, id) => (fromXeni(event) && wallpapers.isId(id) ? wallpapers.thumb(id) : null));
+
+ipcMain.handle('xeni:wallpapers-preview', (event, id) => (fromXeni(event) && wallpapers.isId(id) ? wallpapers.preview(id) : null));
+
+ipcMain.handle('xeni:wallpapers-pick', (event) => (fromXeni(event) ? wallpapers.pick() : null));
+
+ipcMain.handle('xeni:wallpapers-add', (event, paths) => {
+  if (!fromXeni(event) || !Array.isArray(paths) || !paths.length || paths.length > MAX_WALLPAPER_DROP) return null;
+  if (!paths.every((p) => typeof p === 'string' && p.length > 0 && p.length <= 32767)) return null;
+  return wallpapers.add(paths);
+});
+
+ipcMain.handle('xeni:wallpapers-apply', (event, id) => (fromXeni(event) && wallpapers.isId(id) ? wallpapers.apply(id) : null));
+
+ipcMain.handle('xeni:wallpapers-remove', (event, id) => (fromXeni(event) && wallpapers.isId(id) ? wallpapers.remove(id) : null));
 
 function sendProjects(list) {
   if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:projects', list);
@@ -1611,15 +1677,6 @@ function createWindow() {
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
-  // TEMP-DIAG: the page's console messages (and its uncaught errors, which Chromium logs there)
-  // and a crashed renderer, printed in this terminal. File names only, no paths.
-  win.webContents.on('console-message', (event) => {
-    const where = String(event.sourceId || '').split(/[\\/]/).pop();
-    console.log(`[TEMP-DIAG] page ${event.level}: ${event.message}${where ? ` (${where}:${event.lineNumber})` : ''}`);
-  });
-  win.webContents.on('render-process-gone', (_event, details) => {
-    console.log(`[TEMP-DIAG] renderer gone: ${details.reason} (exit code ${details.exitCode})`);
-  });
   // Reload and DevTools shortcuts never reach the page (while Xeni has the keyboard).
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;

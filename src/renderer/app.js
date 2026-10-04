@@ -1,14 +1,3 @@
-// TEMP-DIAG: uncaught errors and unhandled rejections from any of the page's scripts, logged to
-// the console, which main prints in the terminal (console-message). Registered first, in the
-// first script.
-window.addEventListener('error', (event) => {
-  console.error(`[TEMP-DIAG] uncaught error: ${event.message} (${String(event.filename || '').split('/').pop()}:${event.lineno})`);
-});
-window.addEventListener('unhandledrejection', (event) => {
-  const reason = event.reason && event.reason.message ? event.reason.message : String(event.reason);
-  console.error(`[TEMP-DIAG] unhandled rejection: ${reason}`);
-});
-
 const G = window.XENI_GEOMETRY;
 
 const COLLAPSE_DELAY_MS = 300;
@@ -271,7 +260,6 @@ function scheduleCollapse() {
 function expand() {
   // Safety net: the zip guard without a zip under way is stale; clear it.
   if (islandPromptHeld && !(typeof zipBusy === 'function' && zipBusy())) {
-    console.log('[TEMP-DIAG] zip guard was set with no zip under way: cleared'); // TEMP-DIAG
     islandPromptHeld = false;
   }
   if (dragState?.active || settling || menuOpen || islandPromptHeld) return;
@@ -374,17 +362,48 @@ function hoverExpand(event) {
 hitArea.addEventListener('mouseenter', (event) => {
   window.xeni.pointerIn();
   if (isCircle() && !isBottomDocked() && !suppressHover) {
-    rememberMascotSpot(hitArea);
-    hoverExpand(event);
+    hoverUnlessOnStick(event, hitArea, (e) => {
+      if (suppressHover) return;
+      rememberMascotSpot(hitArea);
+      hoverExpand(e);
+    });
   }
 });
 
 // In the collapsed notch the mascot is the only hover target that opens the panel.
 mascotHit.addEventListener('mouseenter', (event) => {
   if (event.target === mascotHit && !suppressHover) {
-    rememberMascotSpot(mascotHit);
-    hoverExpand(event);
+    hoverUnlessOnStick(event, mascotHit, (e) => {
+      if (suppressHover) return;
+      rememberMascotSpot(mascotHit);
+      hoverExpand(e);
+    });
   }
+});
+
+// A mic/location stick the mascot holds (privacy.js) never opens the panel: a hover that starts
+// on one waits until the cursor moves off it onto the mascot (or gives up when it leaves).
+let stickHoverRetry = null; // { element, open } waiting for the cursor to leave a stick
+
+function hoverUnlessOnStick(event, element, open) {
+  if (typeof privacyStickAt === 'function' && privacyStickAt(event)) {
+    stickHoverRetry = { element, open };
+    return;
+  }
+  stickHoverRetry = null;
+  open(event);
+}
+
+document.addEventListener('mousemove', (event) => {
+  if (!stickHoverRetry) return;
+  const { element, open } = stickHoverRetry;
+  if (!(event.target instanceof Node) || !element.contains(event.target)) {
+    stickHoverRetry = null;
+    return;
+  }
+  if (privacyStickAt(event)) return;
+  stickHoverRetry = null;
+  open(event);
 });
 
 // Hovering the collapsed mascot opens the panel, and the mascot moves away from under the
@@ -1559,7 +1578,6 @@ function setZipMode(on) {
   if (on === zipMode) return;
   zipMode = on;
   mascot.classList.toggle('zip-mode', on);
-  console.log(`[TEMP-DIAG] zip mode ${on ? 'on' : 'off'}`); // TEMP-DIAG
 }
 
 const zipModeSwipe = createSwipe((direction) => setZipMode(direction > 0));

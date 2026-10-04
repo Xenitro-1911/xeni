@@ -210,4 +210,3 @@ niCircle.addEventListener('click', (event) => {
 });
 
 renderCircle();
-console.log('[TEMP-DIAG] circle.js loaded'); // TEMP-DIAG
