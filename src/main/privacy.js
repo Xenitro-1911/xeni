@@ -1,11 +1,12 @@
-// Mic and location in use (F11): which apps are using the microphone or the location right now,
+// Mic and camera in use (F11): which apps are using the microphone or the camera right now,
 // read from Windows' consent store (where Windows itself keeps this for its privacy indicators),
 // polled once a second while the renderer shows the mascot (setWanted) and the screen is neither
 // locked nor the system suspended (setPaused). Read-only.
 //
 // Uses koffi to call exactly these advapi32.dll functions, and nothing else:
 //   RegOpenKeyExW   open HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\
-//                   ConsentStore\microphone (and \location), and their NonPackaged subkeys, KEY_READ
+//                   ConsentStore\microphone (and \webcam, the camera), and their NonPackaged
+//                   subkeys, KEY_READ
 //   RegEnumKeyExW   list the app subkeys
 //   RegGetValueW    read an app's LastUsedTimeStart and LastUsedTimeStop (REG_QWORD FILETIMEs)
 //   RegCloseKey     every handle opened, on every path
@@ -16,7 +17,7 @@
 // logged; if the store can't be read, nothing is in use (one warning, once).
 //
 // One state change has to be seen on DEBOUNCE_CHECKS checks in a row before it is sent, so a
-// quick on/off doesn't flicker; the renderer gets { mic, location } (names) only on a change.
+// quick on/off doesn't flicker; the renderer gets { mic, camera } (names) only on a change.
 
 const path = require('path');
 const { describeError } = require('./errors');
@@ -28,7 +29,7 @@ const MAX_NAMES = 5;
 const MAX_NAME_CHARS = 40;
 const MAX_APPS = 500; // keys looked at per store, at most
 const STORE = 'Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore';
-const CAPABILITIES = { mic: 'microphone', location: 'location' };
+const CAPABILITIES = { mic: 'microphone', camera: 'webcam' }; // state field -> consent store key
 const HKEY_CURRENT_USER = -2147483647; // (HKEY)(LONG)0x80000001, sign-extended like the SDK's
 const KEY_READ = 0x20019;
 const RRF_RT_REG_QWORD = 0x40;
@@ -46,8 +47,8 @@ let wanted = false;
 let paused = false;
 let stopped = false;
 let timer = null;
-const shown = { mic: [], location: [] }; // what the renderer has
-const pending = { mic: null, location: null }; // { key, names, seen } a change being confirmed
+const shown = { mic: [], camera: [] }; // what the renderer has
+const pending = { mic: null, camera: null }; // { key, names, seen } a change being confirmed
 
 function load() {
   if (api || failed) return api;
@@ -72,7 +73,7 @@ function load() {
   } catch (err) {
     failed = true;
     api = null;
-    console.warn('[xeni] mic/location indicators unavailable:', describeError(err));
+    console.warn('[xeni] mic/camera indicators unavailable:', describeError(err));
   }
   return api;
 }
@@ -186,19 +187,19 @@ function appsUsing(lib, capability, nowMs) {
   return [...names].sort((a, b) => a.localeCompare(b)).slice(0, MAX_NAMES);
 }
 
-// { mic, location }: names; empty when nothing can be read.
+// { mic, camera }: names; empty when nothing can be read.
 function read() {
   const lib = load();
-  if (!lib) return { mic: [], location: [] };
+  if (!lib) return { mic: [], camera: [] };
   const nowMs = Date.now();
-  const result = { mic: [], location: [] };
+  const result = { mic: [], camera: [] };
   for (const [kind, capability] of Object.entries(CAPABILITIES)) {
     try {
       result[kind] = appsUsing(lib, capability, nowMs);
     } catch (err) {
       if (!warned) {
         warned = true;
-        console.warn('[xeni] could not read the mic/location state:', describeError(err));
+        console.warn('[xeni] could not read the mic/camera state:', describeError(err));
       }
       result[kind] = [];
     }
@@ -234,7 +235,7 @@ function check() {
   }
   if (!changed) return;
   try {
-    send({ mic: shown.mic.slice(), location: shown.location.slice() });
+    send({ mic: shown.mic.slice(), camera: shown.camera.slice() });
   } catch {
     // The window may be gone.
   }
@@ -244,7 +245,7 @@ function update() {
   const run = wanted && !paused && !stopped;
   if (run && !timer) {
     pending.mic = null;
-    pending.location = null;
+    pending.camera = null;
     check(); // at once on (re)start
     timer = setInterval(check, POLL_MS);
   } else if (!run && timer) {
@@ -253,7 +254,7 @@ function update() {
   }
 }
 
-// sendState({ mic: string[], location: string[] }): to the renderer, on a change.
+// sendState({ mic: string[], camera: string[] }): to the renderer, on a change.
 function init(sendState) {
   send = sendState;
 }
@@ -270,7 +271,7 @@ function setPaused(value) {
 
 // The renderer (re)loaded: it gets the current state.
 function current() {
-  return { mic: shown.mic.slice(), location: shown.location.slice() };
+  return { mic: shown.mic.slice(), camera: shown.camera.slice() };
 }
 
 function stop() {

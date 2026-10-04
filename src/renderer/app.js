@@ -381,7 +381,7 @@ mascotHit.addEventListener('mouseenter', (event) => {
   }
 });
 
-// A mic/location stick the mascot holds (privacy.js) never opens the panel: a hover that starts
+// A mic/camera stick the mascot holds (privacy.js) never opens the panel: a hover that starts
 // on one waits until the cursor moves off it onto the mascot (or gives up when it leaves).
 let stickHoverRetry = null; // { element, open } waiting for the cursor to leave a stick
 

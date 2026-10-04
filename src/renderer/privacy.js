@@ -1,5 +1,5 @@
-// Mic and location indicators (F11): while an app uses the microphone, the mascot holds a green
-// glow stick on its left; while one uses the location, a blue one on its right (main's privacy.js
+// Mic and camera indicators (F11): while an app uses the microphone, the mascot holds a green
+// glow stick on its left; while one uses the camera, a blue one on its right (main's privacy.js
 // says which apps, from Windows' consent store). Hovering a stick for PRIVACY_TIP_DELAY_MS shows
 // the app names in a small tooltip.
 // The sticks are drawn inside the mascot's SVG, behind its body, so they are part of the mascot
@@ -26,7 +26,7 @@ const SVG_NS_PRIVACY = 'http://www.w3.org/2000/svg';
 // units (75% of the body's 60), held 4 units from its lower end, tilted 15 degrees outward.
 const PRIVACY_STICKS = {
   mic: { side: 'left', hand: { x: 4, y: 48 }, tilt: -15 },
-  location: { side: 'right', hand: { x: 68, y: 48 }, tilt: 15 },
+  camera: { side: 'right', hand: { x: 68, y: 48 }, tilt: 15 },
 };
 const WAND_LENGTH = 45;
 const WAND_BELOW_HAND = 4;
@@ -36,8 +36,8 @@ const WAND_LAYERS = [
   { className: 'wand-core', width: 1.2 },
 ];
 
-let privacyState = { mic: [], location: [] };
-let privacyTipFor = null; // 'mic' | 'location' while the cursor rests on (or the tip shows for) one
+let privacyState = { mic: [], camera: [] };
+let privacyTipFor = null; // 'mic' | 'camera' while the cursor rests on (or the tip shows for) one
 let privacyTipTimer = null;
 let privacyWatching = null;
 
@@ -75,12 +75,12 @@ function makeStick(kind) {
   return { show, wand };
 }
 
-const privacySticks = { mic: makeStick('mic'), location: makeStick('location') };
+const privacySticks = { mic: makeStick('mic'), camera: makeStick('camera') };
 {
   // Behind the body: the first rect of the mascot is its body.
   const body = mascot.querySelector(':scope > rect');
   const group = svgEl('g', { class: 'privacy-sticks' });
-  group.append(privacySticks.mic.show, privacySticks.location.show);
+  group.append(privacySticks.mic.show, privacySticks.camera.show);
   mascot.insertBefore(group, body);
 }
 
@@ -100,9 +100,9 @@ function cleanNames(value) {
 
 window.xeni.onPrivacy((state) => {
   if (!state || typeof state !== 'object') return;
-  privacyState = { mic: cleanNames(state.mic), location: cleanNames(state.location) };
+  privacyState = { mic: cleanNames(state.mic), camera: cleanNames(state.camera) };
   mascot.classList.toggle('mic-on', privacyState.mic.length > 0);
-  mascot.classList.toggle('location-on', privacyState.location.length > 0);
+  mascot.classList.toggle('camera-on', privacyState.camera.length > 0);
   if (privacyTipFor && !privacyState[privacyTipFor].length) hidePrivacyTip();
   else if (privacyTipFor && privacyTip.classList.contains('shown')) privacyTip.textContent = privacyState[privacyTipFor].join(', ');
 });
@@ -120,9 +120,9 @@ updatePrivacyWatch();
 
 // --- Hover: which stick is under the cursor, and its tooltip -----------------------------------------
 
-// The stick under a pointer event ('mic' | 'location'), or null. Only shown sticks count.
+// The stick under a pointer event ('mic' | 'camera'), or null. Only shown sticks count.
 function privacyStickAt(event) {
-  for (const kind of ['mic', 'location']) {
+  for (const kind of ['mic', 'camera']) {
     if (!privacyState[kind].length) continue;
     const r = privacySticks[kind].wand.getBoundingClientRect();
     if (!r.width || !r.height) continue;
@@ -137,7 +137,7 @@ function privacyStickAt(event) {
 }
 
 document.addEventListener('mousemove', (event) => {
-  const kind = privacyState.mic.length || privacyState.location.length ? privacyStickAt(event) : null;
+  const kind = privacyState.mic.length || privacyState.camera.length ? privacyStickAt(event) : null;
   if (kind === privacyTipFor) return;
   hidePrivacyTip();
   if (!kind) return;

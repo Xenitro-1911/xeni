@@ -943,9 +943,9 @@ html, body {
   opacity: 0;
 }
 
-/* --- Mic and location indicators (F11, privacy.js) --------------------------------------------
+/* --- Mic and camera indicators (F11, privacy.js) ----------------------------------------------
    Glow sticks in the mascot's SVG (in its 72-unit art, so they follow its size, eating growth
-   and shake): green on the left while the mic is in use, blue on the right for the location.
+   and shake): green on the left while the mic is in use, blue on the right for the camera.
    Each slides out from behind the body and fades in (250 ms), held by a nub of the body's colour,
    tilted outward, swaying gently, its glow pulsing (opacity). The sway and pulse run only while
    it shows. They never take the pointer. */
@@ -964,7 +964,7 @@ html, body {
 }
 
 .mic-on .stick-mic,
-.location-on .stick-location {
+.camera-on .stick-camera {
   opacity: 1;
   transform: none;
 }
@@ -974,7 +974,7 @@ html, body {
   --stick-core: #e4fff0;
 }
 
-.stick-location {
+.stick-camera {
   --stick: #4da3ff;
   --stick-core: #e3f0ff;
 }
@@ -1005,7 +1005,7 @@ html, body {
 }
 
 .mic-on .stick-mic .stick-sway,
-.location-on .stick-location .stick-sway {
+.camera-on .stick-camera .stick-sway {
   animation: stick-sway 3.2s ease-in-out infinite alternate;
 }
 
@@ -1014,7 +1014,7 @@ html, body {
 }
 
 .mic-on .stick-mic .wand-glow,
-.location-on .stick-location .wand-glow {
+.camera-on .stick-camera .wand-glow {
   animation: stick-glow 2.4s ease-in-out infinite alternate;
 }
 
@@ -1072,7 +1072,7 @@ html, body {
   box-shadow: inset 2px 0 0 #3ddc84;
 }
 
-.privacy-tip[data-kind="location"] {
+.privacy-tip[data-kind="camera"] {
   box-shadow: inset 2px 0 0 #4da3ff;
 }
 
@@ -2757,18 +2757,18 @@ html, body {
     transition: none;
   }
 
-  /* Mic and location sticks: a plain fade, no slide, sway or pulse. */
+  /* Mic and camera sticks: a plain fade, no slide, sway or pulse. */
   .privacy-stick,
   .mic-on .stick-mic,
-  .location-on .stick-location {
+  .camera-on .stick-camera {
     transform: none;
     transition: opacity 250ms ease-out;
   }
 
   .mic-on .stick-mic .stick-sway,
-  .location-on .stick-location .stick-sway,
+  .camera-on .stick-camera .stick-sway,
   .mic-on .stick-mic .wand-glow,
-  .location-on .stick-location .wand-glow {
+  .camera-on .stick-camera .wand-glow {
     animation: none;
   }
 

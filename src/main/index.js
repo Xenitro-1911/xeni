@@ -136,7 +136,7 @@ if (!app.requestSingleInstanceLock()) {
     wallpapers.init(() => (win && !win.isDestroyed() ? win : null), sendWallpapers, sendWallpaperConversion);
     // System glance (system.js): network, CPU and RAM, sampled only while the renderer shows them.
     system.init(sendSystem);
-    // Mic and location indicators (privacy.js): polled only while the renderer shows the mascot.
+    // Mic and camera indicators (privacy.js): polled only while the renderer shows the mascot.
     privacy.init(sendPrivacy);
     // Load the focus helper (koffi + user32) in the background, so the first context menu
     // doesn't pause on it. focusRestore() still loads it on demand if this hasn't run yet.
@@ -1538,9 +1538,9 @@ ipcMain.on('xeni:system-watch', (event, wanted) => {
   system.setWanted(wanted);
 });
 
-// --- Mic and location indicators (F11) ---------------------------------------------------------
+// --- Mic and camera indicators (F11) -----------------------------------------------------------
 // privacy.js polls Windows' consent store while the renderer shows the mascot (it says so: a
-// boolean, nothing else) and sends { mic, location } (app names) on a change.
+// boolean, nothing else) and sends { mic, camera } (app names) on a change.
 
 function sendPrivacy(state) {
   if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:privacy', state);

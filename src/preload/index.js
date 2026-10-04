@@ -132,7 +132,7 @@ contextBridge.exposeInMainWorld('xeni', {
   },
   wallpaperConverted: (id, bytes) =>
     ipcRenderer.send('xeni:wallpapers-converted', String(id), bytes instanceof Uint8Array ? bytes : null),
-  // Mic and location indicators (F11): the apps using them ({ mic, location }: names, sent on a
+  // Mic and camera indicators (F11): the apps using them ({ mic, camera }: names, sent on a
   // change), and whether the renderer shows the mascot (polling runs only then).
   onPrivacy: (callback) => {
     ipcRenderer.on('xeni:privacy', (_event, state) => callback(state));
