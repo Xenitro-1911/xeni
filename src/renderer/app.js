@@ -54,6 +54,7 @@ function setStaticGeometry() {
     '--pi-y': PILL_ISLAND.y,
     '--pi-w': PILL_ISLAND.w,
     '--pi-h': PILL_ISLAND.h,
+    '--pi-end': G.pillIslandEndInset, // from the pill-island's right end to the pill's
     // Gap between the pill-island's circle and media parts: the same as its vertical padding.
     '--ni-gap': PILL_ISLAND.y,
   };
@@ -133,7 +134,8 @@ setStaticGeometry();
 // The collapsed pill's island is split into a circle slot (#ni-circle: the shelf count, timer
 // and pomodoro, run by circle.js) and a media slot (#ni-media, run by media.js through the
 // functions below), whose left and right halves (#ni-media-left, #ni-media-right) take the
-// media gestures. An empty slot is plain black.
+// media gestures. The media slot is also the long island's carousel: the media view and the
+// system line (system.js).
 
 const niMediaContent = document.getElementById('ni-media-content');
 const niMediaPart = document.getElementById('ni-media');

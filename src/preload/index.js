@@ -94,6 +94,13 @@ contextBridge.exposeInMainWorld('xeni', {
   },
   timerCommand: (target, action, seconds) =>
     ipcRenderer.send('xeni:timer-command', String(target), String(action), Number.isInteger(seconds) ? seconds : null),
+  // System glance (F8): a sample every second while sampling ({ net, down, up (bytes/s), cpu (%),
+  // ramUsed, ramTotal (bytes) }), and whether the renderer shows the values (sampling runs only
+  // then).
+  onSystem: (callback) => {
+    ipcRenderer.on('xeni:system', (_event, sample) => callback(sample));
+  },
+  systemWatch: (wanted) => ipcRenderer.send('xeni:system-watch', wanted === true),
   mediaCommand: (name, seconds) =>
     ipcRenderer.send('xeni:media-command', String(name), typeof seconds === 'number' ? seconds : null),
   // The mascot started or finished eating (main restores a window enlarged for it). rect: the

@@ -12,7 +12,7 @@
 //     ring in the circle: the timer's stays lit until it goes (main removes it 10 s after the
 //     last beep, or a click on the circle does at once); a pomodoro phase's pulses three times
 // Loaded after app.js, launcher.js and circle.js, whose globals it uses (registerFeature,
-// FEATURE_COLORS, wakeUp, setCircleItem, showCircleItem, setCircleAlert, circleAlertOf,
+// FEATURE_COLORS, claimIsland2, wakeUp, setCircleItem, showCircleItem, setCircleAlert, circleAlertOf,
 // onCircleClick).
 //
 // No timers here: main's tick drives every update.
@@ -286,7 +286,14 @@ function renderTimerPanel() {
 
 function openTimerView(kind) {
   if (kind === 'pomodoro' && !timersState.pomodoro) window.xeni.timerCommand('pomodoro', 'start');
+  claimIsland2(kind);
   timerView = kind;
+  renderTimerPanel();
+}
+
+// Another feature's view opens in island 2.
+function closeTimerView() {
+  timerView = null;
   renderTimerPanel();
 }
 
@@ -461,10 +468,8 @@ registerFeature({
   color: FEATURE_COLORS.timer,
   detail: () => timerDetail(timersState.timer, 'Set a timer'),
   onOpen: () => openTimerView('timer'),
-  onPanelShown: () => {
-    timerView = null;
-    renderTimerPanel();
-  },
+  closeView: closeTimerView,
+  onPanelShown: closeTimerView,
 });
 console.log('[TEMP-DIAG] timers.js: Timer dot registered'); // TEMP-DIAG
 
@@ -475,6 +480,7 @@ registerFeature({
   color: FEATURE_COLORS.pomodoro,
   detail: () => timerDetail(timersState.pomodoro, '25 min focus, 5 min break'),
   onOpen: () => openTimerView('pomodoro'),
+  closeView: closeTimerView,
 });
 console.log('[TEMP-DIAG] timers.js: Pomodoro dot registered'); // TEMP-DIAG
 

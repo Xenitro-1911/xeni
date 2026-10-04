@@ -6,6 +6,7 @@ const shelf = require('./shelf');
 const media = require('./media');
 const projects = require('./projects');
 const timers = require('./timers');
+const system = require('./system');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -128,6 +129,8 @@ if (!app.requestSingleInstanceLock()) {
     projects.init(() => (win && !win.isDestroyed() ? win : null), sendProjects);
     // Timers (timers.js): the countdown timer and the pomodoro.
     timers.init(sendTimers, sendTimerEnded);
+    // System glance (system.js): network, CPU and RAM, sampled only while the renderer shows them.
+    system.init(sendSystem);
     // Load the focus helper (koffi + user32) in the background, so the first context menu
     // doesn't pause on it. focusRestore() still loads it on demand if this hasn't run yet.
     setTimeout(() => {
@@ -633,12 +636,14 @@ const CURSOR_NEAR_PX = 120;
 const CURSOR_SHAPE_MARGIN = 6;
 const systemPaused = { suspended: false, locked: false };
 
-// The screen locked or the system suspended (or back): the cursor watch rests meanwhile, and the
-// renderer is told (xeni:power) so the media wave and timers stop too.
+// The screen locked or the system suspended (or back): the cursor watch and the system glance's
+// sampling rest meanwhile, and the renderer is told (xeni:power) so the media wave and timers
+// stop too.
 function setSystemPaused(key, value) {
   const before = systemPaused.suspended || systemPaused.locked;
   systemPaused[key] = value;
   const after = systemPaused.suspended || systemPaused.locked;
+  system.setPaused(after);
   if (after !== before && win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
     win.webContents.send('xeni:power', after);
   }
@@ -1327,6 +1332,7 @@ function shutdown() {
   shelf.clearTempDir(); // the shelf starts empty every time
   media.stop().catch(() => {}); // closes its stdin; killed after 1 s if still there
   timers.stop(); // timers end with Xeni
+  system.stop(); // no more sampling
 }
 
 ipcMain.on('xeni:quit', (event) => {
@@ -1382,6 +1388,19 @@ ipcMain.on('xeni:timer-command', (event, target, action, seconds) => {
     return;
   }
   timers.command(target, action);
+});
+
+// --- System glance (F8) ----------------------------------------------------------------------
+// system.js samples while the renderer shows the values (it says so: a boolean, nothing else);
+// samples are plain numbers built by system.js.
+
+function sendSystem(sample) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:system', sample);
+}
+
+ipcMain.on('xeni:system-watch', (event, wanted) => {
+  if (!fromXeni(event) || typeof wanted !== 'boolean') return;
+  system.setWanted(wanted);
 });
 
 function sendProjects(list) {

@@ -3,13 +3,16 @@
 // art itself is never shown). Clicks are gestures on the capsule's two halves
 // (#ni-media-left / #ni-media-right); after one, the text briefly gives way to an icon for the
 // action.
-// Loaded after app.js and launcher.js, whose globals it uses (stage, reducedMotion,
-// setMediaContent, clearMediaContent, svgIcon). The state comes from main, already sanitized
-// (src/main/media.js); commands go back through the preload's whitelist.
+// The slot is also the long island's carousel (system.js): media first, the system line second;
+// media.js tells it when media shows or goes (setLongIslandMedia), and the gestures and the wave
+// apply only while the media view is the one shown.
+// Loaded after app.js, launcher.js and system.js, whose globals it uses (stage, reducedMotion,
+// setMediaContent, clearMediaContent, svgIcon, setLongIslandMedia). The state comes from main,
+// already sanitized (src/main/media.js); commands go back through the preload's whitelist.
 //
 // Resources: the wave animates (compositor-only transforms) only while something is playing,
-// the island is visible in the collapsed notch, reduced motion is off and the screen is neither
-// locked nor the system suspended; otherwise it is a still, thin line. The only timers are the
+// the island is visible in the collapsed notch showing the media view, reduced motion is off and
+// the screen is neither locked nor the system suspended; otherwise it is a still, thin line. The only timers are the
 // single-click delays and the feedback timeout (both stopped while locked or suspended).
 
 const MEDIA_CONFIG = {
@@ -132,6 +135,7 @@ function renderMedia() {
       niMedia.classList.remove('media-on');
       cancelMediaGestures();
       endMediaFeedback();
+      setLongIslandMedia(false);
     }
     updateMediaMotion();
     return;
@@ -143,6 +147,7 @@ function renderMedia() {
     mediaShown = true;
     islandPill.classList.add('media-on');
     niMedia.classList.add('media-on');
+    setLongIslandMedia(true);
   }
   updateMediaMotion();
 }
@@ -154,9 +159,15 @@ window.xeni.onMediaState((state) => {
 
 // --- Wave motion -------------------------------------------------------------------------------
 
-// The island is visible in the collapsed notch (not expanded, not docked, not being moved).
+// The island is visible in the collapsed notch (not expanded, not docked, not being moved),
+// showing the media view (not the system line).
 function mediaIslandVisible() {
-  return stage.classList.contains('mode-notch') && !stage.classList.contains('expanded') && !stage.classList.contains('dragging');
+  return (
+    stage.classList.contains('mode-notch') &&
+    !stage.classList.contains('expanded') &&
+    !stage.classList.contains('dragging') &&
+    !niMedia.classList.contains('show-system')
+  );
 }
 
 function updateMediaMotion() {
@@ -176,8 +187,10 @@ window.xeni.onPower((paused) => {
   updateMediaMotion();
 });
 
-// Stage class changes (expand, collapse, notch/dock, drag) switch the wave on and off.
+// Stage class changes (expand, collapse, notch/dock, drag) and the long island switching views
+// (show-system on the slot) switch the wave on and off.
 new MutationObserver(updateMediaMotion).observe(stage, { attributes: true, attributeFilter: ['class'] });
+new MutationObserver(updateMediaMotion).observe(niMedia, { attributes: true, attributeFilter: ['class'] });
 reducedMotion.addEventListener('change', updateMediaMotion);
 
 // --- Accent colour from the album art ------------------------------------------------------------
@@ -357,7 +370,7 @@ function cancelMediaGestures() {
 }
 
 function onMediaHalfClick(side, event) {
-  if (event.button !== 0 || !mediaShown) return;
+  if (event.button !== 0 || !mediaShown || niMedia.classList.contains('show-system')) return;
   const half = mediaHalves[side];
   const now = performance.now();
   if (half.timer !== null && now - half.lastClickAt <= MEDIA_CONFIG.SINGLE_CLICK_DELAY_MS) {

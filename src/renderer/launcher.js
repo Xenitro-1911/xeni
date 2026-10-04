@@ -18,6 +18,8 @@
 //            dot clicked
 //   onClose  optional () => void: after its layer was left
 //   onPanelShown  optional () => void: the panel just opened (island 1 is back on home)
+//   closeView     optional () => void: its island 2 view must close, because another feature's
+//                 view is opening there (see claimIsland2)
 // Adding one needs nothing else: the home grid lays out whatever is registered.
 
 const FEATURE_COLORS = {
@@ -25,6 +27,7 @@ const FEATURE_COLORS = {
   projects: '#2f8fd6',
   timer: '#2fa35a',
   pomodoro: '#d9483b',
+  system: '#5f8794',
 };
 
 const I1_HOME = 'home';
@@ -129,6 +132,18 @@ function launcherPanelShown() {
   showI1Layer(I1_HOME);
   launcherGrid.schedule();
   for (const entry of features) entry.onPanelShown?.();
+}
+
+// --- Island 2 views ----------------------------------------------------------------------
+// A view opened from a dot (the timer panel, the System view) is shown in island 2, one at a
+// time: a feature opening its view claims island 2, and the feature that had it closes its own.
+
+let island2Owner = null;
+
+function claimIsland2(id) {
+  const previous = island2Owner;
+  island2Owner = id;
+  if (previous && previous !== id) features.find((entry) => entry.id === previous)?.closeView?.();
 }
 
 // --- Preview (island 2) ------------------------------------------------------------------

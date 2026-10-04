@@ -1220,6 +1220,13 @@ html, body {
   display: none;
 }
 
+/* Every dot is its own stacking context (its transform), and later dots paint over earlier ones:
+   a dot showing a badge is lifted above its neighbours so the whole badge paints on top. Only
+   the stacking changes (dots never overlap, so hit areas stay the same); any grid, any zoom. */
+.grid-dot:has(> .feature-badge:not([hidden])) {
+  z-index: 1;
+}
+
 .shelf-preview,
 .feature-preview {
   position: absolute;
@@ -1770,7 +1777,7 @@ html, body {
   display: none;
 }
 
-.island-content:has(> .shelf-preview:not([hidden]), > .feature-preview:not([hidden]), > .projects-preview:not([hidden])) > .timer-panel {
+.island-content:has(> .shelf-preview:not([hidden]), > .feature-preview:not([hidden]), > .projects-preview:not([hidden])) > :is(.timer-panel, .system-panel) {
   opacity: 0;
   pointer-events: none;
 }
@@ -1974,6 +1981,191 @@ html, body {
   color: #3ecf6e;
 }
 
+/* --- System glance (F8, system.js) ---------------------------------------------------------------
+   The long island (the media slot) as a two-item carousel: the media view (#ni-media-content)
+   and the system line (.ni-system), each filling the slot, one slot-height apart; switching
+   slides them (transform only, like the circle carousel). Nothing here can change the slot's
+   size. .show-system: the system line is the one shown. */
+.ni-media > .ni-content,
+.ni-system {
+  transition: transform 250ms ease-out;
+}
+
+/* Media shows, the system line is shown: the gestures are off, and the slot itself takes the
+   wheel (to switch back). */
+.mode-notch:not(.expanded) .ni-media.media-on.show-system {
+  pointer-events: auto;
+}
+
+.mode-notch:not(.expanded) .ni-media.media-on.show-system .ni-media-half {
+  pointer-events: none;
+}
+
+/* Position dots, in the pill's end beyond the long island. */
+.ni-long-dots {
+  left: calc((var(--pi-w) + var(--pi-end) * 0.5) * 1px - 1.5px);
+}
+
+/* The system line: one block, centred in the slot (a little more room on the mascot's side):
+   "↓ 0.7K  ↑ 0.4K | 23% | 61%". Each arrow and its speed are a tight group (3 px apart), 12 px
+   between the two groups, 10 px either side of each separator. Every value has a fixed-width
+   cell with tabular digits (speeds left-aligned next to their arrow), so nothing moves as the
+   numbers change. Speeds silver-blue, CPU amber, RAM coral, dim separators. */
+.ni-system {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px 0 22px;
+  box-sizing: border-box;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sys-line {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  white-space: nowrap;
+  font: 600 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.sys-speed-group {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  color: #a9c7d0;
+}
+
+.sys-speed-group + .sys-speed-group {
+  margin-left: 12px;
+}
+
+.sys-num {
+  display: inline-block;
+}
+
+/* Wide enough for "999.9M", with a little to spare. */
+.sys-speed {
+  width: 6.5ch;
+  text-align: left;
+}
+
+/* Wide enough for "100%". */
+.sys-pct {
+  width: 5ch;
+  text-align: center;
+}
+
+.sys-cpu {
+  color: #f29a4a;
+}
+
+.sys-ram {
+  color: #ee7b86;
+}
+
+.sys-sep {
+  margin: 0 10px;
+  color: rgba(255, 255, 255, 0.25);
+}
+
+/* Island 2: the System view. Download and upload (one group), CPU, RAM: a label and a detail
+   (peak, GB) on top, the value and a 60-second sparkline below. Under the hover previews, like
+   the timer panel. */
+.system-panel {
+  position: absolute;
+  inset: 0;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 9.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 150ms ease-out;
+}
+
+.system-panel[hidden] {
+  display: none;
+}
+
+.sys-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sys-row {
+  --sys-color: #a9c7d0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sys-row-cpu {
+  --sys-color: #f29a4a;
+}
+
+.sys-row-ram {
+  --sys-color: #ee7b86;
+}
+
+.sys-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.sys-label {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.sys-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.sys-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sys-value {
+  flex: none;
+  width: 62px;
+  color: var(--sys-color);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sys-spark {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+}
+
+.spark-line {
+  fill: none;
+  stroke: var(--sys-color);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.spark-area {
+  fill: var(--sys-color);
+  opacity: 0.16;
+}
+
 /* --- Context menu ---------------------------------------------------------------------
    Positioned in window coords by app.js; scales in from the corner (or edge) nearest the
    cursor or circle. */
@@ -2094,6 +2286,12 @@ html, body {
      values jump. */
   .ni-circle-item,
   .picker-track {
+    transition: none;
+  }
+
+  /* System glance: the long island switches views without sliding. */
+  .ni-media > .ni-content,
+  .ni-system {
     transition: none;
   }
 

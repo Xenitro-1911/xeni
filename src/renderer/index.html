@@ -13,6 +13,7 @@
   <script src="shelf.js" defer></script>
   <script src="projects.js" defer></script>
   <script src="timers.js" defer></script>
+  <script src="system.js" defer></script>
   <script src="media.js" defer></script>
 </head>
 <body>
@@ -92,7 +93,8 @@
              expanded islands, each with an empty container that modules mount into. -->
         <!-- The pill-island is split in two: a circle slot (the shelf count, timer and pomodoro;
              circle.js) and a media slot whose left and right halves can be targeted separately
-             (media.js, through setMediaContent in app.js). -->
+             (media.js, through setMediaContent in app.js). The media slot also holds the system
+             line (system.js), the second item of its carousel. -->
         <div class="island island-pill" aria-hidden="true">
           <div class="ni-part ni-circle" id="ni-circle">
             <div class="ni-content" id="ni-circle-content"></div>
