@@ -19,6 +19,7 @@
 
 const FEATURE_COLORS = {
   shelf: '#4a7fd4',
+  projects: '#2f8fd6',
 };
 
 const I1_HOME = 'home';

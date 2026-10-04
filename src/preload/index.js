@@ -66,6 +66,24 @@ contextBridge.exposeInMainWorld('xeni', {
   onPower: (callback) => {
     ipcRenderer.on('xeni:power', (_event, paused) => callback(paused === true));
   },
+  // Projects (F6): the list (folders checked when asked), the folder and IDE dialogs, save,
+  // remove and open. Projects are named by id and new folders by a one-time token; main
+  // validates everything again.
+  projectsList: () => ipcRenderer.invoke('xeni:projects-list'),
+  projectsPickFolder: () => ipcRenderer.invoke('xeni:projects-pick-folder'),
+  projectsPickIde: (type) => ipcRenderer.invoke('xeni:projects-pick-ide', String(type)),
+  projectsSave: (input) =>
+    ipcRenderer.invoke('xeni:projects-save', {
+      id: input && typeof input.id === 'string' ? input.id : null,
+      token: input && typeof input.token === 'string' ? input.token : null,
+      name: input && typeof input.name === 'string' ? input.name : '',
+      ide: input && typeof input.ide === 'string' ? input.ide : '',
+    }),
+  projectsRemove: (id) => ipcRenderer.invoke('xeni:projects-remove', String(id)),
+  projectsOpen: (id) => ipcRenderer.invoke('xeni:projects-open', String(id)),
+  onProjects: (callback) => {
+    ipcRenderer.on('xeni:projects', (_event, list) => callback(list));
+  },
   mediaCommand: (name, seconds) =>
     ipcRenderer.send('xeni:media-command', String(name), typeof seconds === 'number' ? seconds : null),
   // The mascot started or finished eating (main restores a window enlarged for it). rect: the

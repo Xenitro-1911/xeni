@@ -4,6 +4,7 @@ const path = require('path');
 const G = require('../shared/geometry');
 const shelf = require('./shelf');
 const media = require('./media');
+const projects = require('./projects');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -122,6 +123,8 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     // The media helper (media.js): Xeni's only child process.
     media.start(sendMediaState);
+    // Projects (projects.js): the list, the IDE launcher and its dialogs.
+    projects.init(() => (win && !win.isDestroyed() ? win : null), sendProjects);
     // Load the focus helper (koffi + user32) in the background, so the first context menu
     // doesn't pause on it. focusRestore() still loads it on demand if this hasn't run yet.
     setTimeout(() => {
@@ -1338,10 +1341,46 @@ ipcMain.on('xeni:ready', (event) => {
   if (!fromXeni(event)) return;
   show();
   sendMediaState(media.stateForRenderer(true)); // the renderer has just loaded: everything, art too
+  sendProjects(projects.list()); // the project list (folders are checked when the layer opens)
 });
 
 // --- Media (F3) ------------------------------------------------------------------------------
 // media.js runs the helper and keeps one sanitized state; it reaches the renderer only here.
+
+// --- Projects (F6) ---------------------------------------------------------------------------
+// projects.js keeps the list and starts the IDEs; the renderer asks by id or folder token only.
+// Every handler checks the sender and the input's types and lengths; anything else gets null.
+
+function sendProjects(list) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:projects', list);
+}
+
+const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isProjectId = (value) => typeof value === 'string' && value.length === 36 && PROJECT_ID.test(value);
+
+// The projects layer opened: folders checked, then the list.
+ipcMain.handle('xeni:projects-list', (event) => (fromXeni(event) ? projects.refresh() : null));
+
+ipcMain.handle('xeni:projects-pick-folder', (event) => (fromXeni(event) ? projects.pickFolder() : null));
+
+ipcMain.handle('xeni:projects-pick-ide', (event, type) => {
+  if (!fromXeni(event) || typeof type !== 'string' || !projects.IDE_TYPES.includes(type)) return null;
+  return projects.pickIde(type);
+});
+
+// input { id?, token?, name, ide }: only these fields are read.
+ipcMain.handle('xeni:projects-save', (event, input) => {
+  if (!fromXeni(event) || input === null || typeof input !== 'object') return null;
+  const { id, token, name, ide } = input;
+  if (id !== undefined && id !== null && !isProjectId(id)) return null;
+  if (token !== undefined && token !== null && !isProjectId(token)) return null;
+  if (typeof name !== 'string' || name.length > 200 || typeof ide !== 'string' || !projects.IDE_TYPES.includes(ide)) return null;
+  return projects.saveProject({ id: id || null, token: token || null, name, ide });
+});
+
+ipcMain.handle('xeni:projects-remove', (event, id) => (fromXeni(event) && isProjectId(id) ? projects.removeProject(id) : null));
+
+ipcMain.handle('xeni:projects-open', (event, id) => (fromXeni(event) && isProjectId(id) ? projects.openProject(id) : null));
 
 function sendMediaState(state) {
   if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:media-state', state);

@@ -298,7 +298,7 @@ surface.addEventListener('mouseenter', () => {
 // watchdog below. Both go through here, so the same guards apply.
 function onSurfaceLeave() {
   stopFollowing(); // eyes back to centre, locked or not
-  if (!isExpanded() || dragState || locked || menuOpen) return;
+  if (!isExpanded() || dragState || locked || panelHeld()) return;
   scheduleCollapse();
 }
 
@@ -306,12 +306,44 @@ surface.addEventListener('mouseleave', onSurfaceLeave);
 
 // Main saw the cursor away from Xeni for 400 ms (its mouseleave may have been lost): if the
 // panel is still open with no collapse pending or running, handle it as a mouseleave. Not while
-// a text field inside Xeni has focus or the context menu is open.
+// a text field inside Xeni has focus, or the context menu (or anything else holding the panel
+// open) is.
 window.xeni.onCursorOutside(() => {
   if (!isExpanded() || collapseTimer !== null || shapeAnimation?.name === 'collapse') return;
-  if (needsKeyboard(document.activeElement) || menuOpen) return;
+  if (needsKeyboard(document.activeElement) || panelHeld()) return;
   onSurfaceLeave();
 });
+
+// --- Holding the panel open --------------------------------------------------------------
+// While the context menu is open, or something holds the panel (the projects form and its
+// dialogs: holdPanelOpen), mouse-leave and the watchdog don't collapse it. When the last of
+// them is done it collapses unless the cursor is really still over it.
+
+const panelHolds = new Set();
+
+function panelHeld() {
+  return menuOpen || panelHolds.size > 0;
+}
+
+function holdPanelOpen(holder) {
+  panelHolds.add(holder);
+  cancelCollapse();
+}
+
+function releasePanelHold(holder) {
+  if (!panelHolds.delete(holder) || panelHeld()) return;
+  collapseIfCursorAway();
+}
+
+function collapseIfCursorAway() {
+  if (!isExpanded() || locked) return;
+  window.xeni
+    .cursorOverPanel()
+    .then((over) => {
+      if (!over && isExpanded() && !locked && !panelHeld()) scheduleCollapse();
+    })
+    .catch(() => {}); // no answer if Xeni quits first (Quit from the menu)
+}
 
 // will-change only while a shape animation runs, so nothing holds a layer at rest.
 const SHAPE_ANIM_MS = 700; // longer than the longest shape animation, with margin
@@ -991,15 +1023,8 @@ function closeMenu() {
   reportUiState();
   if (layout.menuSpace) window.xeni.menuClosed();
   // The panel ignored mouse-leave while the menu was open: collapse now unless the cursor is
-  // really still over it.
-  if (isExpanded() && !locked) {
-    window.xeni
-      .cursorOverPanel()
-      .then((over) => {
-        if (!over && isExpanded() && !locked && !menuOpen) scheduleCollapse();
-      })
-      .catch(() => {}); // no answer if Xeni quits first (Quit from the menu)
-  }
+  // really still over it (or something else still holds the panel open).
+  if (!panelHeld()) collapseIfCursorAway();
 }
 
 document.addEventListener('keydown', (event) => {

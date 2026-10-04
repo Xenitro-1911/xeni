@@ -1266,6 +1266,333 @@ html, body {
   overflow: hidden;
 }
 
+/* --- Projects (F6, projects.js): the "projects" layer of island 1 ---------------------------
+   The grid view (the shared dot grid: project dots, then a "+" dot) and the form view replace
+   each other with a fade. The launcher's back button is top-left, the pencil (edit mode)
+   top-right; both stay clear of the centred dots at zoom 1. */
+.projects-content {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.projects-grid-view {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transition: opacity 180ms ease-out, visibility 0s;
+}
+
+.projects-content.form-open .projects-grid-view {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 180ms ease-out, visibility 0s linear 180ms;
+}
+
+.projects-pencil {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.projects-pencil:hover,
+.projects-pencil.active {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.projects-pencil svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+
+/* The form has its own back arrow: the launcher's back button and the pencil step aside. */
+.projects-content.form-open .projects-pencil,
+.i1-layer[data-layer="projects"]:has(.projects-content.form-open) .i1-back {
+  display: none;
+}
+
+/* A project dot: the shelf dot's look, the name's first letter in white or dark text. */
+.project-dot {
+  overflow: visible;
+  color: var(--dot-text, #fff);
+  font: 700 13px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+  letter-spacing: 0;
+}
+
+.project-initial {
+  pointer-events: none;
+}
+
+/* Folder not found: greyed, with a small amber mark. */
+.project-dot.missing {
+  background: #3d4248;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.project-dot.missing::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e0a030;
+  box-shadow: 0 0 0 1.5px #161616;
+}
+
+/* Clicked: a ring pulses out once (transform and opacity only). */
+.project-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--dot-color, #fff);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.project-dot.pulse::after {
+  animation: project-pulse 160ms ease-out;
+}
+
+@keyframes project-pulse {
+  from { transform: scale(1); opacity: 0.9; }
+  to { transform: scale(1.4); opacity: 0; }
+}
+
+/* Edit mode: every project dot shows a ring (clicking one edits it). */
+.projects-content.editing .project-dot {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.6);
+}
+
+/* The "+" dot: a dashed outline and a plus. */
+.project-add {
+  box-sizing: border-box;
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.project-add svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+/* Island 2: a project's details, the "+" hint, and the messages. */
+.projects-preview {
+  position: absolute;
+  inset: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+}
+
+.projects-preview[hidden] {
+  display: none;
+}
+
+.projects-preview-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.projects-preview-detail {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.projects-preview-path {
+  color: rgba(255, 255, 255, 0.55);
+  overflow-wrap: anywhere;
+}
+
+/* The form (add / edit): compact, to fit the island in every orientation; it scrolls if not. */
+.projects-form {
+  position: absolute;
+  inset: 0;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  opacity: 0;
+  visibility: hidden;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+  transition: opacity 180ms ease-out, visibility 0s linear 180ms;
+}
+
+.projects-form.open {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 180ms ease-out, visibility 0s;
+}
+
+.projects-form-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+}
+
+.projects-form-back {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.projects-form-back:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.projects-form-back svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+
+.projects-form-title {
+  font-weight: 600;
+}
+
+.projects-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.projects-folder-row .projects-button {
+  flex: none;
+}
+
+.projects-form-path {
+  flex: 1;
+  min-width: 0;
+  color: rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.projects-input,
+.projects-button {
+  height: 22px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.92);
+  font: inherit;
+}
+
+.projects-input {
+  width: 100%;
+  padding: 0 6px;
+  outline: none;
+}
+
+.projects-input:focus {
+  border-color: rgba(120, 170, 240, 0.8);
+}
+
+.projects-button {
+  padding: 0 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.projects-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.projects-button:disabled {
+  opacity: 0.4;
+}
+
+.projects-button.primary {
+  background: #2f6fc2;
+  border-color: #2f6fc2;
+  color: #fff;
+}
+
+.projects-button.primary:hover:not(:disabled) {
+  background: #3a7fd6;
+}
+
+.projects-button.danger {
+  margin-left: auto;
+  color: #f0a0a0;
+}
+
+.projects-button[hidden] {
+  display: none;
+}
+
+.projects-ides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.projects-chip {
+  height: 20px;
+  padding: 0 7px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.75);
+  white-space: nowrap;
+}
+
+.projects-chip:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.projects-chip.selected {
+  background: #2f6fc2;
+  border-color: #2f6fc2;
+  color: #fff;
+}
+
+.projects-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.projects-form-error {
+  min-height: 13px;
+  color: #f0b070;
+}
+
 /* --- Context menu ---------------------------------------------------------------------
    Positioned in window coords by app.js; scales in from the corner (or edge) nearest the
    cursor or circle. */
@@ -1375,6 +1702,11 @@ html, body {
   .i1-layer[data-layer="home"]:not(.active),
   .i1-layer:not([data-layer="home"]):not(.active) {
     transform: none;
+  }
+
+  /* Projects: no pulse on a clicked dot (its grid and form views only fade anyway). */
+  .project-dot.pulse::after {
+    animation: none;
   }
 
   .eat-big .mascot {
