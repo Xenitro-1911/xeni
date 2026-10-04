@@ -3,9 +3,9 @@
 // in the notch island's circle slot, the mascot's mouth and tummy, the dots grid in its island
 // 1 layer (the shared dot grid, dotgrid.js), the hover preview in island 2, and dragging items
 // back out. It registers itself with the launcher (launcher.js).
-// Loaded after app.js, dotgrid.js and launcher.js, whose globals it uses (stage, surface,
-// hitArea, mascot, isExpanded, isCircle, setCircleContent, reportUiState, reducedMotion, px,
-// layout, createDotGrid, registerFeature, openFeature, refreshFeatureBadges, FEATURE_COLORS).
+// Loaded after app.js, dotgrid.js, launcher.js and circle.js, whose globals it uses (stage,
+// surface, hitArea, mascot, isExpanded, isCircle, setCircleItem, reportUiState, reducedMotion,
+// px, layout, createDotGrid, registerFeature, openFeature, refreshFeatureBadges, FEATURE_COLORS).
 
 // Dot colours by kind and file type. Placeholder colours: change them here.
 const SHELF_COLORS = {
@@ -106,10 +106,16 @@ window.xeni.onShelf((items) => {
 
 let shelfCountPending = false;
 
-// The count in the NI circle slot and the mascot's tint.
+// The count in the NI circle slot (one of circle.js's items: a higher count counts as a new
+// start, so it is shown) and the mascot's tint.
+let shelfCircleCount = 0;
+let shelfCircleSince = 0;
+
 function showShelfCount() {
   const count = shelfItems.length;
-  setCircleContent(count ? (count > 99 ? '99+' : String(count)) : null);
+  if (count > shelfCircleCount) shelfCircleSince = Date.now();
+  shelfCircleCount = count;
+  setCircleItem('shelf', count ? (count > 99 ? '99+' : String(count)) : null, shelfCircleSince);
   mascot.classList.toggle('tummy-full', count > 0);
   refreshFeatureBadges(); // the launcher's shelf dot shows the same count
 }

@@ -1593,6 +1593,387 @@ html, body {
   color: #f0b070;
 }
 
+/* --- Notch circle carousel (circle.js) ---------------------------------------------------------
+   The shelf count, the timer and the pomodoro, one at a time inside the fixed circle: each item
+   fills the circle and sits one circle-height above or below the shown one; switching slides
+   them (transform only). Nothing here can change the circle's size. */
+.ni-circle-item {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 250ms ease-out;
+}
+
+.ni-circle-item.instant {
+  transition: none;
+}
+
+/* Clickable (dismiss an alert) and scrollable (cycle) only in the collapsed notch, while it holds
+   something; the pill-island is lifted above the hit area, as for the media slot. */
+.mode-notch:not(.expanded) .island-pill.circle-on {
+  z-index: 1;
+}
+
+.mode-notch:not(.expanded) .ni-circle.circle-on {
+  pointer-events: auto;
+}
+
+/* Position dots, in the gap between the circle and the media part. */
+.ni-dots {
+  position: absolute;
+  left: calc(var(--pi-h) * 1px + var(--ni-gap) * 0.5px - 1.5px);
+  top: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.ni-dots[hidden] {
+  display: none;
+}
+
+.ni-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.ni-dot.current {
+  background: rgba(255, 255, 255, 0.92);
+}
+
+/* A timer or pomodoro in the circle: the time over a thin ring (green / red); a small cue dot for
+   the pomodoro's phase (red: focus, teal: break). Paused: the ring is dimmed. */
+.ni-timer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ni-timer-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transition: opacity 200ms ease-out;
+}
+
+.ni-timer-ring .ring-track {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+.ni-timer-timer .ring-arc {
+  stroke: #3ecf6e;
+}
+
+/* The pomodoro: red while focusing, green on a break (the change fades: colour only). */
+.ni-timer-pomodoro .ring-arc {
+  stroke: #ff5a4f;
+  transition: stroke 300ms ease;
+}
+
+.ni-timer-pomodoro.break .ring-arc {
+  stroke: #3ecf6e;
+}
+
+.ni-timer.paused .ni-timer-ring {
+  opacity: 0.35;
+}
+
+.ni-timer-text {
+  position: relative;
+  color: rgba(255, 255, 255, 0.95);
+  font: 600 8.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ni-timer-cue {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin-left: -1.5px;
+  border-radius: 50%;
+  display: none;
+}
+
+.ni-timer-pomodoro .ni-timer-cue {
+  display: block;
+  background: #ff5a4f;
+  transition: background-color 300ms ease;
+}
+
+.ni-timer-pomodoro.break .ni-timer-cue {
+  background: #3ecf6e;
+}
+
+/* An item's content in its slide. */
+.ni-circle-item-content {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* An ending: the item's own ring, inside its slide (so clipped to the circle and sliding with
+   it), pulses (opacity only): three times for a pomodoro phase, then gone; for an ended timer it
+   then stays lit until the timer goes. */
+.ni-alert-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ni-circle-item.alert-pulse .ni-alert-ring {
+  animation: ni-alert 900ms ease-in-out 3;
+}
+
+.ni-circle-item.alert-hold .ni-alert-ring {
+  animation: ni-alert 900ms ease-in-out 4;
+  opacity: 0.75;
+}
+
+@keyframes ni-alert {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
+
+/* --- Timers in island 2 (timers.js): the picker and the running views ---------------------------
+   Under the hover previews: while one of them shows, the timer panel steps aside. */
+.timer-panel {
+  position: absolute;
+  inset: 0;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  transition: opacity 150ms ease-out;
+}
+
+.timer-panel[hidden] {
+  display: none;
+}
+
+.island-content:has(> .shelf-preview:not([hidden]), > .feature-preview:not([hidden]), > .projects-preview:not([hidden])) > .timer-panel {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.timer-picker,
+.timer-run {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  width: 100%;
+}
+
+.timer-panel[data-view="picker"] .timer-picker,
+.timer-panel[data-view="run-timer"] .timer-run-timer,
+.timer-panel[data-view="run-pomodoro"] .timer-run-pomodoro {
+  display: flex;
+}
+
+/* Picker: three columns of three rows, the middle one selected; values slide into place. */
+.picker-columns {
+  position: relative;
+  display: flex;
+  gap: 4px;
+}
+
+.picker-columns::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.picker-column {
+  position: relative;
+  width: 34px;
+  height: 66px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent);
+}
+
+.picker-track {
+  transition: transform 160ms ease-out;
+}
+
+.picker-value {
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.45);
+  font: 600 15px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.picker-value.selected {
+  color: #fff;
+}
+
+.picker-unit {
+  position: absolute;
+  right: 0;
+  top: 22px;
+  line-height: 22px;
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 9px;
+  pointer-events: none;
+}
+
+.picker-side,
+.run-side {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.picker-presets,
+.run-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.timer-button {
+  height: 22px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.92);
+  font: inherit;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.timer-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.timer-button:disabled {
+  opacity: 0.4;
+}
+
+.timer-button.primary {
+  background: #2c9a52;
+  border-color: #2c9a52;
+  color: #fff;
+}
+
+.timer-button.primary:hover:not(:disabled) {
+  background: #35b060;
+}
+
+/* Running view: a ring with the time left in it, the label and the buttons beside it. */
+.run-dial {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  flex: none;
+}
+
+.run-ring {
+  width: 100%;
+  height: 100%;
+  transition: opacity 200ms ease-out;
+}
+
+.run-ring .ring-track {
+  stroke: rgba(255, 255, 255, 0.1);
+}
+
+.timer-run-timer .run-ring .ring-arc {
+  stroke: #3ecf6e;
+}
+
+/* The pomodoro: red while focusing, green on a break (the change fades: colour only). */
+.timer-run-pomodoro .run-ring .ring-arc {
+  stroke: #ff5a4f;
+  transition: stroke 300ms ease;
+}
+
+.timer-run-pomodoro.break .run-ring .ring-arc {
+  stroke: #3ecf6e;
+}
+
+.timer-run.paused .run-ring {
+  opacity: 0.35;
+}
+
+.run-time {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font: 600 17px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.run-label {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* The pomodoro's phase label and its cue dot: red while focusing, green on a break. */
+.timer-run-pomodoro .run-label {
+  color: #ff8a82;
+  transition: color 300ms ease;
+}
+
+.timer-run-pomodoro.break .run-label {
+  color: #6fdc93;
+}
+
+.timer-run-pomodoro .run-label::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #ff5a4f;
+  vertical-align: 1px;
+  transition: background-color 300ms ease;
+}
+
+.timer-run-pomodoro.break .run-label::before {
+  background: #3ecf6e;
+}
+
+.timer-run.ended .run-time {
+  color: #3ecf6e;
+}
+
 /* --- Context menu ---------------------------------------------------------------------
    Positioned in window coords by app.js; scales in from the corner (or edge) nearest the
    cursor or circle. */
@@ -1707,6 +2088,26 @@ html, body {
   /* Projects: no pulse on a clicked dot (its grid and form views only fade anyway). */
   .project-dot.pulse::after {
     animation: none;
+  }
+
+  /* Timers: the circle switches without sliding, the alert ring just lights up, the picker
+     values jump. */
+  .ni-circle-item,
+  .picker-track {
+    transition: none;
+  }
+
+  .ni-circle-item.alert-pulse .ni-alert-ring,
+  .ni-circle-item.alert-hold .ni-alert-ring {
+    animation: none;
+  }
+
+  .ni-timer-pomodoro .ring-arc,
+  .ni-timer-pomodoro .ni-timer-cue,
+  .timer-run-pomodoro .run-ring .ring-arc,
+  .timer-run-pomodoro .run-label,
+  .timer-run-pomodoro .run-label::before {
+    transition: none;
   }
 
   .eat-big .mascot {

@@ -84,6 +84,16 @@ contextBridge.exposeInMainWorld('xeni', {
   onProjects: (callback) => {
     ipcRenderer.on('xeni:projects', (_event, list) => callback(list));
   },
+  // Timers (F7): the timer and pomodoro state (pushed every second while one runs), their
+  // endings, and commands (target 'timer' | 'pomodoro'; seconds only to start the timer).
+  onTimers: (callback) => {
+    ipcRenderer.on('xeni:timers', (_event, state) => callback(state));
+  },
+  onTimerEnded: (callback) => {
+    ipcRenderer.on('xeni:timer-ended', (_event, event) => callback(event));
+  },
+  timerCommand: (target, action, seconds) =>
+    ipcRenderer.send('xeni:timer-command', String(target), String(action), Number.isInteger(seconds) ? seconds : null),
   mediaCommand: (name, seconds) =>
     ipcRenderer.send('xeni:media-command', String(name), typeof seconds === 'number' ? seconds : null),
   // The mascot started or finished eating (main restores a window enlarged for it). rect: the

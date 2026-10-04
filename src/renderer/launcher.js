@@ -12,14 +12,19 @@
 //   color    the dot's accent colour, from FEATURE_COLORS
 //   badge    optional () => number | null: a small count on the dot (hidden for 0 or null)
 //   detail   optional () => string: the preview's second line
-//   content  the element shown in the feature's layer
-//   onOpen   optional (reason) => void: after its layer was opened ('click' or 'drop')
+//   content  optional: the element shown in the feature's layer; without it the feature has no
+//            layer of its own (clicking its dot only calls onOpen, e.g. to show a view in island 2)
+//   onOpen   optional (reason) => void: after its layer was opened ('click' or 'drop'), or its
+//            dot clicked
 //   onClose  optional () => void: after its layer was left
+//   onPanelShown  optional () => void: the panel just opened (island 1 is back on home)
 // Adding one needs nothing else: the home grid lays out whatever is registered.
 
 const FEATURE_COLORS = {
   shelf: '#4a7fd4',
   projects: '#2f8fd6',
+  timer: '#2fa35a',
+  pomodoro: '#d9483b',
 };
 
 const I1_HOME = 'home';
@@ -59,13 +64,15 @@ function svgIcon(markup) {
 
 function registerFeature(entry) {
   features.push(entry);
-  const back = document.createElement('div');
-  back.className = 'i1-back';
-  back.setAttribute('role', 'button');
-  back.setAttribute('aria-label', 'Back');
-  back.append(svgIcon(BACK_ICON));
-  back.addEventListener('click', () => showI1Layer(I1_HOME));
-  makeI1Layer(entry.id).append(entry.content, back);
+  if (entry.content) {
+    const back = document.createElement('div');
+    back.className = 'i1-back';
+    back.setAttribute('role', 'button');
+    back.setAttribute('aria-label', 'Back');
+    back.append(svgIcon(BACK_ICON));
+    back.addEventListener('click', () => showI1Layer(I1_HOME));
+    makeI1Layer(entry.id).append(entry.content, back);
+  }
   entry.dot = makeFeatureDot(entry);
   launcherGrid.setDots(features.map((feature) => feature.dot));
   refreshFeatureBadges();
@@ -113,7 +120,7 @@ function showI1Layer(to) {
 function openFeature(id, reason) {
   const entry = features.find((feature) => feature.id === id);
   if (!entry) return;
-  showI1Layer(id);
+  if (entry.content) showI1Layer(id);
   entry.onOpen?.(reason);
 }
 
@@ -121,6 +128,7 @@ function openFeature(id, reason) {
 function launcherPanelShown() {
   showI1Layer(I1_HOME);
   launcherGrid.schedule();
+  for (const entry of features) entry.onPanelShown?.();
 }
 
 // --- Preview (island 2) ------------------------------------------------------------------

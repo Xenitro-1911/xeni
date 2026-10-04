@@ -9,8 +9,10 @@
   <script src="app.js" defer></script>
   <script src="dotgrid.js" defer></script>
   <script src="launcher.js" defer></script>
+  <script src="circle.js" defer></script>
   <script src="shelf.js" defer></script>
   <script src="projects.js" defer></script>
+  <script src="timers.js" defer></script>
   <script src="media.js" defer></script>
 </head>
 <body>
@@ -88,10 +90,9 @@
         </div>
         <!-- Islands: module slots. The pill-island is the collapsed form; slots 1 and 2 are the
              expanded islands, each with an empty container that modules mount into. -->
-        <!-- The pill-island is split in two: a circle slot (small status, e.g. the shelf item
-             count) and a media slot whose left and right halves can be targeted separately.
-             Content goes into the *-content containers (see setCircleContent and
-             setMediaContent in app.js). -->
+        <!-- The pill-island is split in two: a circle slot (the shelf count, timer and pomodoro;
+             circle.js) and a media slot whose left and right halves can be targeted separately
+             (media.js, through setMediaContent in app.js). -->
         <div class="island island-pill" aria-hidden="true">
           <div class="ni-part ni-circle" id="ni-circle">
             <div class="ni-content" id="ni-circle-content"></div>

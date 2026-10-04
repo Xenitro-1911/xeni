@@ -1,3 +1,14 @@
+// TEMP-DIAG: uncaught errors and unhandled rejections from any of the page's scripts, logged to
+// the console, which main prints in the terminal (console-message). Registered first, in the
+// first script.
+window.addEventListener('error', (event) => {
+  console.error(`[TEMP-DIAG] uncaught error: ${event.message} (${String(event.filename || '').split('/').pop()}:${event.lineno})`);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason && event.reason.message ? event.reason.message : String(event.reason);
+  console.error(`[TEMP-DIAG] unhandled rejection: ${reason}`);
+});
+
 const G = window.XENI_GEOMETRY;
 
 const COLLAPSE_DELAY_MS = 300;
@@ -119,14 +130,14 @@ function setGeometry(next) {
 setStaticGeometry();
 
 // --- Notch island slots --------------------------------------------------------------------
-// The collapsed pill's island is split into a circle slot (#ni-circle: shelf item count and
-// similar small status) and a media slot (#ni-media), whose left and right halves
-// (#ni-media-left, #ni-media-right) are separate elements for future click handling. Later
-// features fill a slot with these; an empty slot is plain black.
+// The collapsed pill's island is split into a circle slot (#ni-circle: the shelf count, timer
+// and pomodoro, run by circle.js) and a media slot (#ni-media, run by media.js through the
+// functions below), whose left and right halves (#ni-media-left, #ni-media-right) take the
+// media gestures. An empty slot is plain black.
 
-const niCircleContent = document.getElementById('ni-circle-content');
 const niMediaContent = document.getElementById('ni-media-content');
 const niMediaPart = document.getElementById('ni-media');
+const niCirclePart = document.getElementById('ni-circle');
 
 // content: a DOM node, a string (shown as text, never parsed as HTML), or null to clear.
 function setSlotContent(container, content) {
@@ -135,10 +146,6 @@ function setSlotContent(container, content) {
   } else {
     container.replaceChildren(typeof content === 'string' ? document.createTextNode(content) : content);
   }
-}
-
-function setCircleContent(content) {
-  setSlotContent(niCircleContent, content);
 }
 
 function setMediaContent(content) {
@@ -714,8 +721,8 @@ function settleDone() {
 }
 
 function clearHoverSuppression(event) {
-  // The media slot's controls sit above the hit area but are still part of the pill.
-  if (hitArea.contains(event.target) || niMediaPart.contains(event.target)) return;
+  // The media slot's and the circle's controls sit above the hit area but are part of the pill.
+  if (hitArea.contains(event.target) || niMediaPart.contains(event.target) || niCirclePart.contains(event.target)) return;
   suppressHover = false;
   document.removeEventListener('mousemove', clearHoverSuppression);
 }

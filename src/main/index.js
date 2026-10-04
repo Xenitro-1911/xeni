@@ -5,6 +5,7 @@ const G = require('../shared/geometry');
 const shelf = require('./shelf');
 const media = require('./media');
 const projects = require('./projects');
+const timers = require('./timers');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -125,6 +126,8 @@ if (!app.requestSingleInstanceLock()) {
     media.start(sendMediaState);
     // Projects (projects.js): the list, the IDE launcher and its dialogs.
     projects.init(() => (win && !win.isDestroyed() ? win : null), sendProjects);
+    // Timers (timers.js): the countdown timer and the pomodoro.
+    timers.init(sendTimers, sendTimerEnded);
     // Load the focus helper (koffi + user32) in the background, so the first context menu
     // doesn't pause on it. focusRestore() still loads it on demand if this hasn't run yet.
     setTimeout(() => {
@@ -143,6 +146,9 @@ if (!app.requestSingleInstanceLock()) {
     // Displays may have changed while asleep or locked.
     powerMonitor.on('resume', reflow);
     powerMonitor.on('unlock-screen', reflow);
+    // Timers are end timestamps: after sleep or unlock, show where they are now.
+    powerMonitor.on('resume', () => timers.checkNow());
+    powerMonitor.on('unlock-screen', () => timers.checkNow());
     // The cursor watch rests while the system sleeps or the screen is locked.
     powerMonitor.on('suspend', () => setSystemPaused('suspended', true));
     powerMonitor.on('resume', () => setSystemPaused('suspended', false));
@@ -1320,6 +1326,7 @@ function shutdown() {
   shelfDragOutId = null;
   shelf.clearTempDir(); // the shelf starts empty every time
   media.stop().catch(() => {}); // closes its stdin; killed after 1 s if still there
+  timers.stop(); // timers end with Xeni
 }
 
 ipcMain.on('xeni:quit', (event) => {
@@ -1342,6 +1349,7 @@ ipcMain.on('xeni:ready', (event) => {
   show();
   sendMediaState(media.stateForRenderer(true)); // the renderer has just loaded: everything, art too
   sendProjects(projects.list()); // the project list (folders are checked when the layer opens)
+  sendTimers(timers.state());
 });
 
 // --- Media (F3) ------------------------------------------------------------------------------
@@ -1350,6 +1358,31 @@ ipcMain.on('xeni:ready', (event) => {
 // --- Projects (F6) ---------------------------------------------------------------------------
 // projects.js keeps the list and starts the IDEs; the renderer asks by id or folder token only.
 // Every handler checks the sender and the input's types and lengths; anything else gets null.
+
+// --- Timers (F7) -----------------------------------------------------------------------------
+// timers.js keeps the timer and the pomodoro; the renderer shows them and sends commands.
+
+function sendTimers(state) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:timers', state);
+}
+
+function sendTimerEnded(event) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:timer-ended', event);
+}
+
+const TIMER_TARGETS = new Set(['timer', 'pomodoro']);
+const TIMER_ACTIONS = new Set(['start', 'pause', 'resume', 'stop', 'restart', 'dismiss']);
+
+// target, action from fixed sets; seconds only to start the timer, a whole number in range.
+ipcMain.on('xeni:timer-command', (event, target, action, seconds) => {
+  if (!fromXeni(event) || !TIMER_TARGETS.has(target) || !TIMER_ACTIONS.has(action)) return;
+  if (target === 'timer' && action === 'start') {
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > timers.TIMER_MAX_SECONDS) return;
+    timers.command('timer', 'start', seconds);
+    return;
+  }
+  timers.command(target, action);
+});
 
 function sendProjects(list) {
   if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:projects', list);
@@ -1431,6 +1464,15 @@ function createWindow() {
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+  // TEMP-DIAG: the page's console messages (and its uncaught errors, which Chromium logs there)
+  // and a crashed renderer, printed in this terminal. File names only, no paths.
+  win.webContents.on('console-message', (event) => {
+    const where = String(event.sourceId || '').split(/[\\/]/).pop();
+    console.log(`[TEMP-DIAG] page ${event.level}: ${event.message}${where ? ` (${where}:${event.lineNumber})` : ''}`);
+  });
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.log(`[TEMP-DIAG] renderer gone: ${details.reason} (exit code ${details.exitCode})`);
+  });
   // Reload and DevTools shortcuts never reach the page (while Xeni has the keyboard).
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
