@@ -24,8 +24,9 @@
 //   contents   app.asar holds only Xeni's sources, package.json and koffi's runtime files: no
 //              source maps, tests, .env, docs, tools, headers or the build-time icon
 //   install    (Program Files only) a standard user can't write the install folder, the
-//              uninstaller is registered for the machine (HKLM), not the user, and there is a
-//              Start menu shortcut but no desktop shortcut
+//              uninstaller is registered for the machine (HKLM), not the user, there is a
+//              Start menu shortcut but no desktop shortcut, and this user's "Xeni" startup entry
+//              (if any) starts this install's Xeni.exe
 //
 // Tamper tests (--tamper): each works on its own copy of the folder in %TEMP% (so nothing in
 // Program Files is touched and no admin rights are needed), starts the copy's Xeni.exe, and
@@ -232,6 +233,17 @@ function installChecks() {
   report(!desktops.some((dir) => fs.existsSync(path.join(dir, 'Xeni.lnk'))), 'no desktop shortcut');
   const startMenu = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Xeni.lnk');
   report(fs.existsSync(startMenu), 'Start menu shortcut for all users');
+  // Start with Windows (read only): if this user has the "Xeni" Run value, it starts this
+  // install's Xeni.exe, quoted, with no arguments (what src/main/startup.js writes and reads).
+  let run = '';
+  try {
+    run = childProcess.execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'Xeni'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    // No such value: Start with Windows is off for this user.
+  }
+  const value = /^\s*Xeni\s+REG_SZ\s+(.*?)\s*$/m.exec(run);
+  if (value) report(value[1] === `"${exe}"`, 'Start with Windows entry "Xeni" starts this install, no arguments', value[1]);
+  else note('Start with Windows is off for this user (no "Xeni" Run value)');
 }
 
 // --- Tamper tests ----------------------------------------------------------------------------------
