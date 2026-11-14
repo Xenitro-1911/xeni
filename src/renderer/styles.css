@@ -2569,15 +2569,20 @@ html, body {
   pointer-events: none;
 }
 
+/* 90/10: the name field, a small gap, then the "add more" button near the island's right end. */
 .ni-zip {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 9fr) minmax(0, 1fr);
+  column-gap: 6px;
   align-items: center;
-  padding: 0 18px;
+  padding: 0 5px 0 18px;
   box-sizing: border-box;
 }
 
 .zip-input {
   width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis; /* the placeholder with its count, if it ever doesn't fit */
   margin: 0;
   padding: 0;
   border: 0;
@@ -2598,6 +2603,117 @@ html, body {
 /* Windows didn't give Xeni the keyboard: the field says "Click to type". */
 .ni-zip.needs-click .zip-input::placeholder {
   color: rgba(255, 255, 255, 0.7);
+}
+
+/* "Add more": liquid glass. A translucent light fill over a backdrop blur (this button's area
+   only), a thin light border with a brighter top edge, a soft inner highlight and a small shadow.
+   Hover: a light layer fades in (::before), a faint silver-blue glow, and one specular sweep
+   (::after, a transform). Press: a small scale-down that springs back. Nothing animates at rest.
+   .waiting (on the prompt): pressed, waiting for drops; the border and plus turn silver-blue. */
+.zip-more {
+  position: relative;
+  justify-self: end;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 22px;
+  max-width: 30px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid rgba(214, 230, 238, 0.2);
+  border-top-color: rgba(255, 255, 255, 0.42);
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(169, 199, 208, 0.07) 55%, rgba(255, 255, 255, 0.04) 100%);
+  -webkit-backdrop-filter: blur(6px) saturate(140%);
+  backdrop-filter: blur(6px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.22),
+    0 1px 3px rgba(0, 0, 0, 0.35);
+  color: rgba(226, 236, 241, 0.88);
+  overflow: clip;
+  overflow-clip-margin: 0;
+  outline: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    transform 240ms var(--spring),
+    border-color 180ms ease-out,
+    box-shadow 180ms ease-out,
+    color 180ms ease-out,
+    opacity 120ms ease-out;
+}
+
+.zip-more svg {
+  position: relative;
+  z-index: 1;
+  display: block;
+  shape-rendering: geometricPrecision;
+}
+
+.zip-more::before,
+.zip-more::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.zip-more::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03));
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.zip-more::after {
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.32) 50%, transparent 70%);
+  transform: translateX(-110%);
+}
+
+.zip-more:hover {
+  border-color: rgba(214, 230, 238, 0.32);
+  border-top-color: rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.22),
+    0 1px 3px rgba(0, 0, 0, 0.35),
+    0 0 7px rgba(169, 199, 208, 0.3);
+  color: #fff;
+}
+
+.zip-more:hover::before {
+  opacity: 1;
+}
+
+.zip-more:hover::after {
+  transform: translateX(110%);
+  transition: transform 250ms ease-out;
+}
+
+.zip-more:active {
+  transform: scale(0.88);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+
+.ni-zip.waiting .zip-more {
+  border-color: rgba(169, 199, 208, 0.5);
+  border-top-color: rgba(214, 234, 240, 0.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.22),
+    0 1px 3px rgba(0, 0, 0, 0.35),
+    0 0 6px rgba(169, 199, 208, 0.28);
+  color: #a9c7d0;
+}
+
+/* Enter on a zip still being written: only the working state shows. */
+.ni-zip.working .zip-more {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Enter on a zip still being written: "Zipping… 42%" over a thin bar (scaleX only). */
@@ -2703,6 +2819,15 @@ html, body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* The zip prompt's "add more": no sweep, no press scale (the hover light and glow stay). */
+  .zip-more::after {
+    display: none;
+  }
+
+  .zip-more:active {
+    transform: none;
+  }
+
   /* Shapes swap with a plain cross-fade; no travel, spring, lift or squash. */
   .notch-piece,
   .mode-notch.expanded .notch-piece,

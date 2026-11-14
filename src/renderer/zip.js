@@ -16,20 +16,35 @@
 //      covered, and a docked Xeni goes back to its dock. A failure meanwhile (disk full, ...)
 //      closes it with a shake
 // While it runs (from the drop until it is done) the panel doesn't open, Xeni can't be moved,
-// further drops are refused with a shake, and the wheel over the long island does nothing. It
-// stays until Enter or Esc, whatever else is clicked; clicking the island focuses the field.
+// further drops are refused with a shake (except while it waits for more, below), and the wheel
+// over the long island does nothing. It stays until Enter or Esc, whatever else is clicked;
+// clicking the field focuses it.
+//
+// "Add more" (the glass + button, the prompt's right 10%): the prompt stays up with what was
+// typed, the keyboard goes back (as on a close), and the flow waits ('waiting') for more drops.
+// The pending list (flow.paths) is every dropped path once (flow.keys: case- and slash-folded,
+// so the same file or folder dropped twice counts once), at most ZIP_MAX_PENDING. A drop while
+// waiting adds its new paths ('adding'): main's job is cancelled and started again on the whole
+// list (startZipJob; a round number drops answers from an earlier round), so the 4 GB check,
+// the folders and everything else are main's as for one drop, and a refusal closes it all with
+// the same shake. Once the mascot has eaten, the field takes the keyboard again ('prompt'), the
+// typed name kept. Clicking the field while waiting goes back to typing. Enter zips the whole
+// list; Esc drops it all. The placeholder shows the count ("Zip name (3 items)").
 //
 // The safety net: zipSafetyCheck, run every ZIP_SAFETY_TICK_MS while anything of a flow is set,
 // and at the start of every hover, every drop and every prompt show or hide. It resets (one path,
 // zipResetAll, which nothing can skip) when the guard is set with no flow, when a flow hasn't
-// reached its prompt ZIP_OPEN_LIMIT_MS after the drop, when the prompt it should show isn't
-// showing, when main has no job for a flow that needs one, after ZIP_FINISH_STALL_MS without
-// progress after Enter, or when a close doesn't end within ZIP_CLOSE_LIMIT_MS.
+// reached its prompt ZIP_OPEN_LIMIT_MS after the drop (or after a drop while waiting), when the
+// prompt it should show isn't showing, when main has no job for a flow that needs one, after
+// ZIP_FINISH_STALL_MS without progress after Enter, when a close doesn't end within
+// ZIP_CLOSE_LIMIT_MS, or after ZIP_WAIT_LIMIT_MS waiting for more with nothing dropped. Waiting
+// is the user's choice, so only that long limit applies to it: it is there for a flow nobody
+// came back to (Xeni would otherwise stay held, and the zip in its temp file, indefinitely).
 // Loaded after app.js, system.js and shelf.js, whose globals it uses (stage, isExpanded, isCircle,
 // collapse, clearLock, startSettling, requestKeyboard, releaseKeyboard, whenMascotDoneEating,
 // shakeMascot, islandPromptHeld, setLongIslandPrompt, longIsland, niMediaPart, systemWatching,
-// updateSystemWatch, privacyWatching, updatePrivacyWatch); shelf.js calls zipDrop, zipBusy and
-// zipSafetyCheck, app.js zipSafetyCheck.
+// updateSystemWatch, privacyWatching, updatePrivacyWatch); shelf.js calls zipDrop, zipBusy,
+// zipWantsMore, zipAddMore and zipSafetyCheck, app.js zipSafetyCheck.
 
 const ZIP_EAT_WAIT_MS = 2500; // the most to wait for the mascot to finish eating
 const ZIP_COLLAPSE_MS = 260; // the panel's collapse, before the island is shown
@@ -40,17 +55,21 @@ const ZIP_NAME_MAX_CHARS = 104; // 100 for the name, and room for a typed ".zip"
 const ZIP_FOCUS_HINT_MS = 300; // no system focus by then: "Click to type"
 const ZIP_PLACEHOLDER = 'Name your zip';
 const ZIP_CLICK_HINT = 'Click to type';
+const ZIP_MAX_PENDING = 100; // dropped items in one zip (main takes at most this many paths)
 // The safety net.
 const ZIP_SAFETY_TICK_MS = 1000;
 const ZIP_OPEN_LIMIT_MS = 10000; // drop -> prompt shown
 const ZIP_FINISH_STALL_MS = 30000; // Enter -> done, with no progress from main meanwhile
 const ZIP_CLOSE_LIMIT_MS = 3000; // closing -> done
+const ZIP_WAIT_LIMIT_MS = 30 * 60 * 1000; // "add more" pressed -> a drop (30 min: long abandoned)
 const ZIP_MAIN_CHECK_MS = 2000; // main's job is asked about at most this often
 const ZIP_MAIN_GRACE_MS = 1500; // a just-started flow whose job main hasn't registered yet
 
-// The flow: { n, stage: 'starting' (eating, the trip) | 'prompt' | 'finishing' | 'closing',
-// startedAt, stageAt, progressAt, started: the scan's outcome ('pending' | 'ok' | 'refused'),
-// tripped: a docked Xeni went to (or is on its way to) the notch for it, arrived: it got there }.
+// The flow: { n, stage: 'starting' (eating, the trip) | 'prompt' | 'waiting' (for more drops) |
+// 'adding' (eating more) | 'finishing' | 'closing', startedAt, stageAt, progressAt, paths (the
+// pending list), keys (their folded forms), round (main's current job), roundAt, started: that
+// round's scan outcome ('pending' | 'ok' | 'refused'), tripped: a docked Xeni went to (or is on
+// its way to) the notch for it, arrived: it got there }.
 let zipFlow = null;
 let zipFlowCount = 0;
 let zipWorkingTimer = null;
@@ -87,7 +106,49 @@ const zipBarFill = document.createElement('div');
 zipBarFill.className = 'zip-bar-fill';
 zipBar.append(zipBarFill);
 zipWorking.append(zipWorkingText, zipBar);
-zipPrompt.append(zipInput, zipWorking);
+// "Add more": a glass button with a plus (styles.css .zip-more). Never takes the focus.
+const zipMore = document.createElement('button');
+zipMore.className = 'zip-more';
+zipMore.type = 'button';
+zipMore.tabIndex = -1;
+zipMore.setAttribute('aria-label', 'Add more items');
+zipMore.innerHTML =
+  '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+zipPrompt.append(zipInput, zipMore, zipWorking);
+
+// The field's placeholder, with the pending count: "Zip name (3 items)" (or the click hint).
+function zipPlaceholder(hint = false) {
+  const count = zipFlow ? zipFlow.paths.length : 0;
+  const base = hint ? ZIP_CLICK_HINT : count ? 'Zip name' : ZIP_PLACEHOLDER;
+  return count ? `${base} (${count} ${count === 1 ? 'item' : 'items'})` : base;
+}
+
+// Every dropped path once: the same file or folder, whatever its case or slashes, counts once.
+function zipPathKey(p) {
+  let key = String(p).replace(/\//g, '\\').toLowerCase();
+  while (key.length > 3 && key.endsWith('\\')) key = key.slice(0, -1);
+  return key;
+}
+
+// The new paths of a drop (none already pending, none twice).
+function zipNewPaths(flow, paths) {
+  const keys = new Set(flow.keys);
+  const added = [];
+  for (const p of paths) {
+    const key = zipPathKey(p);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    added.push(p);
+  }
+  return added;
+}
+
+function zipAddPaths(flow, paths) {
+  for (const p of paths) {
+    flow.keys.add(zipPathKey(p));
+    flow.paths.push(p);
+  }
+}
 
 function setZipProgress(fraction) {
   const value = Math.min(1, Math.max(0, fraction));
@@ -205,7 +266,7 @@ function finishZipSlide(token, on) {
 function zipVisualTick(on) {
   zipVisualTimer = null;
   zipCheckVisuals(on ? 'prompt up' : 'after the slide back');
-  if (!on || !zipFlow || (zipFlow.stage !== 'prompt' && zipFlow.stage !== 'finishing')) return;
+  if (!on || !zipFlow || !zipPromptStage(zipFlow)) return;
   zipVisualTimer = setTimeout(() => zipVisualTick(true), ZIP_VISUAL_CHECK_MS);
 }
 
@@ -270,7 +331,11 @@ function setZipStage(flow, stage) {
   flow.stage = stage;
   flow.stageAt = performance.now();
   flow.progressAt = flow.stageAt;
+  zipPrompt.classList.toggle('waiting', stage === 'waiting' || stage === 'adding');
 }
+
+// The stages with the prompt up.
+const zipPromptStage = (flow) => ['prompt', 'waiting', 'adding', 'finishing'].includes(flow.stage);
 
 // The safety tick runs only while something of a flow is set.
 function startZipSafety() {
@@ -293,7 +358,7 @@ function stopZipSafety() {
 // cancel with no job and a leave with no visit). The mascot shakes only if a prompt was showing.
 function zipResetAll(reason) {
   const flow = zipFlow;
-  const wasShowing = zipPromptShowing() || Boolean(flow && (flow.stage === 'prompt' || flow.stage === 'finishing'));
+  const wasShowing = zipPromptShowing() || Boolean(flow && zipPromptStage(flow));
   clearTimeout(zipWorkingTimer);
   zipWorkingTimer = null;
   clearTimeout(zipFocusTimer);
@@ -301,7 +366,7 @@ function zipResetAll(reason) {
   zipFlow = null;
   islandPromptHeld = false;
   window.xeni.zipCancel();
-  zipPrompt.classList.remove('working', 'needs-click');
+  zipPrompt.classList.remove('working', 'needs-click', 'waiting');
   zipInput.placeholder = ZIP_PLACEHOLDER;
   zipInput.blur();
   releaseKeyboard('zip');
@@ -352,7 +417,9 @@ function zipSafetyCheck(origin) {
   const now = performance.now();
   let stale = null;
   if (flow.stage === 'starting' && now - flow.startedAt > ZIP_OPEN_LIMIT_MS) stale = `no prompt ${ZIP_OPEN_LIMIT_MS} ms after the drop`;
-  else if (flow.stage === 'prompt' && !zipPromptShowing()) stale = 'the prompt is not showing';
+  else if (flow.stage === 'adding' && now - flow.stageAt > ZIP_OPEN_LIMIT_MS) stale = `no prompt ${ZIP_OPEN_LIMIT_MS} ms after a drop of more`;
+  else if (flow.stage === 'waiting' && now - flow.stageAt > ZIP_WAIT_LIMIT_MS) stale = `waiting for more for over ${ZIP_WAIT_LIMIT_MS} ms`;
+  else if ((flow.stage === 'prompt' || flow.stage === 'waiting' || flow.stage === 'adding') && !zipPromptShowing()) stale = 'the prompt is not showing';
   else if (flow.stage === 'finishing' && now - flow.progressAt > ZIP_FINISH_STALL_MS) stale = `no progress ${ZIP_FINISH_STALL_MS} ms after Enter`;
   else if (flow.stage === 'closing' && now - flow.stageAt > ZIP_CLOSE_LIMIT_MS) stale = `closing for over ${ZIP_CLOSE_LIMIT_MS} ms`;
   if (stale) {
@@ -373,7 +440,8 @@ function askMainAboutZip(flow, origin) {
     .zipState()
     .then((state) => {
       if (zipFlow !== flow || !state || typeof state !== 'object') return;
-      const needsJob = flow.stage === 'prompt' || flow.stage === 'finishing' || (flow.stage === 'starting' && performance.now() - flow.startedAt > ZIP_MAIN_GRACE_MS);
+      // A job just started again for more items gets the same grace as a first one.
+      const needsJob = flow.stage !== 'closing' && performance.now() - flow.roundAt > ZIP_MAIN_GRACE_MS;
       const wasRefused = flow.started === 'refused';
       if (needsJob && !wasRefused && state.job !== true) zipResetAll(`main has no job (${origin})`);
     })
@@ -390,29 +458,103 @@ function zipDrop(paths) {
     return;
   }
   const now = performance.now();
-  const flow = { n: ++zipFlowCount, stage: 'idle', startedAt: now, stageAt: now, progressAt: now, started: 'pending', tripped: false, arrived: false };
+  const flow = {
+    n: ++zipFlowCount,
+    stage: 'idle',
+    startedAt: now,
+    stageAt: now,
+    progressAt: now,
+    paths: [],
+    keys: new Set(),
+    round: 0,
+    roundAt: now,
+    started: 'pending',
+    tripped: false,
+    arrived: false,
+  };
+  zipAddPaths(flow, zipNewPaths(flow, paths).slice(0, ZIP_MAX_PENDING));
   zipFlow = flow;
   islandPromptHeld = true;
-  setZipProgress(0);
   setZipStage(flow, 'starting');
   startZipSafety();
-  // A job main may still hold from an earlier flow (none is under way here) is dropped first, so
-  // main and the page agree; the cancel and the start reach main in this order.
+  startZipJob(flow);
+  whenMascotDoneEating(ZIP_EAT_WAIT_MS)
+    .then(() => openZipPrompt(flow))
+    .catch(() => zipFlow === flow && zipResetAll('error opening the prompt'));
+}
+
+// main's job for the whole pending list (a new round each time more is added). A job main may
+// still hold (from an earlier flow, or this flow's previous round) is dropped first, so main and
+// the page agree; the cancel and the start reach main in this order. The scan's outcome comes
+// whenever it comes and never holds up the prompt; an earlier round's is ignored.
+function startZipJob(flow) {
+  const round = ++flow.round;
+  flow.roundAt = performance.now();
+  flow.started = 'pending';
+  setZipProgress(0);
   window.xeni.zipCancel();
-  // The scan's outcome comes whenever it comes; it never holds up the prompt.
   window.xeni
-    .zipStart(paths)
+    .zipStart(flow.paths)
     .catch(() => null)
     .then((result) => {
-      if (zipFlow !== flow) return null;
+      if (zipFlow !== flow || flow.round !== round) return null;
       flow.started = result && result.ok === true ? 'ok' : 'refused';
       if (flow.started === 'refused') return closeZipPrompt(flow, true);
       return null;
     })
     .catch(() => zipFlow === flow && zipResetAll('error after the scan'));
+}
+
+// Used by shelf.js: the flow is waiting for more drops.
+function zipWantsMore() {
+  return Boolean(zipFlow && zipFlow.stage === 'waiting');
+}
+
+// "Add more" pressed: the prompt stays up with what was typed, the keyboard goes back.
+function zipWaitForMore() {
+  const flow = zipFlow;
+  if (!flow || flow.stage !== 'prompt') return;
+  clearTimeout(zipFocusTimer);
+  zipFocusTimer = null;
+  setZipStage(flow, 'waiting');
+  zipPrompt.classList.remove('needs-click');
+  zipInput.placeholder = zipPlaceholder();
+  zipInput.blur();
+  releaseKeyboard('zip');
+  zipSafetyCheck('waiting for more');
+}
+
+// shelf.js: a drop while waiting (absolute paths). eat() starts the mascot's eating (called
+// only when the drop is taken, before waiting on it). Returns false when it isn't taken: the
+// pending list would go over ZIP_MAX_PENDING (nothing of the drop is added; still waiting).
+function zipAddMore(paths, eat) {
+  const flow = zipFlow;
+  if (!flow || flow.stage !== 'waiting') return false;
+  const added = zipNewPaths(flow, paths);
+  if (flow.paths.length + added.length > ZIP_MAX_PENDING) return false;
+  eat();
+  setZipStage(flow, 'adding');
+  if (added.length) {
+    zipAddPaths(flow, added);
+    zipInput.placeholder = zipPlaceholder();
+    startZipJob(flow);
+  }
   whenMascotDoneEating(ZIP_EAT_WAIT_MS)
-    .then(() => openZipPrompt(flow))
-    .catch(() => zipFlow === flow && zipResetAll('error opening the prompt'));
+    .then(() => {
+      if (zipFlow !== flow || flow.stage !== 'adding') return;
+      zipResumeTyping(flow);
+    })
+    .catch(() => zipFlow === flow && zipResetAll('error after a drop of more'));
+  return true;
+}
+
+// Back to typing (after a drop of more, or a click on the field while waiting): the typed name
+// is kept, the field asks for the keyboard as when the prompt opened.
+function zipResumeTyping(flow) {
+  setZipStage(flow, 'prompt');
+  zipInput.placeholder = zipPlaceholder();
+  zipResetScroll('typing again');
+  takeZipKeyboard(flow);
 }
 
 async function openZipPrompt(flow) {
@@ -445,7 +587,7 @@ async function openZipPrompt(flow) {
   if (zipFlow !== flow || flow.stage !== 'starting') return;
   zipInput.value = '';
   zipInput.readOnly = false;
-  zipInput.placeholder = ZIP_PLACEHOLDER;
+  zipInput.placeholder = zipPlaceholder();
   zipPrompt.classList.remove('needs-click');
   showZipWorking(false);
   setZipStage(flow, 'prompt');
@@ -464,7 +606,7 @@ function takeZipKeyboard(flow) {
     zipFocusTimer = null;
     if (zipFlow !== flow || flow.stage !== 'prompt') return;
     if (document.hasFocus()) return;
-    zipInput.placeholder = ZIP_CLICK_HINT;
+    zipInput.placeholder = zipPlaceholder(true);
     zipPrompt.classList.add('needs-click');
   }, ZIP_FOCUS_HINT_MS);
 }
@@ -472,7 +614,7 @@ function takeZipKeyboard(flow) {
 // The window got the focus (granted late, or after a click): the field takes it, the hint goes.
 window.addEventListener('focus', () => {
   if (!zipFlow || zipFlow.stage !== 'prompt') return;
-  zipInput.placeholder = ZIP_PLACEHOLDER;
+  zipInput.placeholder = zipPlaceholder();
   zipPrompt.classList.remove('needs-click');
   if (document.activeElement !== zipInput) zipInput.focus({ preventScroll: true });
 });
@@ -510,10 +652,10 @@ async function confirmZip() {
   await closeZipPrompt(flow, !ok);
 }
 
-// Esc (while it is being made too): the zip is deleted, nothing is added.
+// Esc (while it is being made too): the zip is deleted, nothing is added, the pending list goes.
 function cancelZip() {
   const flow = zipFlow;
-  if (!flow || (flow.stage !== 'prompt' && flow.stage !== 'finishing')) return;
+  if (!flow || !zipPromptStage(flow)) return;
   window.xeni.zipCancel();
   closeZipPrompt(flow, false).catch(() => zipFlow === flow && zipResetAll('error closing'));
 }
@@ -522,7 +664,7 @@ function cancelZip() {
 // home to its dock. failed: the mascot shakes (and main drops the zip, if it still has one).
 async function closeZipPrompt(flow, failed) {
   if (zipFlow !== flow || flow.stage === 'closing') return;
-  const shown = flow.stage === 'prompt' || flow.stage === 'finishing';
+  const shown = zipPromptStage(flow);
   setZipStage(flow, 'closing');
   if (failed) window.xeni.zipCancel();
   showZipWorking(false);
@@ -555,10 +697,24 @@ zipInput.addEventListener('keydown', (event) => {
 });
 
 // Clicking the island (Windows refused the focus, or another app took it): the keyboard again.
-zipPrompt.addEventListener('pointerdown', () => {
-  if (!zipFlow || (zipFlow.stage !== 'prompt' && zipFlow.stage !== 'finishing')) return;
+// Waiting for more: back to typing (the keyboard asked for again, as when the prompt opened).
+// The "add more" button has its own handlers.
+zipPrompt.addEventListener('pointerdown', (event) => {
+  if (!zipFlow || zipMore.contains(event.target)) return;
+  if (zipFlow.stage === 'waiting') {
+    zipResumeTyping(zipFlow);
+    return;
+  }
+  if (zipFlow.stage !== 'prompt' && zipFlow.stage !== 'finishing') return;
   window.xeni.keyboard(true);
   requestAnimationFrame(() => zipInput.focus({ preventScroll: true }));
+});
+
+// "Add more": the press never moves the focus (the field gives it up in zipWaitForMore).
+zipMore.addEventListener('mousedown', (event) => event.preventDefault());
+zipMore.addEventListener('click', (event) => {
+  event.preventDefault();
+  zipWaitForMore();
 });
 
 // From main: progress while scanning and writing (progress after Enter keeps the flow alive), or

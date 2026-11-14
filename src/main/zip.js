@@ -1,5 +1,5 @@
 // Zip mode (F9): a drop becomes one zip. The renderer starts it as soon as something is dropped
-// (start), and while the name prompt is shown the zip is written in the background into a temp
+// (start; with "add more", started again on every pending path after each further drop), and while the name prompt is shown the zip is written in the background into a temp
 // file in Xeni's data folder (<userData>/zip-temp); then the shelf takes it under the chosen name
 // (finish), or it is deleted (cancel). One zip at a time.
 //
@@ -177,6 +177,7 @@ async function scan(paths, current) {
     }
   };
 
+  const seen = new Set(); // the same file or folder dropped twice (over several drops) once
   for (const dropped of paths) {
     if (current.aborted) throw new Error('aborted');
     let real;
@@ -187,6 +188,8 @@ async function scan(paths, current) {
     } catch {
       continue; // gone or unreadable: skipped
     }
+    if (seen.has(real.toLowerCase())) continue;
+    seen.add(real.toLowerCase());
     const base = path.basename(dropped) || path.parse(real).root.replace(/[\\/:]/g, '') || 'Drive';
     const name = uniqueTopName(base, used);
     if (stat.isDirectory()) {

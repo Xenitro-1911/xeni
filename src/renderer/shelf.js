@@ -239,9 +239,15 @@ document.addEventListener('drop', (event) => {
     return;
   }
   event.preventDefault();
-  // A zip's name is being asked for (zip.js): nothing more until it is done. A guard left by a
+  // A zip's name is being asked for (zip.js): nothing more until it is done, except files and
+  // folders while it waits for more ("add more"), which join the same zip. A guard left by a
   // stale flow is reset by the safety check, and the drop goes ahead.
   if ((zipBusy() || islandPromptHeld) && !zipSafetyCheck('drop')) {
+    if (zipWantsMore()) {
+      const paths = Array.from(event.dataTransfer.files || []).map((file) => window.xeni.pathForFile(file)).filter(Boolean);
+      const eat = () => mascotEat(event.clientX, event.clientY, SHELF_COLORS.archive);
+      if (paths.length && zipAddMore(paths, eat)) return;
+    }
     setMouthOpen(false);
     shakeMascot();
     closePanelAfterDrag();
