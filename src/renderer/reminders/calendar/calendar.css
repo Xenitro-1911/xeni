@@ -1,0 +1,9 @@
+/* Reminders: the calendar (agent B owns calendar/*; docs/reminders-contract.md).
+   STUB: the empty placeholder. */
+
+.rem-stub-calendar {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}

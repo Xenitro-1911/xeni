@@ -1,0 +1,59 @@
+/* Reminders: the foundation's layout (feature.js). Owned by the foundation; the agents style the
+   insides of their slots in their own files (docs/reminders-contract.md).
+
+   Island 2's view (.rem-panel) fills the island and stacks two slots: the calendar on top
+   (--rem-calendar-h, by default about 44 px and never more than a third of the island) and the
+   editor in the rest. Everything is sized from the island, not the panel, so the horizontal
+   panel and the vertical left/right docks both work; each slot is a size container, so its
+   module can use @container queries on the room it really has. */
+
+.rem-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.rem-panel[hidden] {
+  display: none;
+}
+
+.rem-calendar-slot,
+.rem-editor-slot {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  container-type: size;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.rem-calendar-slot {
+  flex: 0 0 auto;
+  height: var(--rem-calendar-h, min(44px, 33%));
+  container-name: rem-calendar;
+}
+
+.rem-editor-slot {
+  flex: 1 1 0;
+  container-name: rem-editor;
+}
+
+/* Island 1's reminders layer: clear of the back button (top-left, launcher.js). */
+.rem-list-view {
+  position: absolute;
+  inset: 0;
+  padding: 8px 10px 8px 40px;
+  box-sizing: border-box;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}

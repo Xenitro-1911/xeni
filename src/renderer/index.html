@@ -5,6 +5,16 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
   <title>Xeni</title>
   <link rel="stylesheet" href="styles.css">
+  <!-- Reminders (docs/reminders-contract.md): one block per owner; add files only in your own. -->
+  <!-- reminders: foundation -->
+  <link rel="stylesheet" href="reminders/reminders.css">
+  <!-- reminders: agent A (list, editor, parser) -->
+  <link rel="stylesheet" href="reminders/list.css">
+  <!-- reminders: agent B (calendar) -->
+  <link rel="stylesheet" href="reminders/calendar/calendar.css">
+  <!-- reminders: agent C (notch) -->
+  <link rel="stylesheet" href="notch/reminders-notch.css">
+  <!-- reminders: end -->
   <script src="../shared/geometry.js" defer></script>
   <script src="app.js" defer></script>
   <script src="dotgrid.js" defer></script>
@@ -18,6 +28,21 @@
   <script src="wallpapers.js" defer></script>
   <script src="privacy.js" defer></script>
   <script src="media.js" defer></script>
+  <!-- Reminders (docs/reminders-contract.md): bus.js first and feature.js last (it starts every
+       module); one block per owner in between, add files only in your own. -->
+  <!-- reminders: foundation -->
+  <script src="../shared/reminders-dates.js" defer></script>
+  <script src="reminders/bus.js" defer></script>
+  <!-- reminders: agent A (list, editor, parser) -->
+  <script src="reminders/list-view.js" defer></script>
+  <script src="reminders/editor-view.js" defer></script>
+  <!-- reminders: agent B (calendar) -->
+  <script src="reminders/calendar/index.js" defer></script>
+  <!-- reminders: agent C (notch) -->
+  <script src="notch/reminders-notch.js" defer></script>
+  <!-- reminders: foundation (last) -->
+  <script src="reminders/feature.js" defer></script>
+  <!-- reminders: end -->
 </head>
 <body>
   <!-- #viewport scales everything down on displays too small for the expanded panel. -->

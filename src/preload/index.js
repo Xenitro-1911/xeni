@@ -2,6 +2,17 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Sandboxed preload: only 'electron' can be required here. Every call is a narrow wrapper;
 // ipcRenderer itself is never exposed.
+
+// Reminders: only title, dueAt and repeat are passed on, each only if it has a usable type
+// (a string, or null for dueAt); anything else is left out for main to reject or default.
+function reminderFields(input) {
+  const out = {};
+  if (input === null || typeof input !== 'object') return out;
+  if (typeof input.title === 'string') out.title = input.title.slice(0, 1000);
+  if (input.dueAt === null || typeof input.dueAt === 'string') out.dueAt = input.dueAt === null ? null : input.dueAt.slice(0, 40);
+  if (typeof input.repeat === 'string') out.repeat = input.repeat.slice(0, 10);
+  return out;
+}
 contextBridge.exposeInMainWorld('xeni', {
   // State for main's click-through check: { expanded: boolean, menu: { x, y, width, height }
   // (window px) | null, pressed: boolean (a button held on Xeni, so the window must stay
@@ -97,6 +108,30 @@ contextBridge.exposeInMainWorld('xeni', {
   },
   timerCommand: (target, action, seconds) =>
     ipcRenderer.send('xeni:timer-command', String(target), String(action), Number.isInteger(seconds) ? seconds : null),
+  // Reminders: the list, changes by id, and main's events (docs/reminders-contract.md). Arguments
+  // are copied into plain values of the expected types here; main validates everything again.
+  reminders: {
+    list: () => ipcRenderer.invoke('xeni:reminders-list'),
+    create: (data) => ipcRenderer.invoke('xeni:reminders-create', reminderFields(data)),
+    update: (id, patch) => ipcRenderer.invoke('xeni:reminders-update', String(id), reminderFields(patch)),
+    remove: (id) => ipcRenderer.invoke('xeni:reminders-remove', String(id)),
+    setDone: (id, done) => ipcRenderer.invoke('xeni:reminders-set-done', String(id), done === true),
+    snooze: (id, minutes) => ipcRenderer.invoke('xeni:reminders-snooze', String(id), Number.isInteger(minutes) ? minutes : null),
+    openFromNotch: (id) => ipcRenderer.send('xeni:reminders-open', id === null || id === undefined ? null : String(id)),
+    onChanged: (callback) => {
+      ipcRenderer.on('xeni:reminders-changed', () => callback());
+    },
+    onDue: (callback) => {
+      ipcRenderer.on('xeni:reminders-due', (_event, reminder) => callback(reminder));
+    },
+    onMissed: (callback) => {
+      ipcRenderer.on('xeni:reminders-missed', (_event, missed) => callback(missed));
+    },
+    // For the reminders feature (feature.js) only: main relays openFromNotch here ({ id }).
+    onOpenRequest: (callback) => {
+      ipcRenderer.on('xeni:reminders-open-request', (_event, request) => callback(request));
+    },
+  },
   // System glance (F8): a sample every second while sampling ({ net, down, up (bytes/s), cpu (%),
   // ramUsed, ramTotal (bytes) }), and whether the renderer shows the values (sampling runs only
   // then).

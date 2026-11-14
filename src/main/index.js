@@ -6,6 +6,7 @@ const shelf = require('./shelf');
 const media = require('./media');
 const projects = require('./projects');
 const timers = require('./timers');
+const reminders = require('./reminders');
 const system = require('./system');
 const zip = require('./zip');
 const wallpapers = require('./wallpapers');
@@ -135,6 +136,9 @@ if (!app.requestSingleInstanceLock()) {
     projects.init(() => (win && !win.isDestroyed() ? win : null), sendProjects);
     // Timers (timers.js): the countdown timer and the pomodoro.
     timers.init(sendTimers, sendTimerEnded);
+    // Reminders (reminders.js): the store and the scheduler (one timeout, never a poll).
+    reminders.init({ changed: sendRemindersChanged, due: sendReminderDue, missed: sendRemindersMissed });
+    watchClockChanges();
     // Wallpapers (wallpapers.js): the stored pictures and the desktop wallpaper.
     wallpapers.init(() => (win && !win.isDestroyed() ? win : null), sendWallpapers, sendWallpaperConversion);
     // System glance (system.js): network, CPU and RAM, sampled only while the renderer shows them.
@@ -164,6 +168,9 @@ if (!app.requestSingleInstanceLock()) {
     // Timers are end timestamps: after sleep or unlock, show where they are now.
     powerMonitor.on('resume', () => timers.checkNow());
     powerMonitor.on('unlock-screen', () => timers.checkNow());
+    // Reminders are moments too: re-checked and re-armed against the new now.
+    powerMonitor.on('resume', () => reminders.checkNow());
+    powerMonitor.on('unlock-screen', () => reminders.checkNow());
     // The cursor watch rests while the system sleeps or the screen is locked.
     powerMonitor.on('suspend', () => setSystemPaused('suspended', true));
     powerMonitor.on('resume', () => setSystemPaused('suspended', false));
@@ -1469,6 +1476,7 @@ function shutdown() {
   shelf.clearTempDir(); // the shelf starts empty every time
   media.stop().catch(() => {}); // closes its stdin; killed after 1 s if still there
   timers.stop(); // timers end with Xeni
+  reminders.stop(); // a pending save is written now
   system.stop(); // no more sampling
   privacy.stop(); // no more polling
   zip.stop(); // a zip being written is dropped, with its temp file
@@ -1502,6 +1510,7 @@ ipcMain.on('xeni:ready', (event) => {
   sendMediaState(media.stateForRenderer(true)); // the renderer has just loaded: everything, art too
   sendProjects(projects.list()); // the project list (folders are checked when the layer opens)
   sendTimers(timers.state());
+  reminders.rendererReady(); // the launch's "missed" event, once
   sendWallpapers(wallpapers.list());
   sendPrivacy(privacy.current());
 });
@@ -1536,6 +1545,78 @@ ipcMain.on('xeni:timer-command', (event, target, action, seconds) => {
     return;
   }
   timers.command(target, action);
+});
+
+// --- Reminders -------------------------------------------------------------------------------
+// reminders.js keeps the list and the schedule; the renderer reads it with list() and asks for
+// changes by id. Every handler checks the sender and the input's types and shapes here, and
+// reminders.js validates the values again; anything else gets null (or false for remove).
+// docs/reminders-contract.md is the contract.
+
+function sendToXeni(channel, payload) {
+  if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+const sendRemindersChanged = () => sendToXeni('xeni:reminders-changed');
+const sendReminderDue = (reminder) => sendToXeni('xeni:reminders-due', reminder);
+const sendRemindersMissed = (missed) => sendToXeni('xeni:reminders-missed', missed);
+
+// Windows tells every top-level window when the system clock (or time zone) changes.
+const WM_TIMECHANGE = 0x001e;
+
+function watchClockChanges() {
+  if (process.platform !== 'win32' || !win || typeof win.hookWindowMessage !== 'function') return;
+  win.hookWindowMessage(WM_TIMECHANGE, () => reminders.checkNow());
+}
+
+// A plain object with only these keys, each a string or null (repeat a string).
+function reminderFields(input, allowEmpty) {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return null;
+  const keys = Object.keys(input);
+  if ((!allowEmpty && !keys.length) || keys.length > 3) return null;
+  const out = {};
+  for (const key of keys) {
+    const value = input[key];
+    if (key === 'title' && typeof value === 'string' && value.length <= 1000) out.title = value;
+    else if (key === 'dueAt' && (value === null || (typeof value === 'string' && value.length <= 40))) out.dueAt = value;
+    else if (key === 'repeat' && typeof value === 'string' && value.length <= 10) out.repeat = value;
+    else return null;
+  }
+  return out;
+}
+
+ipcMain.handle('xeni:reminders-list', (event) => (fromXeni(event) ? reminders.list() : null));
+
+ipcMain.handle('xeni:reminders-create', (event, data) => {
+  const fields = fromXeni(event) ? reminderFields(data, true) : null;
+  return fields && typeof fields.title === 'string' ? reminders.create(fields) : null;
+});
+
+ipcMain.handle('xeni:reminders-update', (event, id, patch) => {
+  if (!fromXeni(event) || !reminders.isId(id)) return null;
+  const fields = reminderFields(patch, false);
+  return fields ? reminders.update(id, fields) : null;
+});
+
+ipcMain.handle('xeni:reminders-remove', (event, id) => (fromXeni(event) && reminders.isId(id) ? reminders.remove(id) : false));
+
+ipcMain.handle('xeni:reminders-set-done', (event, id, done) => {
+  if (!fromXeni(event) || !reminders.isId(id) || typeof done !== 'boolean') return null;
+  return reminders.setDone(id, done);
+});
+
+ipcMain.handle('xeni:reminders-snooze', (event, id, minutes) => {
+  if (!fromXeni(event) || !reminders.isId(id) || !Number.isInteger(minutes)) return null;
+  if (minutes < 1 || minutes > reminders.MAX_SNOOZE_MINUTES) return null;
+  return reminders.snooze(id, minutes);
+});
+
+// The notch asks for the reminders view (and the editor for id; null: the view only). Sent back
+// to the page, which opens them; an id that doesn't exist opens nothing.
+ipcMain.on('xeni:reminders-open', (event, id) => {
+  if (!fromXeni(event)) return;
+  if (id !== null && (!reminders.isId(id) || !reminders.list().some((r) => r.id === id.toLowerCase()))) return;
+  sendToXeni('xeni:reminders-open-request', { id: id === null ? null : id.toLowerCase() });
 });
 
 // --- System glance (F8) ----------------------------------------------------------------------
