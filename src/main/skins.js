@@ -6,7 +6,8 @@
 //             that folder is ever read, and nothing in it is ever written
 //   manifest  skin.json (16 KB at most): { id (the folder's name, [a-z0-9-]{1,24}), name (1 to 40
 //             characters), version: 1, mascot, preview (file names in the same folder: no
-//             separators, ".svg"), glow, accent (hex colours), tintHolding?, tintZip? (hex) }
+//             separators, ".svg"), glow, accent (hex colours), tintHolding?, tintZip? (hex),
+//             tintTarget? (up to eight safe ids in mascot.svg) }
 //   svg       read (512 KB at most) and cleaned here first (script, foreignObject and style
 //             elements, on* and style attributes, @import, href and url() that point anywhere
 //             but "#...", and javascript: are removed; a DOCTYPE or ENTITY rejects the file);
@@ -17,7 +18,7 @@
 //   choice    the saved id if that skin loaded, else classic, else the first that loaded
 //
 // The page gets: list() -> [{ id, name, preview (a data: URL), glow, accent, tintHolding, tintZip }]
-// and current() -> { id, name, svg, glow, accent, tintHolding, tintZip }.
+// and current() -> { id, name, svg, glow, accent, tintHolding, tintZip, tintTarget }.
 
 const fs = require('fs');
 const path = require('path');
@@ -28,6 +29,7 @@ const store = require('./settings');
 const SKIN_ID = /^[a-z0-9-]{1,24}$/;
 const FILE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,59}\.svg$/;
 const HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const TINT_TARGET_ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 const MAX_MANIFEST_BYTES = 16 * 1024;
 const MAX_SVG_BYTES = 512 * 1024;
 const MAX_SKINS = 64;
@@ -47,6 +49,7 @@ let onChange = () => {};
 const isId = (value) => typeof value === 'string' && SKIN_ID.test(value);
 const isHex = (value) => typeof value === 'string' && HEX.test(value);
 const isFileName = (value) => typeof value === 'string' && FILE_NAME.test(value) && !value.includes('..');
+const isTintTargetId = (value) => typeof value === 'string' && TINT_TARGET_ID.test(value);
 
 class SkinError extends Error {}
 
@@ -55,6 +58,22 @@ function readSmall(file, limit) {
   if (!stat.isFile()) throw new SkinError(`${path.basename(file)} is not a file`);
   if (stat.size > limit) throw new SkinError(`${path.basename(file)} is too big`);
   return fs.readFileSync(file, 'utf8');
+}
+
+// tintTarget is deliberately non-fatal: old and independently authored skins continue loading
+// with their original full-mascot overlays if it is absent or unusable.
+function checkTintTarget(value) {
+  if (value === undefined) return { tintTarget: null, tintTargetProblem: null };
+  if (!Array.isArray(value) || value.length > 8 || value.some((id) => !isTintTargetId(id))) {
+    return { tintTarget: null, tintTargetProblem: 'tintTarget must be an array of at most 8 valid SVG ids' };
+  }
+  if (!value.length) return { tintTarget: [], tintTargetProblem: 'tintTarget is empty' };
+  return { tintTarget: value, tintTargetProblem: null };
+}
+
+function tintTargetIdsInSvg(ids, svg) {
+  if (!Array.isArray(ids) || !ids.length) return [];
+  return ids.filter((id) => new RegExp(`\\bid\\s*=\\s*["']${id}["']`).test(svg));
 }
 
 // skin.json -> the checked manifest; throws a SkinError saying what is wrong.
@@ -77,6 +96,7 @@ function checkManifest(text, folder) {
   for (const key of ['tintHolding', 'tintZip']) {
     if (raw[key] !== undefined && !isHex(raw[key])) throw new SkinError(`${key} must be a hex colour`);
   }
+  const { tintTarget, tintTargetProblem } = checkTintTarget(raw.tintTarget);
   return {
     id: raw.id,
     name,
@@ -86,6 +106,8 @@ function checkManifest(text, folder) {
     accent: raw.accent,
     tintHolding: raw.tintHolding || null,
     tintZip: raw.tintZip || null,
+    tintTarget,
+    tintTargetProblem,
   };
 }
 
@@ -136,7 +158,13 @@ function loadSkin(dir, folder) {
   const svg = sanitizeSvg(readSmall(path.join(dir, manifest.mascot), MAX_SVG_BYTES), manifest.mascot);
   checkMascot(svg);
   const preview = sanitizeSvg(readSmall(path.join(dir, manifest.preview), MAX_SVG_BYTES), manifest.preview);
-  return { ...manifest, svg, previewUrl: `data:image/svg+xml;base64,${Buffer.from(preview, 'utf8').toString('base64')}` };
+  const tintTarget = tintTargetIdsInSvg(manifest.tintTarget, svg);
+  const tintTargetProblem = manifest.tintTargetProblem || (manifest.tintTarget && !tintTarget.length
+    ? 'none of its ids occur in sanitized mascot.svg'
+    : null);
+  if (tintTargetProblem) console.warn(`[xeni] skins: tintTarget ignored for "${folder}": ${tintTargetProblem}`);
+  const { tintTargetProblem: ignoredProblem, ...checkedManifest } = manifest;
+  return { ...checkedManifest, tintTarget: tintTarget.length ? tintTarget : null, svg, previewUrl: `data:image/svg+xml;base64,${Buffer.from(preview, 'utf8').toString('base64')}` };
 }
 
 function loadAll() {
@@ -202,7 +230,7 @@ function list() {
 function current() {
   const s = currentId ? skins.get(currentId) : null;
   if (!s) return null;
-  return { id: s.id, name: s.name, svg: s.svg, glow: s.glow, accent: s.accent, tintHolding: s.tintHolding, tintZip: s.tintZip };
+  return { id: s.id, name: s.name, svg: s.svg, glow: s.glow, accent: s.accent, tintHolding: s.tintHolding, tintZip: s.tintZip, tintTarget: s.tintTarget };
 }
 
 function currentIdOf() {
@@ -223,4 +251,4 @@ function select(id) {
   return true;
 }
 
-module.exports = { init, isId, has, list, current, currentId: currentIdOf, select, sanitizeSvg, checkManifest, checkMascot };
+module.exports = { init, isId, has, list, current, currentId: currentIdOf, select, sanitizeSvg, checkManifest, checkMascot, checkTintTarget, tintTargetIdsInSvg };

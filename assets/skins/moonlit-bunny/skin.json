@@ -7,5 +7,9 @@
   "glow": "#E9F0FF",
   "accent": "#8995BD",
   "tintHolding": "#C4E8FF",
-  "tintZip": "#F4B9D2"
+  "tintZip": "#F4B9D2",
+  "tintTarget": [
+    "body-tint",
+    "face-tint"
+  ]
 }

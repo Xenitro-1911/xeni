@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" width="96" height="96">
+<defs><linearGradient id="base" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eeedf7"/></linearGradient><linearGradient id="holding" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#e6f3ff"/><stop offset="0.5" stop-color="#bfdfff"/><stop offset="1" stop-color="#94c6fb"/></linearGradient><linearGradient id="zip" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#fff2f7"/><stop offset="0.5" stop-color="#ffd6e6"/><stop offset="1" stop-color="#f9b9d2"/></linearGradient><radialGradient id="gloss"><stop stop-color="#fff" stop-opacity="0.85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><linearGradient id="silver" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#f3f5ff"/><stop offset="0.5" stop-color="#d5dbf2"/><stop offset="1" stop-color="#b8b4df"/></linearGradient><linearGradient id="hair-shadow" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#d5dbf2"/><stop offset="0.5" stop-color="#b8b4df"/><stop offset="1" stop-color="#8c86ba"/></linearGradient><linearGradient id="jacket" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#434957"/><stop offset="0.5" stop-color="#22252f"/><stop offset="1" stop-color="#151821"/></linearGradient></defs>
+<!-- Back hair, braided loops, and loose ends. -->
+<path d="M14 36Q10 22 19 14Q33 3 48 12Q63 20 60 38L56 49L17 47Z" fill="url(#hair-shadow)" stroke="#68658f" stroke-width="0.7"/>
+<g transform="translate(14 26) scale(-1 1)" stroke="#68658f" stroke-width="0.55" stroke-linejoin="round" fill="url(#silver)">
+<path d="M0 0C6 -2 9 1 10 6C12 12 10 18 7 22Q3 25 0 22Q7 20 7 14Q6 7 0 0Z" fill="#8c86ba"/>
+<path d="M0 0Q5 -2 8 3Q6 6 3 4Z"/><path d="M8 3Q12 5 10 9Q5 9 4 5Z"/>
+<path d="M4 5Q1 9 7 12Q11 11 10 9Z"/><path d="M10 10Q13 13 9 16Q5 15 6 12Z"/>
+<path d="M6 13Q2 16 7 19Q11 18 10 16Z"/><path d="M8 18Q10 22 5 23Q2 22 4 20Z"/>
+<path d="M5 22Q4 26 0 24L2 21"/><path d="M1 1Q6 0 7 3M6 7L9 8M7 14L9 14M5 20L7 21" fill="none" stroke="#f3f5ff" stroke-width="0.7"/></g><g transform="translate(57 25)" stroke="#68658f" stroke-width="0.55" stroke-linejoin="round" fill="url(#silver)">
+<path d="M0 0C6 -2 9 1 10 6C12 12 10 18 7 22Q3 25 0 22Q7 20 7 14Q6 7 0 0Z" fill="#8c86ba"/>
+<path d="M0 0Q5 -2 8 3Q6 6 3 4Z"/><path d="M8 3Q12 5 10 9Q5 9 4 5Z"/>
+<path d="M4 5Q1 9 7 12Q11 11 10 9Z"/><path d="M10 10Q13 13 9 16Q5 15 6 12Z"/>
+<path d="M6 13Q2 16 7 19Q11 18 10 16Z"/><path d="M8 18Q10 22 5 23Q2 22 4 20Z"/>
+<path d="M5 22Q4 26 0 24L2 21"/><path d="M1 1Q6 0 7 3M6 7L9 8M7 14L9 14M5 20L7 21" fill="none" stroke="#f3f5ff" stroke-width="0.7"/></g>
+<path d="M14 26Q6 22 5 27Q9 24 14 30M57 25Q61 18 66 23Q62 21 59 29" fill="url(#silver)" stroke="#8c86ba" stroke-width="0.5"/>
+<!-- First direct rect remains the runtime wand insertion anchor. -->
+<rect id="base-body" x="18" y="35" width="38" height="33" rx="13" fill="url(#base)"/>
+<rect x="18" y="35" width="38" height="33" rx="13" fill="none" stroke="#68658f" stroke-width="0.65"/>
+<path d="M23 64Q21 68 25 69H30L31 65M43 65L44 69H49Q52 68 49 64" fill="#eeedf7" stroke="#8c86ba" stroke-width="0.6"/>
+<path id="face-plate" d="M16 29Q17 16 37 16Q56 16 58 30L56 41Q52 51 37 52Q22 51 18 42Z" fill="url(#base)"/>
+<path d="M16 29Q17 16 37 16Q56 16 58 30L56 41Q52 51 37 52Q22 51 18 42Z" fill="none" stroke="#8c86ba" stroke-width="0.6"/>
+<!-- Rounded crown with separate short fringe locks. -->
+<g stroke="#68658f" stroke-width="0.6" stroke-linejoin="round">
+<path d="M13 32Q10 19 22 11Q35 4 48 11Q60 17 61 29L58 43L53 46Q56 35 50 29L22 30Q19 38 21 46Q13 43 13 32Z" fill="url(#silver)"/>
+<path d="M33 9Q20 13 18 28Q18 34 24 36L26 34Q22 28 26 19" fill="url(#hair-shadow)"/>
+<path d="M31 11Q24 19 25 30L29 35L32 34Q27 24 33 16" fill="url(#silver)"/>
+<path d="M35 10Q30 20 32 30L35 35L38 34Q34 26 37 18" fill="url(#silver)"/>
+<path d="M38 10Q36 20 39 30L42 34L45 33Q40 25 41 18" fill="url(#silver)"/>
+<path d="M41 10Q44 17 44 26L47 33L51 32Q49 19 45 15" fill="url(#silver)"/>
+<path d="M46 12Q56 18 55 29Q55 35 52 39L56 37Q61 28 55 18" fill="url(#hair-shadow)"/>
+<path d="M19 21Q13 31 16 38L20 41Q18 34 22 28" fill="url(#silver)"/>
+<path d="M32 9Q30 5 34 3Q32 7 36 9" fill="url(#silver)"/>
+</g>
+<g fill="#f3f5ff" opacity="0.85"><path d="M20 20Q24 13 30 12Q24 18 23 25Z"/><path d="M33 13Q31 20 33 26L35 28Q33 20 36 12Z"/><path d="M40 12Q44 17 46 26L47 27Q46 16 40 12Z"/><path d="M49 14Q56 20 56 25L54 23Z"/></g>
+<path d="M15 35Q11 39 14 45M58 36Q62 41 59 45" fill="none" stroke="#d9f4ff" stroke-width="0.7" stroke-linecap="round"/>
+<!-- Oversized folded jacket and asymmetrical raised collar. -->
+<g stroke="#151821" stroke-width="0.75" stroke-linejoin="round">
+<path d="M19 47Q12 48 11 57L17 63L22 59L23 65Q37 69 51 64L52 59L57 62L62 55Q60 48 54 46Z" fill="url(#jacket)"/>
+<path d="M18 43L32 49L37 55L27 58Q18 54 15 48Z" fill="#434957"/>
+<path d="M55 42Q50 45 41 48L37 55L49 56Q58 52 59 46Z" fill="#22252f"/>
+<path d="M18 44L30 49L34 53L24 51Z" fill="#5a5471" stroke="none"/>
+<path d="M54 44L44 49L42 52L54 49Z" fill="#434957" stroke="none"/>
+<path d="M17 53L22 59L18 60M56 53L51 59L56 58" fill="none" stroke="#5a5471"/>
+</g>
+<path d="M37 54L36 62" stroke="#a7b6c4" stroke-width="0.7"/>
+<path d="M35.5 53L38 53.5L37.4 57L34.8 56.5Z" fill="#a7b6c4" stroke="#151821" stroke-width="0.5"/><path d="M36 54L35.8 56" stroke="#d9f4ff" stroke-width="0.55"/>
+<!-- Resting mug and sleeve nubs are decorative; wands are provided by privacy.js. -->
+<path d="M40 59Q45 58 44 62Q43 64 40 63" fill="none" stroke="#434957" stroke-width="1.3"/>
+<path d="M32 58L33 65Q37 67 41 65L42 58Z" fill="#22252f" stroke="#151821" stroke-width="0.65"/>
+<ellipse cx="37" cy="58" rx="5" ry="1.7" fill="#151821" stroke="#73ddf5" stroke-width="0.45"/>
+<path d="M37.8 60Q34 59 34.3 62.5Q35 65 38 63.5Q35.5 63 37.8 60Z" fill="#73ddf5"/>
+<path d="M25 59Q29 63 32 61M48 59Q45 62 42 61" fill="none" stroke="#434957" stroke-width="3" stroke-linecap="round"/>
+<g class="eyes" id="eyes">
+<g class="eye"><path d="M24 39Q28 37.8 32 39L31.4 43Q27.8 46 24.5 42Z" fill="#b8faff" stroke="#45516f" stroke-width="0.6"/><ellipse cx="28.2" cy="41" rx="2" ry="2.7" fill="#65dff4"/><ellipse cx="28.2" cy="41" rx="0.65" ry="1.7" fill="#318fb7"/><circle cx="29" cy="40" r="0.65" fill="#fff"/><path d="M23 38.7L32.5 39" stroke="#45516f" stroke-width="0.9"/></g>
+<g class="eye"><path d="M42 39Q46 37.8 50 39L49.4 43Q45.8 46 42.5 42Z" fill="#b8faff" stroke="#45516f" stroke-width="0.6"/><ellipse cx="46" cy="41" rx="2" ry="2.7" fill="#65dff4"/><ellipse cx="46" cy="41" rx="0.65" ry="1.7" fill="#318fb7"/><circle cx="46.8" cy="40" r="0.65" fill="#fff"/><path d="M41.5 39L51 38.4" stroke="#45516f" stroke-width="0.9"/></g>
+</g>
+<path d="M34 46Q37 47.5 40 45.5" fill="none" stroke="#68658f" stroke-width="0.55" stroke-linecap="round"/>
+<!-- The renderer reuses these layers immediately after each manifest target. -->
+
+
+
+
+</svg>

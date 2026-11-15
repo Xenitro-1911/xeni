@@ -123,7 +123,7 @@
   <g fill="#71619E" stroke="#51476F" stroke-width="0.6" stroke-linejoin="round">
     <path d="M23 50 C15 49 8.5 52.5 6.8 58 L9.5 57.6 L7.6 62.4 L11.2 61 L10.2 65.6 L15.4 62.6 L17 66.2 L20.2 62.2 L23 64 Z"/><path d="M51 50 C59 49 65.5 52.5 67.2 58 L64.5 57.6 L66.4 62.4 L62.8 61 L63.8 65.6 L58.6 62.6 L57 66.2 L53.8 62.2 L51 64 Z"/>
   </g>
-  <rect x="21" y="46" width="30" height="20" rx="10" fill="url(#body-shade)" stroke="#51476F" stroke-width="0.8"/>
+  <rect id="body-tint" x="21" y="46" width="30" height="20" rx="10" fill="url(#body-shade)" stroke="#51476F" stroke-width="0.8"/>
   <g stroke="#51476F" stroke-width="0.7">
     <ellipse cx="28.4" cy="66.6" rx="4.4" ry="2.6" fill="#E9E4F5"/>
     <ellipse cx="45.6" cy="66.6" rx="4.4" ry="2.6" fill="#E9E4F5"/>
@@ -156,7 +156,7 @@
   <circle cx="37" cy="59.2" r="5.4" fill="none" stroke="#B9A2E4" stroke-width="0.5"/>
   <path d="M37 54.2 L38.5 57.7 L41.8 59.2 L38.5 60.7 L37 64.2 L35.5 60.7 L32.2 59.2 L35.5 57.7 Z" fill="url(#silver)" stroke="#71619E" stroke-width="0.6" stroke-linejoin="round"/>
   <path d="M37 57 L38 59.2 L37 61.4 L36 59.2 Z" fill="#F2F0FF"/>
-  <ellipse cx="37" cy="37.6" rx="19" ry="14" fill="url(#face-shade)" stroke="#78638F" stroke-width="0.6"/>
+  <ellipse id="face-tint" cx="37" cy="37.6" rx="19" ry="14" fill="url(#face-shade)" stroke="#78638F" stroke-width="0.6"/>
   <ellipse cx="25.8" cy="46.2" rx="4.2" ry="2.4" fill="#FFC1D5" opacity="0.65"/>
   <ellipse cx="48.2" cy="46.2" rx="4.2" ry="2.4" fill="#FFC1D5" opacity="0.65"/>
   <path d="M9.8 37 C8.8 18 21 6.6 37 6.6 C53 6.6 65 18 64 37 C62 31.4 57 26.4 50 25.4 C42 24.4 33 24.8 25 27.8 C19 30.2 13 33.4 9.8 37 Z" fill="url(#hair-main)"/>

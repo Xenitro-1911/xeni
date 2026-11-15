@@ -7,5 +7,6 @@
   "glow": "#B6F25A",
   "accent": "#F7F9F0",
   "tintHolding": "#c3e0fd",
-  "tintZip": "#ffd9e8"
+  "tintZip": "#ffd9e8",
+  "tintTarget": ["lime-face"]
 }

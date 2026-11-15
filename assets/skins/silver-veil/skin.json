@@ -1,0 +1,12 @@
+{
+  "id": "silver-veil",
+  "name": "Silver Veil",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#DDE4FF",
+  "accent": "#A7A0DE",
+  "tintTarget": ["base-body", "face-plate"],
+  "tintHolding": "#A7A0DE",
+  "tintZip": "#A7A0DE"
+}

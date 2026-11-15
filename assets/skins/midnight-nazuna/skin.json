@@ -1,0 +1,15 @@
+{
+  "id": "midnight-nazuna",
+  "name": "Midnight Babe",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#C5EFFF",
+  "accent": "#73DDF5",
+  "tintTarget": [
+    "base-body",
+    "face-plate"
+  ],
+  "tintHolding": "#73DDF5",
+  "tintZip": "#73DDF5"
+}

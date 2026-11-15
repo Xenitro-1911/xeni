@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" width="96" height="96">
+  <defs>
+    <linearGradient id="base-shade" x1="0" y1="0" x2="0.2" y2="1"><stop offset="0.4" stop-color="#fcfaff"/><stop offset="1" stop-color="#e8e4f4"/></linearGradient>
+    <linearGradient id="silver" x1="0.1" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#f4f3ff"/><stop offset="0.4" stop-color="#dfdff2"/><stop offset="0.75" stop-color="#c9c5e7"/><stop offset="1" stop-color="#a6a0cc"/></linearGradient>
+    <linearGradient id="silver-shadow" x1="0" y1="0" x2="1" y2="0.8"><stop offset="0" stop-color="#c9c5e7"/><stop offset="0.6" stop-color="#a6a0cc"/><stop offset="1" stop-color="#77749d"/></linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0.5" y2="1"><stop offset="0.25" stop-color="#f8faff"/><stop offset="0.6" stop-color="#dce9fa"/><stop offset="1" stop-color="#b6cee9"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0.5"><stop offset="0" stop-color="#a77d38"/><stop offset="0.3" stop-color="#f2d889"/><stop offset="0.6" stop-color="#d6ad55"/><stop offset="1" stop-color="#a77d38"/></linearGradient>
+    <linearGradient id="navy" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#5571ab"/><stop offset="0.45" stop-color="#344c85"/><stop offset="1" stop-color="#202c54"/></linearGradient>
+    <linearGradient id="tint-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6f3ff"/><stop offset="0.55" stop-color="#bfdfff"/><stop offset="1" stop-color="#94c6fb"/></linearGradient>
+    <linearGradient id="zip-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2f7"/><stop offset="0.55" stop-color="#ffd6e6"/><stop offset="1" stop-color="#f9b9d2"/></linearGradient>
+    <radialGradient id="tint-gloss"><stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <!-- Folded bow loops and forked tails stay behind the hair. -->
+  <g id="ribbon-tails" fill="url(#ribbon)" stroke="#4b5371" stroke-width="0.65" stroke-linejoin="round">
+    <path d="M17 24Q13 37 10 49L7 62L13 60L17 65Q20 46 24 30Z"/>
+    <path d="M54 24Q60 39 62 49L66 64L60 61L56 66Q54 45 48 30Z"/>
+    <path d="M16 30Q14 47 10 59L13 57L16 61L21 32Z" fill="#8eaed4" stroke="none"/>
+    <path d="M55 32L59 58L63 60Q60 45 57 34Z" fill="#b6cee9" stroke="none"/>
+  </g>
+  <g id="head-bow" fill="url(#ribbon)" stroke="#4b5371" stroke-width="0.7" stroke-linejoin="round">
+    <path d="M28 13Q18 6 9 10L10 18L13 28Q21 26 30 21Z"/>
+    <path d="M46 14Q53 9 64 12L63 20L59 28Q52 25 44 21Z"/>
+    <path d="M10 12Q20 15 28 17M11 18Q20 20 28 19M13 24Q20 21 25 21M48 17Q55 18 63 14M49 20Q55 22 62 20" fill="none" stroke="#8eaed4" stroke-width="0.6"/>
+    <path d="M13 28L23 17L28 20Z" fill="#b6cee9"/>
+    <path d="M59 28L54 18L46 20Z" fill="#8eaed4"/>
+    <path d="M10 10Q18 7 28 13L27 15Q17 10 10 12Z" fill="#f8faff"/>
+    <path d="M46 14Q55 10 64 12L63.5 14Q54 12 47 16Z" fill="#dce9fa"/>
+  </g>
+  <g id="bow-buttons" fill="#c7a35b" stroke="#8d754b" stroke-width="0.35">
+    <circle cx="14.2" cy="10.4" r="0.8"/><circle cx="18.5" cy="10.6" r="0.8"/><circle cx="23" cy="12" r="0.8"/>
+    <circle cx="52" cy="13.3" r="0.8"/><circle cx="56.5" cy="12.6" r="0.8"/><circle cx="61" cy="13" r="0.8"/>
+  </g>
+  <g id="rear-hair" fill="url(#silver-shadow)" stroke="#666585" stroke-width="0.65" stroke-linejoin="round">
+    <path d="M16 31Q11 18 23 10Q39 3 52 14Q61 22 59 36L63 56Q65 61 62 65L56 62L53 66L20 66Q12 62 14 53Z"/>
+  </g>
+  <g id="long-rear-strands" fill="url(#silver)" stroke="#77749d" stroke-width="0.55" stroke-linejoin="round">
+    <path d="M17 29Q18 43 13 54Q10 61 15 65L20 67Q16 59 21 50L24 32Z"/>
+    <path d="M51 28Q58 39 56 50Q55 61 63 62L60 66Q53 65 51 59Q52 65 56 67Q46 67 47 55L46 35Z"/>
+    <path d="M17 41Q15 56 18 61M55 39Q59 53 61 56" fill="none" stroke="#d6e7fa" stroke-width="0.85"/>
+  </g>
+  <!-- Plain fill targets are direct shapes: keep the first root rect as the wand anchor.
+       Their separate outline siblings paint after the renderer's clipped tint layers. -->
+  <rect id="base-body" x="20" y="34" width="34" height="34" rx="12" fill="url(#base-shade)"/>
+  <rect x="20" y="34" width="34" height="34" rx="12" fill="none" stroke="#666585" stroke-width="0.6"/>
+  <g id="feet" fill="#202c54" stroke="#1b2345" stroke-width="0.6">
+    <path d="M25 64Q22 67 24 69L30 69L32 65Z"/><path d="M43 65L45 69L51 69Q53 67 49 64Z"/>
+  </g>
+  <path id="face-plate" d="M18 29Q20 18 36 17Q53 18 56 29L55 40Q51 49 37 51Q23 49 19 40Z" fill="url(#base-shade)"/>
+  <path d="M18 29Q20 18 36 17Q53 18 56 29L55 40Q51 49 37 51Q23 49 19 40Z" fill="none" stroke="#77749d" stroke-width="0.55"/>
+  <g id="elf-ears" fill="#f5e4e8" stroke="#77749d" stroke-width="0.65" stroke-linejoin="round">
+    <path d="M20 33L10 30Q12 37 20 39Z"/><path d="M54 34L62 31Q60 37 54 39Z"/>
+    <path d="M18 35L12.5 32.5L17.5 37M56 35L60 33L56 37" fill="#dcafc9" stroke="#d7bbcf" stroke-width="0.5"/>
+  </g>
+  <!-- Formal jacket, pointed white collar, and layered gold jabot. -->
+  <g id="navy-outfit" stroke="#1b2345" stroke-width="0.6" stroke-linejoin="round">
+    <path d="M23 48Q18 49 16 55L18 62L24 60L24 65Q37 69 50 65L50 60L56 62L58 55Q55 49 50 48Z" fill="url(#navy)"/>
+    <path d="M29 47L36 50L44 47L45 53L37 56L28 53Z" fill="#b6cee9" stroke="#4b5371"/>
+    <path d="M26 50L34 54L29 59L27 55L23 55Z" fill="#f6f8ff" stroke="#77749d"/>
+    <path d="M48 50L40 54L45 59L47 55L51 55Z" fill="#f6f8ff" stroke="#77749d"/>
+    <path d="M25 58L27 63L31 65M49 58L47 63L43 65" fill="none" stroke="#5571ab" stroke-width="0.8"/>
+    <path d="M33 56L37 60L41 56L40 65L37 67L34 65Z" fill="#202c54"/>
+    <path d="M21 50L25 51L23 54L18 54M53 50L49 51L51 54L56 54" fill="#f6f8ff" stroke="#77749d"/>
+  </g>
+  <g id="chest-ornament" fill="url(#gold)" stroke="#a77d38" stroke-width="0.45" stroke-linejoin="round">
+    <path d="M36 50L38 50Q39 53 42 54L38 56L33 54Q36 53 36 50Z"/>
+    <path d="M34 54L40 54L43 57L38 58L32 57Z"/>
+    <path d="M34 57L40 57L42 59L37 60L32 59Z"/>
+    <circle cx="37" cy="50.7" r="1.1" fill="#f2d889"/>
+    <path d="M36 52L35 54M37 55L36 57M37 58L36 59" fill="none" stroke="#f2d889"/>
+  </g>
+  <g id="collar-buttons" fill="#b6cee9" stroke="#4b5371" stroke-width="0.45"><circle cx="27" cy="52.4" r="1.15"/><circle cx="47" cy="52.4" r="1.15"/><path d="M26.6 51.9L27.3 52.6M46.6 51.9L47.3 52.6" stroke="#fff"/></g>
+  <g id="gold-tassels" stroke="#a77d38" stroke-width="0.5" stroke-linejoin="round" fill="url(#gold)">
+    <path d="M18 37L18 41" fill="none" stroke-width="0.7"/><path d="M17 40Q17 43 13 45L14 48Q17 50 22 47Q20 43 19 40Z"/>
+    <path d="M55 38L55 42" fill="none" stroke-width="0.7"/><path d="M54 41Q54 44 51 46L52 49Q56 51 60 47Q57 44 56 41Z"/>
+    <path d="M17 42L15 47M18 42L18 48M19 42L21 47M54 43L53 48M55 43L56 49M56 43L58 47" fill="none" stroke="#f2d889" stroke-width="0.6"/>
+  </g>
+  <g id="main-hair-mass" stroke="#77749d" stroke-width="0.65" stroke-linejoin="round">
+    <path d="M16 31Q11 21 21 12Q29 5 39 8Q50 7 57 20Q62 29 58 37L54 43L51 38L23 31L20 41Q15 37 16 31Z" fill="url(#silver)"/>
+    <path d="M34 9Q24 12 22 22L18 32Q15 23 23 15Q28 10 34 9Z" fill="#f4f3ff" stroke="none"/>
+    <path d="M43 10Q55 17 56 31L53 39Q62 33 57 22Q53 13 43 10Z" fill="url(#silver-shadow)"/>
+  </g>
+  <!-- Both eyes retain blink/glance hooks. The fringe is deliberately painted AFTER them. -->
+  <g class="eyes" id="eyes">
+    <g class="eye">
+      <path d="M24 39.5Q28 37.8 32 39.5L31.4 43Q28.2 45.3 25 43Z" fill="#e7a6e5" stroke="#75458e" stroke-width="0.55"/>
+      <ellipse cx="28.5" cy="41.2" rx="1.9" ry="2.5" fill="#b76bc7"/><ellipse cx="28.5" cy="41.5" rx="0.75" ry="1.7" fill="#75458e"/>
+      <circle cx="29.2" cy="40.2" r="0.65" fill="#fff"/>
+      <path d="M23.3 39L32.5 39.4" stroke="#666585" stroke-width="0.9" stroke-linecap="round"/>
+    </g>
+    <g class="eye">
+      <path d="M42 39.5Q46 37.8 50 39.5L49.4 43Q46.2 45.3 43 43Z" fill="#e7a6e5" stroke="#75458e" stroke-width="0.55"/>
+      <ellipse cx="46.3" cy="41.2" rx="1.9" ry="2.5" fill="#b76bc7"/><ellipse cx="46.3" cy="41.5" rx="0.75" ry="1.7" fill="#75458e"/>
+      <circle cx="47" cy="40.2" r="0.65" fill="#fff"/>
+      <path d="M41.3 39L50.5 39.4" stroke="#666585" stroke-width="0.9"/>
+    </g>
+  </g>
+  <g id="front-bangs" stroke="#77749d" stroke-width="0.6" stroke-linejoin="round">
+    <path d="M35 10Q22 14 22 28Q22 34 25 38L29 37Q25 33 27 27Q31 21 35 10Z" fill="url(#silver)"/>
+    <path d="M36 9Q32 20 36 28Q40 36 49 39Q46 42 41 42Q50 47 55 39Q61 28 52 17Q45 9 36 9Z" fill="url(#silver-shadow)"/>
+    <path d="M36 9Q32 21 37 30Q41 36 47 38Q43 38 39 36Q43 42 50 41Q57 34 54 24Q51 14 43 11Z" fill="url(#silver)"/>
+    <path d="M39 11Q36 22 40 29Q44 35 49 36Q46 34 44 29Q42 21 44 15" fill="none" stroke="#a6a0cc" stroke-width="0.7"/>
+    <path d="M47 16Q55 26 52 34Q51 38 48 40" fill="none" stroke="#77749d" stroke-width="0.5"/>
+    <path d="M54 30Q56 38 50 43L45 44Q53 47 57 40Q60 35 58 29" fill="url(#silver-shadow)"/>
+  </g>
+  <g id="side-locks" fill="url(#silver)" stroke="#77749d" stroke-width="0.6" stroke-linejoin="round">
+    <path d="M22 22Q17 30 21 40Q22 44 27 46Q23 46 20 43Q22 52 29 57Q33 61 30 65Q38 61 31 54Q25 47 24 39Q20 30 25 21Z"/>
+    <path d="M19 38Q18 49 20 55Q21 60 17 63Q24 63 24 58Q23 51 21 46Z" fill="url(#silver-shadow)"/>
+    <path d="M55 37Q60 41 57 48Q54 54 57 59Q59 62 63 60Q60 65 55 61Q51 56 53 48Q55 43 55 37Z"/>
+    <path d="M59 35Q63 41 60 46Q65 43 63 38" fill="none"/>
+  </g>
+  <g id="hair-highlights" fill="#f4f3ff" opacity="0.9">
+    <path d="M30 13Q23 19 23 26L25 28Q24 21 30 13Z"/>
+    <path d="M37 13Q35 20 37 25L40 27Q38 21 39 16Z"/>
+    <path d="M42 14Q49 18 51 24L50 27Q48 20 42 17Z"/>
+    <path d="M21 32Q21 39 25 42L24 39Z"/>
+    <path d="M25 48Q27 55 31 59L31 61Q34 59 25 48Z"/>
+    <path d="M56 49Q54 56 58 60Q56 54 58 48Z"/>
+  </g>
+  <g id="ahoge" fill="url(#silver)" stroke="#666585" stroke-width="0.65" stroke-linejoin="round">
+    <path d="M37 10Q36 3 40 2Q45 3 46 11Q43 6 40 5Q38 7 38 12L37 14Z"/>
+    <path d="M38 8Q38.5 4 40 3.7Q43 5 44 7" fill="none" stroke="#f4f3ff" stroke-width="0.6"/>
+  </g>
+  <g id="teacup" stroke="#555a75" stroke-width="0.55" stroke-linejoin="round">
+    <path d="M41 59Q46 58 45 61Q44 64 41 63" fill="none" stroke="#d6ad55" stroke-width="1.1"/>
+    <path d="M32 58.5L33 64Q37 67 41 64L42 58.5Z" fill="#c6d9f2"/>
+    <ellipse cx="37" cy="58.5" rx="5" ry="1.6" fill="#555a75" stroke="#d6ad55" stroke-width="0.65"/>
+    <path d="M35 62L37 60.5L39 62L37 63.5Z" fill="#d6ad55" stroke="none"/>
+    <path d="M33.7 60.5L34.3 63.5" stroke="#f8faff" stroke-width="0.7"/>
+  </g>
+  <g id="rest-arms" fill="none" stroke-linecap="round">
+    <path d="M26 59Q28 62 32 61M48 59Q46 62 42 61" stroke="#1b2345" stroke-width="3.6"/>
+    <path d="M26 58.8Q28 61.7 32 60.8M48 58.8Q46 61.7 42 60.8" stroke="#5571ab" stroke-width="2.5"/>
+  </g>
+  <!-- Overlay sources are clipped and placed after each plain target by skins.js. -->
+  
+  
+  
+  
+  
+  
+  
+</svg>

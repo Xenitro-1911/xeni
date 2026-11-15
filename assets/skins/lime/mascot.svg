@@ -65,7 +65,7 @@
     <ellipse cx="35" cy="17" rx="15" ry="6" fill="url(#tint-gloss)"/>
   </g>
   <!-- Face plate, peaked at the centre parting. -->
-  <path d="M37 23.5 Q43 26 50 29.5 Q56 33 56 40 L56 50 Q56 59 47 59 L27 59 Q18 59 18 50 L18 40 Q18 33 24 29.5 Q31 26 37 23.5 Z" fill="#F7F9F0"/>
+  <path id="lime-face" d="M37 23.5 Q43 26 50 29.5 Q56 33 56 40 L56 50 Q56 59 47 59 L27 59 Q18 59 18 50 L18 40 Q18 33 24 29.5 Q31 26 37 23.5 Z" fill="#F7F9F0"/>
   <!-- Feet nubs at the plate's bottom edge. -->
   <ellipse cx="30" cy="60.5" rx="3.6" ry="2.3" fill="#F7F9F0"/>
   <ellipse cx="44" cy="60.5" rx="3.6" ry="2.3" fill="#F7F9F0"/>

@@ -80,7 +80,7 @@
   <g fill="#E5E8F3" stroke="#34394F" stroke-width="1"><ellipse cx="27" cy="66.5" rx="5.4" ry="3.2"/><ellipse cx="47" cy="66.5" rx="5.4" ry="3.2"/></g>
   <g class="shelf-tint" fill="#9ED0F8" fill-opacity="0.8"><ellipse cx="27" cy="66.5" rx="5.4" ry="3.2"/><ellipse cx="47" cy="66.5" rx="5.4" ry="3.2"/></g>
   <g class="zip-tint" fill="#F4B9D2" fill-opacity="0.85"><ellipse cx="27" cy="66.5" rx="5.4" ry="3.2"/><ellipse cx="47" cy="66.5" rx="5.4" ry="3.2"/></g>
-  <rect x="6" y="38" width="62" height="28" rx="14" fill="url(#mascot-shade)" stroke="#34394F" stroke-width="1.1"/>
+  <rect id="body-tint" x="6" y="38" width="62" height="28" rx="14" fill="url(#mascot-shade)" stroke="#34394F" stroke-width="1.1"/>
   <g class="shelf-tint">
     <rect x="6" y="38" width="62" height="28" rx="14" fill="url(#tint-body)"/>
     <ellipse cx="37" cy="50" rx="17" ry="6" fill="url(#tint-gloss)"/>
@@ -89,7 +89,7 @@
     <rect x="6" y="38" width="62" height="28" rx="14" fill="url(#zip-body)"/>
     <ellipse cx="37" cy="50" rx="17" ry="6" fill="url(#tint-gloss)"/>
   </g>
-  <use href="#p-face" fill="url(#face-shade)"/>
+  <use id="face-tint" href="#p-face" fill="url(#face-shade)"/>
   <ellipse cx="22.5" cy="48.5" rx="3" ry="1.8" fill="#E8C9D6" opacity="0.5"/><ellipse cx="51.5" cy="48.5" rx="3" ry="1.8" fill="#E8C9D6" opacity="0.5"/>
   <g class="shelf-tint" fill="url(#tint-body)" fill-opacity="0.85"><use href="#p-face"/></g>
   <g class="zip-tint" fill="url(#zip-body)" fill-opacity="0.9"><use href="#p-face"/></g>

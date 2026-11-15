@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" width="96" height="96">
+<defs><linearGradient id="base" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eeedf7"/></linearGradient><linearGradient id="holding" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#e6f3ff"/><stop offset="0.5" stop-color="#bfdfff"/><stop offset="1" stop-color="#94c6fb"/></linearGradient><linearGradient id="zip" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#fff2f7"/><stop offset="0.5" stop-color="#ffd6e6"/><stop offset="1" stop-color="#f9b9d2"/></linearGradient><radialGradient id="gloss"><stop stop-color="#fff" stop-opacity="0.85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><linearGradient id="hair" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#38314f"/><stop offset="0.5" stop-color="#25243a"/><stop offset="1" stop-color="#171724"/></linearGradient><linearGradient id="hair-lock" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#444a70"/><stop offset="0.5" stop-color="#25243a"/><stop offset="1" stop-color="#171724"/></linearGradient><linearGradient id="uniform" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#f9f8fc"/><stop offset="0.5" stop-color="#eeeaf2"/><stop offset="1" stop-color="#c8c4df"/></linearGradient><linearGradient id="gold" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#f5de91"/><stop offset="0.5" stop-color="#d7b55e"/><stop offset="1" stop-color="#94703c"/></linearGradient></defs>
+<!-- Compact asymmetric cape, behind body and runtime wand hands. -->
+<g stroke="#51476f" stroke-width="0.7" stroke-linejoin="round">
+<path d="M20 43Q11 47 10 56L7 65Q16 62 24 67L31 54Z" fill="url(#uniform)"/>
+<path d="M53 43Q61 46 62 56L66 69Q56 65 48 67L44 54Z" fill="url(#uniform)"/>
+<path d="M20 48L12 61L23 65L28 54M54 48L61 64L50 65L46 54" fill="#394476" stroke="#d7b55e" stroke-width="0.8"/>
+<path d="M12 54L19 49L15 58M59 53L55 49L60 60" fill="none" stroke="#c8c4df"/>
+</g>
+<path d="M15 35Q9 23 19 13Q30 4 44 9Q60 10 62 27L59 44L62 48L53 46L21 48L13 47L16 43Z" fill="url(#hair)" stroke="#171724" stroke-width="0.75"/>
+<rect id="base-body" x="20" y="35" width="34" height="33" rx="12" fill="url(#base)"/>
+<rect x="20" y="35" width="34" height="33" rx="12" fill="none" stroke="#51476f" stroke-width="0.6"/>
+<path d="M24 65L23 69H30L32 65M42 65L44 69H51L50 65" fill="#232944" stroke="#171724" stroke-width="0.6"/>
+<path id="face-plate" d="M17 27Q20 17 37 18Q54 17 57 29L55 40Q51 49 37 51Q23 49 19 41Z" fill="url(#base)"/>
+<path d="M17 27Q20 17 37 18Q54 17 57 29L55 40Q51 49 37 51Q23 49 19 41Z" fill="none" stroke="#666185" stroke-width="0.55"/>
+<!-- Dark-blue chest framed by white ceremonial panels. -->
+<path d="M23 47L37 50L51 47L52 65Q37 69 22 65Z" fill="#303a69" stroke="#232944" stroke-width="0.7"/>
+<g fill="url(#uniform)" stroke="url(#gold)" stroke-width="0.9" stroke-linejoin="round">
+<path d="M23 46L31 51L30 57L35 65L23 63L20 53Z"/>
+<path d="M51 46L43 51L44 57L39 65L51 63L54 53Z"/>
+<path d="M22 44L18 48L11 50L15 54L25 51L29 49Z"/>
+<path d="M52 44L57 48L63 50L59 54L49 51L45 49Z"/>
+<path d="M21 43L30 47L35 53L28 52L23 49Z"/>
+<path d="M53 42L44 47L39 53L46 52L51 48Z"/>
+</g>
+<path d="M24 45L29 48L31 50M50 44L45 48L43 50" fill="none" stroke="#94703c" stroke-width="0.55"/>
+<path d="M16 51L23 49M51 49L58 51M26 56L30 62M48 56L44 62" fill="none" stroke="#f5de91" stroke-width="0.65"/>
+<path d="M33 50L37 48L41 50L40 56L37 59L34 56Z" fill="url(#gold)" stroke="#94703c" stroke-width="0.5"/>
+<path d="M37 50L39.4 52L38.8 55.5L37 57L35.2 55.5L34.6 52Z" fill="#8b1e38"/>
+<path d="M37 50L39.4 52L37 55Z" fill="#f17a86"/><path d="M37 50L34.6 52L37 55L35.2 55.5Z" fill="#c53855"/>
+<path d="M31 58L33 60L31 62L30 60M43 58L45 60L43 62L41 60" fill="url(#gold)"/>
+<!-- Layered diagonal fringe and long, pointed cheek locks. -->
+<g fill="url(#hair)" stroke="#171724" stroke-width="0.65" stroke-linejoin="round">
+<path d="M15 28Q13 17 25 10Q37 5 48 10L53 9L52 12Q61 17 60 27L57 35L53 28Q48 24 43 23L25 28L20 38L18 44Q12 37 15 28Z"/>
+<path d="M28 11Q18 23 22 34L27 41Q20 39 17 33Q15 21 28 11Z" fill="url(#hair-lock)"/>
+<path d="M33 10Q25 19 27 28Q30 35 36 39Q28 38 24 33Q21 21 33 10Z"/>
+<path d="M36 10Q31 21 36 28L41 35Q35 33 31 29L33 38Q26 30 28 22Z" fill="url(#hair-lock)"/>
+<path d="M40 10Q39 19 45 26L50 34Q43 30 40 26L42 36Q35 29 34 22Z"/>
+<path d="M44 11Q54 17 54 27L52 36L50 29Q51 20 44 11Z" fill="url(#hair-lock)"/>
+<path d="M56 22Q61 31 57 40L54 45L58 44Q55 49 50 47Q55 39 53 33Z"/>
+<path d="M18 28Q15 37 21 44L25 47Q18 47 14 43L17 44Q12 36 15 31Z"/>
+<path d="M29 10Q38 5 46 9L49 6Q48 9 51 11L54 12" fill="none"/>
+</g>
+<g fill="#666185" opacity="0.5"><path d="M25 15Q20 23 22 29L21 23Z"/><path d="M33 13Q28 22 31 28Q30 21 35 14Z"/><path d="M40 14Q40 21 45 26L44 23Z"/><path d="M48 15Q55 22 53 28L52 23Z"/></g>
+<!-- Small royal-blue cup, gold rim, rounded white gloves. -->
+<path d="M41 60Q45 59 44 62Q44 65 41 64" fill="none" stroke="#d7b55e" stroke-width="1.1"/>
+<path d="M32 59L33 66Q37 68 41 66L42 59Z" fill="#232944" stroke="#171724" stroke-width="0.55"/>
+<ellipse cx="37" cy="59" rx="5" ry="1.6" fill="#171724" stroke="#d7b55e" stroke-width="0.65"/>
+<path d="M35 63L37 61L39 63L37 65Z" fill="none" stroke="#d7b55e" stroke-width="0.45"/>
+<path d="M25 59Q28 64 32 62M49 59Q46 64 42 62" fill="none" stroke="#c8c4df" stroke-width="3.5" stroke-linecap="round"/>
+<path d="M25 58.8Q28 62.5 31 61.7M49 58.8Q46 62.5 43 61.7" fill="none" stroke="#f9f8fc" stroke-width="2.5" stroke-linecap="round"/>
+<g class="eyes" id="eyes">
+<g class="eye"><path d="M25 40L32.5 40.6L31.5 43.4Q28 45 25.8 42.7Z" fill="#a17ad1" stroke="#30263f" stroke-width="0.55"/><ellipse cx="29" cy="41.8" rx="0.8" ry="1.7" fill="#6c4c9c"/><circle cx="29.7" cy="41.1" r="0.5" fill="#d8c1ff"/><path d="M24.4 39.7L33 40.4" stroke="#30263f" stroke-width="0.85"/></g>
+<g class="eye"><path d="M41.5 40.6L49 40L48.2 42.7Q46 45 42.5 43.4Z" fill="#a17ad1" stroke="#30263f" stroke-width="0.55"/><ellipse cx="45.8" cy="41.8" rx="0.8" ry="1.7" fill="#6c4c9c"/><circle cx="46.5" cy="41.1" r="0.5" fill="#d8c1ff"/><path d="M41 40.4L49.6 39.7" stroke="#30263f" stroke-width="0.85"/></g>
+</g>
+<path d="M35 46Q37.5 47 40 45.8" fill="none" stroke="#666185" stroke-width="0.5" stroke-linecap="round"/>
+<!-- The renderer reuses these layers immediately after each manifest target. -->
+
+
+
+
+</svg>

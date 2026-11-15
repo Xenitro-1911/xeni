@@ -1,0 +1,15 @@
+{
+  "id": "imperial-lelouch",
+  "name": "G.O.A.T",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#E9D8FF",
+  "accent": "#B99BE8",
+  "tintTarget": [
+    "base-body",
+    "face-plate"
+  ],
+  "tintHolding": "#B99BE8",
+  "tintZip": "#B99BE8"
+}

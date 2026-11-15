@@ -24,7 +24,8 @@ the page animates.
   "glow": "#3ddc84",
   "accent": "#eceef3",
   "tintHolding": "#c3e0fd",
-  "tintZip": "#ffd9e8"
+  "tintZip": "#ffd9e8",
+  "tintTarget": ["face-plate"]
 }
 ```
 
@@ -38,9 +39,21 @@ the page animates.
 | `accent` | Hex colour | The body colour the page draws outside the SVG: the wands' nubs (`--skin-accent`) |
 | `tintHolding` (optional) | Hex colour | The nubs while the shelf holds items (`--skin-tint-holding`) |
 | `tintZip` (optional) | Hex colour | The nubs in zip mode (`--skin-tint-zip`) |
+| `tintTarget` (optional) | Array of at most 8 element ids matching `[A-Za-z][A-Za-z0-9_-]{0,31}` | Restricts both SVG tint overlays to the union of those mascot artwork elements |
 
 A missing optional colour falls back to today's value (`styles.css`). The blue and pink tint
 *gradients* themselves are part of the skin's SVG (section 2).
+
+By default, the `.shelf-tint` and `.zip-tint` artwork a skin supplies paints across the whole
+mascot exactly as it did before. A skin can provide `tintTarget` to clip those existing overlay
+layers to selected artwork. Each id must name an element or group in the sanitized `mascot.svg`.
+The target is a union: the blue holding tint and pink zip tint draw only inside those shapes;
+hair, accessories, status and lock indicators, wand artwork, and external glow remain unchanged.
+The normal CSS opacity fades and zip-mode replacement behavior still apply.
+
+`tintTarget` is intentionally non-fatal. If it is absent, empty, malformed, or none of its ids
+survive sanitizing, the skin keeps the original whole-mascot tint behavior. The loader emits one
+warning only when the field was supplied but cannot be used; it never skips a skin for this field.
 
 ### `mascot.svg` (512 KB at most)
 
@@ -110,7 +123,8 @@ show.
   Nothing there is ever written.
 - **Which folders:** only those whose name is a valid id are looked at, up to 64.
 - **Checks:** each skin's manifest, files and SVGs are checked as in section 1. The mascot also
-  has to have the required ids and classes.
+  has to have the required ids and classes. An invalid or unresolved optional `tintTarget` is
+  ignored with one warning and leaves the skin's whole-mascot tint behavior in place.
 - **Failures:** a skin that fails is skipped with one log line: `[xeni] skins: skipped "<folder>":
   <reason>`. The SVG's content is never logged. Nothing here throws.
 - **Choice:** the saved `mascot.skin` if that skin loaded, otherwise `classic`, otherwise the
@@ -129,7 +143,7 @@ styles) is a third layer.
 | | |
 |---|---|
 | `window.xeni.skins.list()` | `[{ id, name, preview (data:image/svg+xml;base64,…), glow, accent, tintHolding, tintZip }]`, for every loaded skin. |
-| `window.xeni.skins.get()` | The chosen skin: `{ id, name, svg (cleaned), glow, accent, tintHolding, tintZip }`, or `null`. |
+| `window.xeni.skins.get()` | The chosen skin: `{ id, name, svg (cleaned), glow, accent, tintHolding, tintZip, tintTarget }`, or `null`. |
 | `window.xeni.skins.set(id)` | Chooses a loaded skin and saves it. Returns `{ ok: true, id }` or `{ ok: false }`. |
 | `window.xeni.skins.onChanged(cb)` | `cb(skin)` (as `get()` returns it) after any change. |
 | Setting `mascot.skin` | A string, allowed only when it is a loaded skin's id. It is the same choice: `settings.set('mascot.skin', id)` does what `skins.set(id)` does, and either one reports `xeni:settings-changed` and `xeni:skin-changed`. |

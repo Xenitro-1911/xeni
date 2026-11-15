@@ -1,0 +1,14 @@
+{
+  "id": "crimson-ellen",
+  "name": "Crimson Bat",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#F5F1F7",
+  "accent": "#C52D57",
+  "tintHolding": "#c3e0fd",
+  "tintZip": "#ffd9e8",
+  "tintTarget": [
+    "body-tint"
+  ]
+}

@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72">
+  <title>Crimson Ellen</title>
+  <desc>A white companion with a layered charcoal and crimson bob, frilled silver maid crown, small bat wings and a coffee mug.</desc>
+  <defs>
+    <linearGradient id="mascot-shade" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0.5" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e5e5eb"/>
+    </linearGradient>
+    <linearGradient id="hair-tips" gradientUnits="userSpaceOnUse" x1="0" y1="19" x2="0" y2="50">
+      <stop offset="0" stop-color="#25252c"/>
+      <stop offset="0.45" stop-color="#25252c"/>
+      <stop offset="0.7" stop-color="#722139"/>
+      <stop offset="0.9" stop-color="#a62648"/>
+      <stop offset="1" stop-color="#cf3658"/>
+    </linearGradient>
+    <linearGradient id="fringe-shade" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="39">
+      <stop offset="0" stop-color="#35343d"/>
+      <stop offset="0.65" stop-color="#25252c"/>
+      <stop offset="0.88" stop-color="#722139"/>
+      <stop offset="1" stop-color="#a62648"/>
+    </linearGradient>
+    <linearGradient id="frill-shade" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0.25" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d8d9e0"/>
+    </linearGradient>
+    <linearGradient id="silver-shade" x1="0" y1="0" x2="1" y2="0.7">
+      <stop offset="0" stop-color="#f1f2f6"/>
+      <stop offset="0.5" stop-color="#c4c6d0"/>
+      <stop offset="1" stop-color="#797c89"/>
+    </linearGradient>
+    <linearGradient id="wing-shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#47434f"/>
+      <stop offset="1" stop-color="#25252c"/>
+    </linearGradient>
+    <linearGradient id="mug-shade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#9a7757"/>
+      <stop offset="1" stop-color="#6e5039"/>
+    </linearGradient>
+    <linearGradient id="tint-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e6f3ff"/>
+      <stop offset="0.55" stop-color="#bfdfff"/>
+      <stop offset="1" stop-color="#94c6fb"/>
+    </linearGradient>
+    <radialGradient id="tint-gloss">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tint-glow">
+      <stop offset="0.7" stop-color="#5aa9ff" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#5aa9ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="zip-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff2f7"/>
+      <stop offset="0.55" stop-color="#ffd6e6"/>
+      <stop offset="1" stop-color="#f9b9d2"/>
+    </linearGradient>
+    <radialGradient id="zip-glow">
+      <stop offset="0.7" stop-color="#ff8fbd" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ff8fbd" stop-opacity="0"/>
+    </radialGradient>
+    <!-- The silhouette mask gives all the artwork the existing full-character tints. -->
+    <clipPath id="character-clip">
+      <rect x="18" y="18" width="38" height="50" rx="12"/>
+      <path d="M12 42 Q3 45 1.5 56 Q7 49 10 55 Q12 49 20 53 L21 45 Z M60 42 Q69 46 70.5 56 Q65 50 62 55 Q60 49 54 53 L53 45 Z"/>
+      <path d="M13 27 Q15 15 22 12 Q25 5 37 5 Q49 5 53 13 Q60 17 61 29 Q64 37 59 42 Q60 47 64 47 Q59 51 54 49 Q52 53 48 50 L25 50 Q20 53 17 49 Q12 51 9 47 Q15 45 13 38 Z"/>
+    </clipPath>
+  </defs>
+  <!-- Wings stay behind the body and the runtime-inserted wands. -->
+  <g id="bat-wings" fill="url(#wing-shade)" stroke="#17171d" stroke-width="0.8" stroke-linejoin="round">
+    <path d="M20 47 Q15 46 12 42 Q4 45 1.5 56 Q7 49 10 55 Q12 49 20 53 Q23 51 20 47Z"/>
+    <path d="M54 47 Q58 46 60 42 Q68 46 70.5 56 Q65 50 62 55 Q60 49 54 53 Q51 51 54 47Z"/>
+    <path d="M12 43 Q11 48 10 52 M60 43 Q61 48 62 52" fill="none" stroke="#55515c" stroke-width="0.55"/>
+  </g>
+  <g id="rear-hair" fill="url(#hair-tips)" stroke="#17171d" stroke-width="0.75" stroke-linejoin="round">
+    <path d="M17 20 Q21 11 36 11 Q52 10 58 23 Q63 31 60 40 Q58 44 64 47 Q59 51 55 48 L57 51 Q51 52 47 47 L25 47 Q21 52 17 49 Q12 51 9 47 Q15 46 13 40 Q10 28 17 20Z"/>
+    <path d="M17 31 Q15 41 11 44 Q15 45 18 42 Q16 48 13 48 Q19 51 24 46 L24 34Z"/>
+    <path d="M55 31 Q60 38 57 43 Q58 47 62 47 Q58 49 55 46 L56 50 Q50 50 49 44Z"/>
+  </g>
+  <!-- First root rect is the body: privacy.js inserts its unchanged wand anchors here. -->
+  <rect id="body-tint" x="18" y="18" width="38" height="50" rx="12" fill="url(#mascot-shade)" stroke="#29282f" stroke-width="0.7"/>
+  <g id="lower-accents" fill="#b6253f" stroke="#25252c" stroke-width="0.8" stroke-linejoin="round">
+    <path d="M18.6 61 Q22 63 24 67 L27 69 L23.4 69 L20.8 65.5 L21 69 L18.7 69Z"/>
+    <path d="M55.4 61 Q52 63 50 67 L47 69 L50.6 69 L53.2 65.5 L53 69 L55.3 69Z"/>
+    <path d="M19.7 63 L20.2 67 M54.3 63 L53.8 67" fill="none" stroke="#e3485c" stroke-width="0.55"/>
+  </g>
+  <!-- Thin collar follows the chin; seven small silver studs, never a human neck. -->
+  <g id="spiked-collar" stroke="#24242c" stroke-width="0.55" stroke-linejoin="round">
+    <path d="M23 46.6 Q37 51.5 51 46.6 L50 49 Q37 53 24 49Z" fill="#29282f"/>
+    <path d="M24 47 L25.7 47.5 L26 49.5 L23.5 49 Z M28 48.3 L30 48.8 L30.2 51 L28 50.5Z M33 49.3 L35 49.6 L34.3 52 L32.5 51Z M36.3 49.8 L38.2 49.8 L39 51.3 L37 53 L35.4 51.4Z M41 49.5 L43 49.2 L43.5 51.2 L41.3 52Z M46 48.7 L48 48.1 L48.5 50.2 L46.2 50.7Z M50 47.4 L51.4 46.8 L52 48.7 L50 49.4Z" fill="url(#silver-shade)"/>
+  </g>
+  <!-- Separate cheek locks give the bob its flared, asymmetric silhouette. -->
+  <g id="side-hair" fill="url(#hair-tips)" stroke="#17171d" stroke-width="0.7" stroke-linejoin="round">
+    <path d="M23 16 Q16 21 14 28 Q11 34 13 40 Q14 41 15 36 Q14 31 19 26 Q16 38 19 43 Q19 46 15 47 Q19 49 23 46 Q21 49 20 50 Q25 50 27 47 Q22 44 22 38 Q20 31 27 23Z"/>
+    <path d="M50 16 Q59 22 60 29 Q63 35 60 40 Q60 35 57 31 Q60 42 57 45 Q58 47 61 47 Q57 49 53 46 Q54 49 56 49 Q51 52 48 49 Q53 44 52 37 Q54 29 47 22Z"/>
+    <path d="M25 20 Q20 25 19 33 Q18 41 24 46 L21 46 Q24 49 27 48 Q23 43 24 37 Q22 32 29 24Z"/>
+    <path d="M49 22 Q55 27 55 35 Q55 44 50 48 L47.5 49 Q50 45 49 42 Q53 33 47 27Z"/>
+  </g>
+  <g id="main-bangs" fill="url(#fringe-shade)" stroke="#17171d" stroke-width="0.65" stroke-linejoin="round">
+    <path d="M22 20 Q27 13 37 14 Q47 13 51 21 Q53 29 50 37 L46 37 Q47 33 45 31 L45 38 L42 38 Q37 34 34 29 Q32 33 30 34 Q28 32 28 28 Q26 33 22 35 Q20 28 22 20Z"/>
+    <path d="M31 17 Q28 27 33 34 Q35 38 39 38 Q35 34 35 30 Q39 36 43 37 Q42 31 41 25 Q35 20 36 16Z"/>
+    <path d="M37 16 Q34 24 39 29 Q42 32 46 33 Q42 28 43 23 Q44 20 43 17Z"/>
+  </g>
+  <g id="hair-highlights" fill="#55515c" opacity="0.4">
+    <path d="M26 20 Q21 25 21 31 Q22 25 27 23Z"/>
+    <path d="M32 19 Q29 26 34 31 Q31 25 33 20Z"/>
+    <path d="M38 18 Q36 25 41 28 Q38 23 39 19Z"/>
+    <path d="M50 23 Q55 28 54 35 Q54 28 49 26Z"/>
+  </g>
+  <g id="crimson-highlights" fill="#e64c6b" opacity="0.4">
+    <path d="M18 41 Q19 45 17 46 Q21 46 21 44 Q19 44 18 41Z"/>
+    <path d="M54 42 Q55 46 58 47 Q55 48 53 46Z"/>
+  </g>
+  <!-- Seven folded frills form a low arch, with the centre panel broad and flat. -->
+  <g id="maid-headpiece" fill="url(#frill-shade)" stroke="#24242c" stroke-width="0.7" stroke-linejoin="round">
+    <path d="M16 22 L14.7 20 L16 16.6 L18.3 16 L18 13.7 L21 11.9 L24 14 L21.2 20Z"/>
+    <path d="M20 16 L18.8 12.4 L22 9.7 L25 10.2 L27 14.7 L23.5 17.6Z"/>
+    <path d="M25 13.8 L23.6 9 L28.4 6.5 L31.4 7 L33 12.9Z"/>
+    <path d="M31 12.6 L30 6 Q35 4.4 40 5.5 L42 6 L41 12.5 Q36 11.2 31 12.6Z"/>
+    <path d="M41 12.8 L42.7 6.7 L46 6.6 L50.4 9.1 L49 14.1Z"/>
+    <path d="M49 14 L50 10 L53.3 10.4 L55.9 13 L54.5 17.3 L51 17Z"/>
+    <path d="M54 16 L56 14.2 L58.5 16.6 L58.3 18 L60 20.3 L58.6 23 L54.7 21.7 L53 18.5Z"/>
+    <path d="M18 21 Q22 13 31 12.2 Q39 10.5 47 13.4 Q54 16 57 22 L54 22.5 Q50 16.5 44 15 Q31 10.8 21 23Z" fill="#f8f8fa"/>
+    <path d="M22 18 Q35 9.6 51 18" fill="none" stroke="#722139" stroke-width="1"/>
+  </g>
+  <g id="metallic-ornaments" fill="url(#silver-shade)" stroke="#292a34" stroke-width="0.6" stroke-linejoin="round">
+    <path d="M20.4 18 L21.6 23 L24 20.4 L22.7 16.5 L23 20Z"/>
+    <path d="M27 12.2 L25 18.3 L27.6 21.1 L29 18 L28.5 14Z"/>
+    <path d="M32 14.9 L36.7 12.5 L41 15 L37 17.2Z"/>
+    <path d="M43.7 12 L42.4 17.5 L44.3 21 L46.4 17.8 L45.4 14Z"/>
+    <path d="M50.5 15 L49.5 19 L51.9 22.3 L53.4 18.5 L52.3 20Z"/>
+    <path d="M26.8 14 L26 18 L27.3 19.2 M44 14 L43.2 17.4 L44.3 19 M35 14.9 L37 13.7 L39.2 15" fill="none" stroke="#f1f2f6" stroke-width="0.45"/>
+  </g>
+  <!-- At-rest nub arms and cup are decorative; runtime wand hands remain (4,48)/(68,48). -->
+  <g id="coffee-mug" stroke="#382c28" stroke-width="0.65" stroke-linejoin="round">
+    <path d="M31.4 54.5 Q27.4 52.8 27.6 57 Q27.8 60 31.8 59" fill="none" stroke-width="1.8"/>
+    <path d="M31.4 54.5 Q27.4 52.8 27.6 57 Q27.8 60 31.8 59" fill="none" stroke="#d8c3aa" stroke-width="0.8"/>
+    <path d="M31 53.8 L32 61.6 Q36.8 65 41.7 61.6 L42.6 53.8Z" fill="url(#mug-shade)"/>
+    <ellipse cx="36.8" cy="53.8" rx="5.8" ry="2.6" fill="#d8c3aa"/>
+    <ellipse cx="36.8" cy="53.8" rx="4.7" ry="1.7" fill="#382c28" stroke="none"/>
+    <path d="M33 57 L33.6 61 Q37 62.7 40.5 60.7" fill="none" stroke="#d8c3aa" stroke-width="0.5"/>
+  </g>
+  <g id="rest-arms" fill="url(#mascot-shade)" stroke="#85858e" stroke-width="0.7" stroke-linecap="round">
+    <path d="M22.5 55 Q28.5 61 30.3 58.2 Q31.2 56.7 27.1 54.1"/>
+    <path d="M51.5 55 Q45.5 61 43.7 58.2 Q42.8 56.7 46.9 54.1"/>
+  </g>
+  <!-- Existing state hooks tint the entire silhouette; opaque torso covers the idle cup. -->
+  <g class="shelf-tint">
+    <ellipse cx="37" cy="38" rx="35" ry="34" fill="url(#tint-glow)"/>
+    <g clip-path="url(#character-clip)">
+      <rect x="1" y="4" width="70" height="66" fill="url(#tint-body)" opacity="0.45"/>
+      <path d="M25 52 Q37 54 49 52 L49 64 L25 64Z" fill="url(#tint-body)"/>
+      <ellipse cx="29" cy="20" rx="17" ry="12" fill="url(#tint-gloss)"/>
+    </g>
+  </g>
+  <g class="zip-tint">
+    <ellipse cx="37" cy="38" rx="35" ry="34" fill="url(#zip-glow)"/>
+    <g clip-path="url(#character-clip)">
+      <rect x="1" y="4" width="70" height="66" fill="url(#zip-body)" opacity="0.45"/>
+      <path d="M25 52 Q37 54 49 52 L49 64 L25 64Z" fill="url(#zip-body)"/>
+    </g>
+  </g>
+  <g class="eyes" id="eyes" fill="#92702a">
+    <ellipse class="eye" cx="29" cy="41" rx="2.25" ry="2.25"/>
+    <ellipse class="eye" cx="45" cy="41" rx="2.25" ry="2.25"/>
+  </g>
+  <ellipse class="yawn-mouth" cx="37" cy="53" rx="3" ry="3.6" fill="#353945"/>
+  <!-- The open mouth paints over the idle cup and collar, as in the eating reference. -->
+  <ellipse class="drop-mouth" cx="37" cy="54" rx="11" ry="12" fill="#555966" stroke="#858a98" stroke-width="0.8"/>
+  <circle cx="13" cy="14" r="3.2" fill="#ffffff" opacity="0.65"/>
+  <circle class="status-light" cx="13" cy="14" r="2.3" fill="#3ddc84"/>
+  <g class="status-glyph"/>
+  <g class="lock-badge">
+    <path class="lock-shackle" d="M59.4 13.2 V11.6 a1.6 1.6 0 0 1 3.2 0 V13.2" fill="none" stroke="#a9abb7" stroke-width="1.1" stroke-linecap="round"/>
+    <rect class="lock-body" x="58.2" y="13" width="5.6" height="4.4" rx="1" fill="#a9abb7"/>
+    <path d="M61 14.2 V15.8" stroke="#ffffff" stroke-width="0.6" stroke-linecap="round"/>
+  </g>
+</svg>
