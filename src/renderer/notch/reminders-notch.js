@@ -187,6 +187,7 @@ window.XeniReminders.modules.notch = {
       return (
         (typeof zipBusy === 'function' && zipBusy()) ||
         islandPromptHeld ||
+        (typeof settingsActive === 'function' && settingsActive()) || // the Settings panel (until xeni:island-free)
         isExpanded() ||
         stage.classList.contains('dragging') ||
         stage.classList.contains('notch-intro') ||
@@ -373,6 +374,9 @@ window.XeniReminders.modules.notch = {
         pump();
       }, ISLAND_FREE_WAIT_MS);
     });
+
+    // For the Settings menu item (app.js): an alert is up, or about to be.
+    window.XeniReminders.alertShowing = () => Boolean(shown || starting);
 
     // --- Events from main ----------------------------------------------------------------------------------
 

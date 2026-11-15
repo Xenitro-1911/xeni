@@ -15,6 +15,8 @@
   <!-- reminders: agent C (notch) -->
   <link rel="stylesheet" href="notch/reminders-notch.css">
   <!-- reminders: end -->
+  <!-- Settings (docs/settings-contract.md). -->
+  <link rel="stylesheet" href="settings/settings.css">
   <script src="../shared/geometry.js" defer></script>
   <script src="app.js" defer></script>
   <script src="dotgrid.js" defer></script>
@@ -47,6 +49,15 @@
   <!-- reminders: foundation (last) -->
   <script src="reminders/feature.js" defer></script>
   <!-- reminders: end -->
+  <!-- Settings (docs/settings-contract.md): the registry, the row helpers and the panel, then the
+       categories (each registers itself; a feature's own category goes after them). -->
+  <script src="settings/registry.js" defer></script>
+  <script src="settings/ui.js" defer></script>
+  <script src="settings/panel.js" defer></script>
+  <script src="settings/categories/general.js" defer></script>
+  <script src="settings/categories/appearance.js" defer></script>
+  <script src="settings/categories/features.js" defer></script>
+  <script src="settings/categories/about.js" defer></script>
 </head>
 <body>
   <!-- #viewport scales everything down on displays too small for the expanded panel. -->

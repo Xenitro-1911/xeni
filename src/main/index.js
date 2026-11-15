@@ -12,6 +12,7 @@ const zip = require('./zip');
 const wallpapers = require('./wallpapers');
 const privacy = require('./privacy');
 const startup = require('./startup');
+const settings = require('./settings');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -127,6 +128,9 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler(() => false);
     // No application menu, so none of its shortcuts (reload, DevTools, ...) exist.
     Menu.setApplicationMenu(null);
+    // Settings (settings.js): settings.json, read before anything that keeps a value in it.
+    settings.init();
+    defineSettings();
     // Start with Windows (startup.js): on by default the first time, then the saved choice.
     startup.init();
     createWindow();
@@ -279,6 +283,57 @@ function notchLayout(display) {
   };
   // Where the circle sits just before it stretches back into the pill.
   return { bounds, circle: { x: bounds.x + view.panelLeft + view.cx, y: bounds.y + view.cy }, view };
+}
+
+// The Settings panel (docs/settings-contract.md): one big panel hanging from the top centre of
+// the display, in place of the expanded notch panel. Its size, in one place: SETTINGS_PANEL_SCALE
+// times the expanded panel (572 x 176 -> 1716 x 528), at most SETTINGS_MAX_WORK_WIDTH of the
+// work area's width and SETTINGS_MAX_WORK_HEIGHT of its height, never smaller than the panel.
+const SETTINGS_PANEL_SCALE = 3;
+const SETTINGS_MAX_WORK_WIDTH = 0.85;
+const SETTINGS_MAX_WORK_HEIGHT = 0.8;
+const SETTINGS_RESIZE_MAX_MS = 3000; // the open / close answer comes by then whatever happens
+
+function settingsSize(display) {
+  const wa = display.workArea;
+  return {
+    w: Math.max(G.panelWidth, Math.floor(Math.min(G.panelWidth * SETTINGS_PANEL_SCALE, wa.width * SETTINGS_MAX_WORK_WIDTH))),
+    h: Math.max(G.panelHeight, Math.floor(Math.min(G.panelHeight * SETTINGS_PANEL_SCALE, wa.height * SETTINGS_MAX_WORK_HEIGHT))),
+  };
+}
+
+// The notch layout, with the Settings panel's size: the same window shape (side and bottom room),
+// centred at the top, so the collapsed pill stays exactly where it is. view.settings { w, h }
+// tells the renderer (and the hit test here) which panel this is.
+function settingsLayout(display) {
+  const { w, h } = settingsSize(display);
+  const width = w + 2 * NOTCH_SIDE_PAD;
+  const height = h + NOTCH_BOTTOM_PAD;
+  const bounds = { x: toInt(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height };
+  return {
+    bounds,
+    view: {
+      mode: 'notch',
+      panelLeft: NOTCH_SIDE_PAD,
+      panelTop: 0,
+      cx: w / 2,
+      cy: R,
+      edge: null,
+      vertical: false,
+      flat: null,
+      scale: 1,
+      settings: { w, h },
+    },
+  };
+}
+
+// The panel's width in design units (the Settings panel's when it is up).
+const panelWidthOf = (v) => (v && v.settings ? v.settings.w : G.panelWidth);
+
+// The display the window is on (its top centre: the notch and the Settings panel hang there).
+function windowDisplay() {
+  const b = win.getBounds();
+  return displayNearest({ x: b.x + b.width / 2, y: b.y + 1 });
 }
 
 // `along` is the circle centre's distance from the work area's left (top/bottom edges) or
@@ -462,6 +517,12 @@ function reflow() {
     return;
   }
   reflowPending = false;
+  // The Settings panel stays up: sized again for the display it is on (one that changed).
+  if (view?.settings) {
+    const next = settingsLayout(windowDisplay());
+    if (!sameBounds(win.getBounds(), next.bounds)) applyLayout(next);
+    return;
+  }
   const layout = placementLayout();
   if (!sameBounds(win.getBounds(), layout.bounds)) applyLayout(layout);
 }
@@ -516,7 +577,7 @@ function toPanel(x, y) {
 function overPanel(x, y, margin = 0) {
   const p = toPanel(x, y);
   const m = margin / (view.scale || 1);
-  const { w, h } = panelSize(view.vertical);
+  const { w, h } = view.settings || panelSize(view.vertical); // the Settings panel: all of it
   return p.x >= -m && p.y >= -m && p.x <= w + m && p.y <= h + m;
 }
 
@@ -529,7 +590,7 @@ function overVisibleShape(x, y, margin = 0) {
   const p = toPanel(x, y);
   const m = margin / (view.scale || 1);
   if (view.mode === 'notch') {
-    const left = (G.panelWidth - G.pillWidth) / 2;
+    const left = (panelWidthOf(view) - G.pillWidth) / 2;
     return p.x >= left - m && p.x <= left + G.pillWidth + m && p.y >= -m && p.y <= G.pillHeight + m;
   }
   return Math.hypot(p.x - view.cx, p.y - view.cy) <= R + m;
@@ -1113,7 +1174,7 @@ function setLeftButton(down) {
 // panel (top, left or right), or the collapsed docked circle; and while the mascot is eating,
 // of the grown mascot too (eatZone), so the drag can go all the way to its mouth.
 function nearDropTarget() {
-  if (!win || quitting || drag || tween || !view) return false;
+  if (!win || quitting || drag || tween || !view || view.settings) return false; // Settings: no drops
   const scale = view.scale || 1;
   let rect;
   if (ui.expanded) {
@@ -1146,7 +1207,7 @@ let rendererEating = false;
 let eatZone = null; // the grown mascot, screen px, while eating (see nearDropTarget)
 
 function growForEating() {
-  if (eatRoom || pendingLayout || !view || ui.expanded || view.menuSpace) return;
+  if (eatRoom || pendingLayout || !view || ui.expanded || view.menuSpace || view.settings) return;
   if (drag || tween || holdOnXeni || ui.pressed || ui.dragOut || shelfDragOutId !== null) return;
   const b = win.getBounds();
   const notch = view.mode === 'notch';
@@ -1394,6 +1455,42 @@ ipcMain.on('xeni:zip-leave-notch', (event) => {
   );
 });
 
+// --- Settings panel ------------------------------------------------------------------------------
+// The renderer opens it from the notch only (a docked Xeni visits the notch first, with
+// zip-visit-notch above, and goes back with zip-leave-notch). Open: the window takes the Settings
+// panel's layout (settingsLayout, through applyLayout like every other resize); close: the
+// placement's layout again. Each answers once the window has its bounds (true), or false if it
+// couldn't (a move under way, a newer layout, SETTINGS_RESIZE_MAX_MS). A drag while it is up
+// replaces it with the drag's own layouts (and ends a visit: xeni:drag-start).
+
+function answerAfterLayout(layout) {
+  return new Promise((done) => {
+    let answered = false;
+    const answer = (value) => {
+      if (answered) return;
+      answered = true;
+      clearTimeout(limit);
+      done(value);
+    };
+    const limit = setTimeout(() => answer(false), SETTINGS_RESIZE_MAX_MS);
+    applyLayout(layout, null, () => answer(true), () => answer(false));
+  });
+}
+
+ipcMain.handle('xeni:settings-open', (event) => {
+  if (!fromXeni(event) || !win || quitting || drag || tween) return false;
+  if (view?.settings) return true;
+  if (view?.mode !== 'notch' || view.menuSpace || eatRoom) return false;
+  return answerAfterLayout(settingsLayout(windowDisplay()));
+});
+
+ipcMain.handle('xeni:settings-close', (event) => {
+  if (!fromXeni(event) || !win || quitting) return false;
+  if (!view?.settings) return true; // already gone (a drag replaced it)
+  if (drag || tween) return false;
+  return answerAfterLayout(placementLayout());
+});
+
 // Stall watchdog: the renderer reports an expand/collapse animation that hasn't ended 500 ms
 // after it started. Force a repaint; if it still hasn't ended 300 ms later, force another.
 const STALL_RECHECK_MS = 300;
@@ -1480,6 +1577,7 @@ function shutdown() {
   media.stop().catch(() => {}); // closes its stdin; killed after 1 s if still there
   timers.stop(); // timers end with Xeni
   reminders.stop(); // a pending save is written now
+  settings.stop(); // a pending settings.json save is written now
   system.stop(); // no more sampling
   privacy.stop(); // no more polling
   zip.stop(); // a zip being written is dropped, with its temp file
@@ -1489,7 +1587,44 @@ function shutdown() {
 ipcMain.handle('xeni:startup-state', (event) => (fromXeni(event) ? startup.state() : null));
 ipcMain.handle('xeni:startup-set', (event, on) => {
   if (!fromXeni(event) || typeof on !== 'boolean') return null;
-  return startup.set(on);
+  const result = startup.set(on);
+  settings.changed('startWithWindows'); // the Settings panel's toggle follows the menu
+  return result;
+});
+
+// --- Settings: the store's allowlist and IPC ---------------------------------------------------
+// settings.js owns settings.json and the allowlist; docs/settings-contract.md is the contract.
+// The renderer reads and changes only the keys defined here, each with its type (and rule);
+// every handler checks the sender, and the key and value again.
+//   startWithWindows           boolean: what Windows will do at login (startup.js; the menu's tick)
+//   startWithWindowsAvailable  boolean, read-only: whether it can be changed (packaged app only)
+//   appVersion                 string, read-only: package.json's version
+function defineSettings() {
+  settings.define('startWithWindows', {
+    type: 'boolean',
+    get: () => startup.state().on,
+    set: (on) => startup.set(on).on,
+  });
+  settings.define('startWithWindowsAvailable', { type: 'boolean', readOnly: true, get: () => startup.state().available });
+  settings.define('appVersion', { type: 'string', readOnly: true, get: () => app.getVersion() });
+  settings.onChange((change) => sendToXeni('xeni:settings-changed', change));
+}
+
+const SETTINGS_VALUE_MAX_CHARS = 1000;
+const isSettingsValue = (value) =>
+  typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= SETTINGS_VALUE_MAX_CHARS);
+
+ipcMain.handle('xeni:settings-get', (event, key) => {
+  if (!fromXeni(event) || !settings.isPublicKey(key)) return null;
+  const value = settings.get(key);
+  return value === undefined ? null : { key, value };
+});
+
+ipcMain.handle('xeni:settings-get-all', (event) => (fromXeni(event) ? settings.getAll() : null));
+
+ipcMain.handle('xeni:settings-set', (event, key, value) => {
+  if (!fromXeni(event) || !settings.isPublicKey(key) || !isSettingsValue(value)) return { ok: false };
+  return settings.set(key, value);
 });
 
 ipcMain.on('xeni:quit', (event) => {

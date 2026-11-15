@@ -87,10 +87,36 @@ function setCircle(cx, cy) {
 // Docked left/right: the vertical panel, flat on the screen-edge side. Docked top with the
 // circle in the panel's right half: the top panel mirrored, so the islands extend toward the
 // centre.
+// The Settings panel's view from main ({ w, h } in design units), or null for every other one.
+function settingsSizeOf(next) {
+  const s = next && next.settings;
+  return s && typeof s === 'object' && Number.isFinite(s.w) && Number.isFinite(s.h) && s.w >= G.panelWidth && s.h >= G.panelHeight ? s : null;
+}
+
+// The Settings panel (settings/panel.js): its size, the mascot at the panel's top-left, and the
+// expanded islands where they would be on the normal panel, centred (settings.css hides them).
+function settingsGeometry(size) {
+  const normal = panelGeometry(false, false);
+  const shift = (size.w - G.panelWidth) / 2;
+  return {
+    w: size.w,
+    h: size.h,
+    mascotPos: { left: G.mascotInset, top: G.mascotInset },
+    iw: normal.iw,
+    ih: normal.ih,
+    islands: normal.islands.map((island) => ({ x: island.x + shift, y: island.y })),
+  };
+}
+
 function setGeometry(next) {
   const vertical = Boolean(next.vertical);
   const mirrored = next.mode === 'circle' && next.edge === 'top' && next.cx > G.panelWidth / 2;
-  const g = panelGeometry(vertical, mirrored);
+  const settingsSize = settingsSizeOf(next);
+  const g = settingsSize ? settingsGeometry(settingsSize) : panelGeometry(vertical, mirrored);
+  // The collapsed pill hangs from the panel's top centre: on the wider Settings panel it moves
+  // by half the extra width, so on screen it stays exactly where it is.
+  const pillShift = settingsSize ? (settingsSize.w - G.panelWidth) / 2 : 0;
+  stage.classList.toggle('settings-layout', Boolean(settingsSize));
   layout.panelLeft = next.panelLeft;
   layout.panelTop = next.panelTop;
   layout.scale = next.scale || 1;
@@ -108,6 +134,8 @@ function setGeometry(next) {
     '--i2-y': g.islands[1].y,
     '--i-w': g.iw,
     '--i-h': g.ih,
+    '--pill-left': PILL_LEFT + pillShift,
+    '--pi-x': PILL_ISLAND.x + pillShift,
   };
   for (const [name, value] of Object.entries(vars)) stage.style.setProperty(name, value);
   setCircle(next.cx, next.cy);
@@ -265,6 +293,8 @@ function expand() {
     else islandPromptHeld = false;
   }
   if (dragState?.active || settling || menuOpen || islandPromptHeld) return;
+  // The Settings panel opens and closes the panel itself (settings/panel.js): no hover meanwhile.
+  if (typeof settingsExpandBlocked === 'function' && settingsExpandBlocked()) return;
   cancelCollapse();
   endNotchIntro();
   if (isExpanded()) return;
@@ -960,8 +990,8 @@ function endPointer(event) {
     openMenu(event.clientX, event.clientY);
   } else if (button === 0 && isBottomDocked() && !isExpanded()) {
     goHome();
-  } else if (button === 0 && isExpanded()) {
-    toggleLock();
+  } else if (button === 0 && isExpanded() && !(typeof settingsActive === 'function' && settingsActive())) {
+    toggleLock(); // (the Settings panel is held open its own way: no lock there)
   }
 }
 
@@ -1068,7 +1098,10 @@ function clearLock() {
 // Menu items: add more entries here. Every item closes the menu first, which gives the
 // keyboard back (and focus to the previous window) before the action runs, Quit included.
 // check: the item shows a tick when on (refreshed each time the menu opens).
+// Settings opens (or closes) the Settings panel (settings/panel.js); greyed while the zip prompt
+// or a reminder alert has the island (refreshed each time the menu opens).
 const MENU_ITEMS = [
+  { id: 'settings', label: 'Settings', action: () => typeof toggleSettings === 'function' && toggleSettings() },
   { id: 'startup', label: 'Start with Windows', check: true, action: () => toggleStartWithWindows() },
   { label: 'Quit Xeni', action: () => window.xeni.quit() },
 ];
@@ -1144,9 +1177,17 @@ function visibleArea() {
   };
 }
 
+function setMenuDisabled(id, disabled) {
+  const row = menuRows.get(id);
+  if (!row) return;
+  row.classList.toggle('disabled', disabled);
+  row.setAttribute('aria-disabled', String(disabled));
+}
+
 function openMenu(x, y) {
   menuOpen = true;
   refreshStartWithWindows();
+  setMenuDisabled('settings', typeof settingsBlockedByPrompt === 'function' && settingsBlockedByPrompt());
   cancelCollapse();
   requestKeyboard('menu'); // so Escape (and losing focus) can close it
   if (isBottomDocked()) {

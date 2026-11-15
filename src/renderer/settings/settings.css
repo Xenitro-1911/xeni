@@ -1,0 +1,358 @@
+/* Settings panel (settings/panel.js; docs/settings-contract.md). The panel is the expanded notch
+   shape at the Settings size (app.js setGeometry, .settings-layout on #stage): the same black
+   shape, rounded corners and spring, three times bigger. Inside it, on the shape: the mascot at
+   the top-left (unchanged), the sidebar under it and the content on the right, both drawn as
+   islands (the island colour, radius and shadow).
+
+   Staged like the notch arrival: the background (the shape's own 260 ms expand) first, then
+   the mascot (delayed MASCOT_DELAY), then the contents (fade, delayed). Closing reverses it:
+   the contents go at once (.settings-open removed), then the shape collapses. Nothing animates
+   at rest. Only the sidebar scrolls (vertically, a thin dark scrollbar); everything else clips. */
+
+/* Other features' islands are hidden while the Settings layout is up (their work goes on). */
+.settings-layout .island-slot {
+  visibility: hidden;
+}
+
+/* The mascot moves after the background has started to grow. */
+.settings-layout.expanded .mascot-wrap {
+  transition: transform 260ms var(--spring) 70ms;
+}
+
+.settings-panel {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 110ms ease-in, visibility 0s linear 110ms;
+}
+
+.settings-open.expanded .settings-panel {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 150ms ease-out 170ms, visibility 0s;
+}
+
+/* --- The sidebar: under the mascot, ~200 px wide ------------------------------------------------- */
+.settings-nav {
+  position: absolute;
+  left: 16px;
+  top: calc((var(--mascot-size) + 36) * 1px); /* under the mascot (20 px inset + 16 px gap) */
+  bottom: 16px;
+  width: 200px;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: calc(var(--island-r) * 1px);
+  background: #161616;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 2px 6px rgba(0, 0, 0, 0.7);
+  outline: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.78);
+  cursor: default;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.settings-nav-item + .settings-nav-item {
+  margin-top: 2px;
+}
+
+.settings-nav-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.settings-nav-item.selected {
+  background: rgba(77, 163, 255, 0.24);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(77, 163, 255, 0.55);
+}
+
+.settings-nav-icon {
+  flex: 0 0 auto;
+  display: flex;
+  width: 16px;
+  height: 16px;
+}
+
+.settings-nav-icon svg {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.settings-nav-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The keyboard was refused: a click on the panel asks again (the outline says where it goes). */
+.settings-panel.needs-click .settings-nav {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+    0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+/* --- The content: title, close button, the category ---------------------------------------------- */
+.settings-main {
+  position: absolute;
+  left: 232px;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  border-radius: calc(var(--island-r) * 1px);
+  background: #161616;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 2px 6px rgba(0, 0, 0, 0.7);
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.settings-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 12px 0 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.settings-title {
+  flex: 1 1 0;
+  min-width: 0;
+  color: #fff;
+  font: 600 17px 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  outline: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  cursor: default;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.settings-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.settings-close svg {
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+.settings-body {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 14px 22px;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+/* --- Row helpers (ui.js) --------------------------------------------------------------------------- */
+.settings-heading {
+  margin: 4px 0 8px;
+  color: rgba(169, 199, 208, 0.95);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settings-heading:not(:first-child) {
+  margin-top: 18px;
+}
+
+.settings-note {
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 13px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  padding: 8px 14px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.settings-row + .settings-row {
+  margin-top: 6px;
+}
+
+.settings-row.disabled {
+  opacity: 0.5;
+}
+
+.settings-row-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.settings-row-label {
+  color: #fff;
+  font-size: 13px;
+}
+
+.settings-row-desc {
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 11.5px;
+}
+
+.settings-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 11px;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.1);
+  cursor: default;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+
+.settings-toggle.on {
+  border-color: rgba(77, 163, 255, 0.9);
+  background: rgba(77, 163, 255, 0.85);
+}
+
+.settings-toggle-knob {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 180ms var(--spring);
+}
+
+.settings-toggle.on .settings-toggle-knob {
+  transform: translateX(16px);
+}
+
+.settings-segments {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.settings-segment,
+.settings-button {
+  height: 28px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  outline: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.settings-segment.on {
+  border-color: rgba(77, 163, 255, 0.8);
+  background: rgba(77, 163, 255, 0.28);
+  color: #fff;
+}
+
+.settings-button {
+  flex: 0 0 auto;
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.settings-button:hover:not(:disabled),
+.settings-segment:hover:not(.on) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.settings-button:disabled {
+  opacity: 0.4;
+}
+
+/* --- About ------------------------------------------------------------------------------------------ */
+.settings-about-name {
+  color: #fff;
+  font: 600 22px 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+}
+
+.settings-about-version {
+  margin-top: 4px;
+  color: rgba(169, 199, 208, 0.95);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-about-maker {
+  margin-top: 14px;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-layout.expanded .mascot-wrap {
+    transition-delay: 0s;
+  }
+
+  .settings-open.expanded .settings-panel {
+    transition-delay: 0s;
+  }
+
+  .settings-toggle-knob {
+    transition: none;
+  }
+}

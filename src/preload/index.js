@@ -108,6 +108,26 @@ contextBridge.exposeInMainWorld('xeni', {
   },
   timerCommand: (target, action, seconds) =>
     ipcRenderer.send('xeni:timer-command', String(target), String(action), Number.isInteger(seconds) ? seconds : null),
+  // Settings (docs/settings-contract.md): the allowlisted settings in main (get, all of them,
+  // change one; the answer is { ok, value }), and every change ({ key, value }). Keys are short
+  // strings, values a boolean, finite number or short string; main validates both again.
+  settings: {
+    get: (key) => ipcRenderer.invoke('xeni:settings-get', String(key).slice(0, 64)),
+    getAll: () => ipcRenderer.invoke('xeni:settings-get-all'),
+    set: (key, value) =>
+      ipcRenderer.invoke(
+        'xeni:settings-set',
+        String(key).slice(0, 64),
+        typeof value === 'boolean' || typeof value === 'number' ? value : typeof value === 'string' ? value.slice(0, 1000) : null,
+      ),
+    onChanged: (callback) => {
+      ipcRenderer.on('xeni:settings-changed', (_event, change) => callback(change));
+    },
+  },
+  // The Settings panel's window (settings/panel.js only): the big layout and back (true once the
+  // window has its bounds).
+  settingsOpen: () => ipcRenderer.invoke('xeni:settings-open'),
+  settingsClose: () => ipcRenderer.invoke('xeni:settings-close'),
   // Reminders: the list, changes by id, and main's events (docs/reminders-contract.md). Arguments
   // are copied into plain values of the expected types here; main validates everything again.
   reminders: {

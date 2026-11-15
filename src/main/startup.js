@@ -1,83 +1,31 @@
 // Start with Windows: Xeni as a login item of the current user (HKCU Run value "Xeni", written by
 // Electron's app.setLoginItemSettings; nothing native of our own).
 //
-//   storage   settings.json in userData: { startWithWindows, startupDefaultApplied } (booleans),
-//             read with a 64 KB limit and validated; missing, unreadable or wrong = defaults;
-//             written atomically (temp file + rename)
+//   storage   settings.json in userData, through settings.js (its one owner, which validates,
+//             debounces and writes it atomically): startWithWindows (the saved choice) and
+//             startupDefaultApplied (booleans); missing, unreadable or wrong = defaults (false)
 //   default   on: the first time the packaged app runs (startupDefaultApplied false) it registers
 //             and sets the flag. From then on the saved choice wins: a later start only puts the
 //             registry in line with it (on: registered if there is no entry at all; off: removed),
 //             and never turns an entry back on that was disabled in Task Manager > Startup apps
 //   menu      the tick shows what Windows will really do, read each time the menu opens: a Run
 //             entry for this exe that isn't disabled in Task Manager (see loginItem); ticking
-//             registers and re-enables it
+//             registers and re-enables it. The Settings panel's toggle is the same setting
+//             (settings key startWithWindows, defined in index.js on state() and set())
 //   dev       only the packaged app registers (never electron.exe): in dev it is unavailable
 //
 // The entry starts the installed exe (process.execPath) with no arguments: a normal, quiet start.
+// settings.init() must have run first (index.js).
 
-const fs = require('fs');
-const path = require('path');
 const { app } = require('electron');
 const { describeError } = require('./errors');
+const store = require('./settings');
 
 const VALUE_NAME = 'Xeni';
 
 // The Run value's name: always VALUE_NAME in the app; a test can use a throwaway name instead,
 // so it never touches the real entry.
 let valueName = VALUE_NAME;
-const MAX_FILE_BYTES = 64 * 1024;
-
-let settings = defaults();
-
-function defaults() {
-  return { startWithWindows: false, startupDefaultApplied: false };
-}
-
-function settingsFile() {
-  return path.join(app.getPath('userData'), 'settings.json');
-}
-
-function load() {
-  try {
-    const file = settingsFile();
-    if (fs.statSync(file).size > MAX_FILE_BYTES) return defaults();
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return defaults();
-    const result = defaults();
-    if (typeof saved.startWithWindows === 'boolean') result.startWithWindows = saved.startWithWindows;
-    if (typeof saved.startupDefaultApplied === 'boolean') result.startupDefaultApplied = saved.startupDefaultApplied;
-    return result;
-  } catch {
-    return defaults(); // missing or unreadable: the defaults
-  }
-}
-
-// One write at a time, each to a temp file renamed over the real one (as placement.json), so a
-// crash can't leave a half-written file. A save during a write only queues the latest.
-let saving = false;
-let queuedSave = null;
-
-function save() {
-  queuedSave = JSON.stringify(settings, null, 2);
-  if (!saving) flushSaves().catch((err) => console.error('[xeni] could not save settings:', describeError(err)));
-}
-
-async function flushSaves() {
-  saving = true;
-  const file = settingsFile();
-  const temp = `${file}.tmp`;
-  while (queuedSave !== null) {
-    const text = queuedSave;
-    queuedSave = null;
-    try {
-      await fs.promises.writeFile(temp, text);
-      await fs.promises.rename(temp, file);
-    } catch (err) {
-      console.error('[xeni] could not save settings:', describeError(err));
-    }
-  }
-  saving = false;
-}
 
 // --- The login item -------------------------------------------------------------------------------
 
@@ -114,19 +62,18 @@ function register(on) {
 
 // At startup: the default once, then the registry in line with the saved choice.
 function init() {
-  settings = load();
   if (!available()) return;
   try {
-    if (!settings.startupDefaultApplied) {
-      settings.startWithWindows = true;
-      settings.startupDefaultApplied = true;
+    if (!store.read('startupDefaultApplied')) {
       register(true);
-      save();
+      store.write('startWithWindows', true);
+      store.write('startupDefaultApplied', true);
       return;
     }
+    const wanted = store.read('startWithWindows');
     const entries = loginItem().items;
-    if (settings.startWithWindows && entries.length === 0) register(true); // gone (e.g. uninstalled, reinstalled)
-    else if (!settings.startWithWindows && entries.length > 0) register(false);
+    if (wanted && entries.length === 0) register(true); // gone (e.g. uninstalled, reinstalled)
+    else if (!wanted && entries.length > 0) register(false);
   } catch (err) {
     console.warn('[xeni] start with Windows unavailable:', describeError(err));
   }
@@ -143,7 +90,7 @@ function state() {
   }
 }
 
-// The menu's choice: registered (and enabled) or removed, and saved. Returns the new state.
+// The menu's (or the Settings panel's) choice: registered (and enabled) or removed, and saved. Returns the new state.
 function set(on) {
   if (!available()) return state();
   try {
@@ -152,9 +99,8 @@ function set(on) {
     console.warn('[xeni] could not change the login item:', describeError(err));
     return state();
   }
-  settings.startWithWindows = on;
-  settings.startupDefaultApplied = true;
-  save();
+  store.write('startWithWindows', on);
+  store.write('startupDefaultApplied', true);
   return state();
 }
 
