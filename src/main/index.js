@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, powerMonitor, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, ipcMain, powerMonitor, screen, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const G = require('../shared/geometry');
@@ -14,6 +14,10 @@ const privacy = require('./privacy');
 const startup = require('./startup');
 const settings = require('./settings');
 const skins = require('./skins');
+const snippets = require('./snippets');
+const snippetRules = require('../shared/snippet-text');
+const { createSnippetFlow } = require('./snippet-flow');
+const { deliverSnippetText } = require('./paste');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -146,6 +150,8 @@ if (!app.requestSingleInstanceLock()) {
     // Reminders (reminders.js): the store and the scheduler (one timeout, never a poll).
     reminders.init({ changed: sendRemindersChanged, due: sendReminderDue, missed: sendRemindersMissed });
     watchClockChanges();
+    // Text snippets (snippets.js): the saved list; snippet-flow.js takes them out (copy, drop).
+    snippets.init((list) => sendToXeni('xeni:snippets', list));
     // Wallpapers (wallpapers.js): the stored pictures and the desktop wallpaper.
     wallpapers.init(() => (win && !win.isDestroyed() ? win : null), sendWallpapers, sendWallpaperConversion);
     // System glance (system.js): network, CPU and RAM, sampled only while the renderer shows them.
@@ -1581,6 +1587,8 @@ function shutdown() {
   timers.stop(); // timers end with Xeni
   reminders.stop(); // a pending save is written now
   settings.stop(); // a pending settings.json save is written now
+  snippetFlow.stop(); // a drag or prompt in progress is dropped
+  snippets.stop(); // a queued snippets.json write is written now
   system.stop(); // no more sampling
   privacy.stop(); // no more polling
   zip.stop(); // a zip being written is dropped, with its temp file
@@ -1627,6 +1635,67 @@ function defineSettings() {
 const SETTINGS_VALUE_MAX_CHARS = 1000;
 const isSettingsValue = (value) =>
   typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= SETTINGS_VALUE_MAX_CHARS);
+
+// --- Text snippets (F12) ---------------------------------------------------------------------------
+// snippets.js keeps the list; snippet-flow.js is the one state machine that takes a snippet out
+// (a click copies it; a drag out of I1 is delivered at the release point by paste.js). The
+// renderer names snippets by id only; every handler checks the sender, and types and sizes.
+
+const snippetFlow = createSnippetFlow({
+  get: (id) => snippets.get(id),
+  // The release point: the real cursor now (the drag has just ended), and whether it is over
+  // Xeni's own window.
+  cursor: () => {
+    const point = screen.getCursorScreenPoint();
+    return { inside: Boolean(win) && cursorInWindow().inside, point: { x: point.x, y: point.y } };
+  },
+  send: sendToXeni,
+  copyText: (text) => clipboard.writeText(text),
+  deliver: deliverSnippetText,
+  rules: snippetRules,
+});
+
+const isSnippetToken = (value) => typeof value === 'string' && value.length === 36 && /^[0-9a-f-]{36}$/i.test(value);
+
+ipcMain.handle('xeni:snippets-list', (event) => (fromXeni(event) ? snippets.list() : null));
+
+// input { id (null: a new one), name, text, input ({ start, end } | null) }: only these are read.
+ipcMain.handle('xeni:snippets-save', (event, input) => {
+  if (!fromXeni(event) || input === null || typeof input !== 'object') return { ok: false, reason: 'name' };
+  const { id, name, text, input: range } = input;
+  if (id !== null && !snippets.isId(id)) return { ok: false, reason: 'missing' };
+  if (typeof name !== 'string' || name.length > 200) return { ok: false, reason: 'name' };
+  if (typeof text !== 'string' || text.length > snippetRules.LIMITS.textChars) return { ok: false, reason: 'text' };
+  const cleanRange = range === null ? null : range && typeof range === 'object' ? { start: range.start, end: range.end } : undefined;
+  if (cleanRange === undefined) return { ok: false, reason: 'input' };
+  return snippets.save({ id, name, text, input: cleanRange });
+});
+
+ipcMain.handle('xeni:snippets-remove', (event, id) => (fromXeni(event) && snippets.isId(id) ? snippets.remove(id) : false));
+
+ipcMain.handle('xeni:snippet-copy', (event, id) => {
+  if (!fromXeni(event) || !snippets.isId(id)) return { ok: false, asking: false };
+  return snippetFlow.copy(id);
+});
+
+ipcMain.on('xeni:snippet-drag-start', (event, id) => {
+  if (!fromXeni(event) || !snippets.isId(id)) return;
+  snippetFlow.dragStart(id);
+});
+
+// accepted: the target took the drop (its dropEffect wasn't 'none').
+ipcMain.on('xeni:snippet-drag-end', (event, id, accepted) => {
+  if (!fromXeni(event) || !snippets.isId(id) || typeof accepted !== 'boolean') return;
+  snippetFlow.dragEnd(id, accepted);
+  rearmCursorAway();
+});
+
+// typed: the custom text (a string), or null (cancelled).
+ipcMain.on('xeni:snippet-answer', (event, token, typed) => {
+  if (!fromXeni(event) || !isSnippetToken(token)) return;
+  if (typed !== null && (typeof typed !== 'string' || typed.length > snippetRules.LIMITS.textChars)) return;
+  snippetFlow.answer(token, typed);
+});
 
 // --- Mascot skins ---------------------------------------------------------------------------------
 // skins.js loads and checks them; the page gets the list (with previews), the chosen one (its

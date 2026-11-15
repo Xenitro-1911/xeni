@@ -29,6 +29,7 @@ const FEATURE_COLORS = {
   pomodoro: '#d9483b',
   system: '#5f8794',
   wallpapers: '#7b52d6',
+  snippets: '#e0a526',
   reminders: '#1f9e96',
 };
 

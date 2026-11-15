@@ -72,4 +72,18 @@ function forgetForeground() {
   previous = null;
 }
 
-module.exports = { rememberForeground, restoreForeground, forgetForeground };
+// Fail closed when native focus cannot be checked. No additional native functions.
+function isForegroundOutsideXeni() {
+  if (!user32) return false;
+  try {
+    const foreground = user32.GetForegroundWindow();
+    if (!foreground) return false;
+    const { BrowserWindow } = require('electron');
+    return BrowserWindow.getAllWindows().every((window) =>
+      window.isDestroyed() || handleValue(window.getNativeWindowHandle()) !== BigInt(foreground));
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { rememberForeground, restoreForeground, forgetForeground, isForegroundOutsideXeni };

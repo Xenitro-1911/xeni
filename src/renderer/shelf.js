@@ -149,9 +149,16 @@ function setMouthOpen(open) {
 // The window only takes a drag near Xeni (main's dropHover) or over its shape, so a drag
 // anywhere in it is a drag onto Xeni, except our own item on its way out (or Xeni itself
 // being moved).
-// Never while the Settings panel is up (settings/panel.js): drops are ignored there.
+// Never while the Settings panel is up (settings/panel.js), a snippet is dragged out or its input
+// prompt is up (snippets.js, snippet-prompt.js): drops are ignored then.
 function acceptsShelfDrop() {
-  return shelfDraggingOutId === null && !dragState?.active && !(typeof settingsActive === 'function' && settingsActive());
+  return (
+    shelfDraggingOutId === null &&
+    !dragState?.active &&
+    !(typeof settingsActive === 'function' && settingsActive()) &&
+    !(typeof snippetsDraggingOut === 'function' && snippetsDraggingOut()) &&
+    !(typeof snippetPromptActive === 'function' && snippetPromptActive())
+  );
 }
 
 // A drag over Xeni lasts from its first dragenter/dragover until the drop, the drag leaving

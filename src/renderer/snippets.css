@@ -1,0 +1,358 @@
+/* Text snippets (F12): the layer's dots and menu (island 1), the preview and the editor (island 2),
+   the notch input prompt, and the checks. Only transform and opacity animate; nothing at rest.
+   Everything clips: the editor's textarea is the only thing that scrolls (its own text), and its
+   highlight backdrop follows it by a transform, never by scrolling. */
+
+/* --- The layer -------------------------------------------------------------------------------------- */
+.snippets-content {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.snippet-dot {
+  cursor: default;
+}
+
+.snippet-dot.light {
+  color: #2b1a00;
+}
+
+.snippet-letter {
+  pointer-events: none;
+}
+
+/* The copy check: over the dot, faded in and out (snippets.js flashCheck). */
+.snippet-check {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(24, 16, 0, 0.55);
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.snippet-check svg {
+  width: 52%;
+  height: 52%;
+}
+
+.snippet-add {
+  box-sizing: border-box;
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.snippet-add svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+/* Right-click a snippet: Edit, Remove (like the wallpapers' and reminders' menus). */
+.snip-menu {
+  position: absolute;
+  z-index: 5;
+  min-width: 84px;
+  padding: 3px;
+  box-sizing: border-box;
+  background: rgba(31, 31, 31, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: scale(0.92);
+  transform-origin: 0 0;
+  pointer-events: none;
+  transition: opacity 100ms ease-out, transform 100ms ease-out;
+}
+
+.snip-menu.open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.snip-menu-item {
+  padding: 4px 9px;
+  border-radius: 5px;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.snip-menu-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.snip-menu-danger {
+  color: #ff8a82;
+}
+
+/* --- Island 2: the preview ---------------------------------------------------------------------------- */
+.snippet-preview {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  box-sizing: border-box;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  animation: snippet-preview-in 150ms ease-out;
+}
+
+.snippet-preview[hidden] {
+  display: none;
+}
+
+@keyframes snippet-preview-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.snippet-preview-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.snippet-preview-text {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  color: rgba(255, 255, 255, 0.78);
+  font: 400 10.5px/15px 'Cascadia Mono', 'Consolas', monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.snippet-input {
+  border-radius: 3px;
+  background: rgba(242, 165, 22, 0.32);
+  color: #ffd27a;
+}
+
+/* --- Island 2: the editor ------------------------------------------------------------------------------- */
+.snippet-editor {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  box-sizing: border-box;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+
+.snippet-editor[hidden] {
+  display: none;
+}
+
+.snippet-field {
+  margin: 0;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  caret-color: #f2a516;
+}
+
+.snippet-field:focus {
+  border-color: rgba(242, 165, 22, 0.7);
+}
+
+.snippet-field::placeholder {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.snippet-editor.needs-click .snippet-name::placeholder {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.snippet-name {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  font: 600 11.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+
+/* The shortcut: a see-through textarea over a backdrop that draws the same text with the input
+   area highlighted. Both share font, padding, wrapping and width (no scrollbar on the textarea,
+   so its text is as wide as the backdrop's). */
+.snippet-text-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 34px;
+  border-radius: 7px;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.snippet-backdrop,
+.snippet-text {
+  position: absolute;
+  inset: 0;
+  padding: 5px 7px;
+  font: 400 11px/15px 'Cascadia Mono', 'Consolas', monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  tab-size: 4;
+  letter-spacing: 0;
+}
+
+.snippet-backdrop {
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  color: transparent;
+  pointer-events: none;
+}
+
+.snippet-backdrop .snippet-input {
+  color: transparent;
+}
+
+.snippet-text {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  background: transparent;
+  scrollbar-width: none;
+}
+
+.snippet-row {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.snippet-row-gap {
+  flex: 1 1 0;
+}
+
+.snippet-btn {
+  height: 22px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.88);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  cursor: default;
+  transition: opacity 120ms ease-out;
+}
+
+.snippet-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.snippet-btn:disabled {
+  opacity: 0.35;
+}
+
+.snippet-make-input {
+  border-color: rgba(242, 165, 22, 0.6);
+  color: #ffd27a;
+}
+
+.snippet-save {
+  border-color: rgba(242, 165, 22, 0.85);
+  background: rgba(242, 165, 22, 0.35);
+  color: #fff;
+  font-weight: 600;
+}
+
+.snippet-error {
+  flex: 0 0 auto;
+  min-height: 13px;
+  color: #ff8a82;
+  font-size: 10.5px;
+  line-height: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* --- The notch input prompt (snippet-prompt.js): the long island turns into a text field, like the
+   zip name prompt. --------------------------------------------------------------------------------- */
+.ni-snippet {
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+  box-sizing: border-box;
+}
+
+.snippet-prompt-input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  caret-color: #f2a516;
+  text-align: center;
+  text-overflow: ellipsis;
+  font: 600 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+
+.snippet-prompt-input::placeholder {
+  color: rgba(255, 210, 122, 0.55);
+  font-weight: 400;
+}
+
+.ni-snippet.needs-click .snippet-prompt-input::placeholder {
+  color: rgba(255, 210, 122, 0.85);
+}
+
+/* --- The mascot's check after a delivery (snippets.js): a small amber badge, faded in and out. ---- */
+.mascot-snippet-check {
+  position: absolute;
+  right: -4%;
+  bottom: -4%;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 38%;
+  height: 38%;
+  border-radius: 50%;
+  background: #f2a516;
+  color: #2b1a00;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mascot-snippet-check svg {
+  width: 62%;
+  height: 62%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snippet-preview {
+    animation: none;
+  }
+}

@@ -99,6 +99,16 @@ refuses a modified one: embedded asar integrity, and the app is only loaded from
 helper `resources\media\XeniMedia.exe` (its SHA-256, recorded inside `app.asar`, is checked before
 every start) and koffi's native module (`resources\app.asar.unpacked`).
 
+Snippet drag-out delivery (`src/main/paste.js` → `src/main/input.js`) leaves the text on the
+clipboard, clicks the main-process release point, waits 80 ms, and sends only Ctrl+V after
+`focus.js` confirms the foreground window is outside Xeni. It rejects Xeni window bounds,
+serializes delivery and allows at most one run per 500 ms. No renderer IPC accepts text or
+coordinates for input injection. `input.js` binds exactly `GetAsyncKeyState` (the existing
+left-button watcher), `SendInput`, and `GetCursorPos` from System32 user32.dll; the paste path
+adds only the latter two. `focus.js` keeps its existing five native functions. Electron screen
+conversion handles DIP release points and mixed-DPI virtual desktop bounds. Elevated targets
+may reject injection; the clipboard remains available for manual paste. No old clipboard is restored.
+
 `npm run check:package` checks a build: layout, fuses, the asar integrity record, the
 `asInvoker` manifest, the helper's hash and what `app.asar` contains (`dist\win-unpacked` by
 default, or a folder you pass; no icon or other `build/` file may be in it). It also checks the

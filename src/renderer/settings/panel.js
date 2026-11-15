@@ -64,6 +64,7 @@ function settingsBlockedByPrompt() {
   return (
     (typeof zipBusy === 'function' && zipBusy()) ||
     islandPromptHeld ||
+    (typeof snippetPromptActive === 'function' && snippetPromptActive()) ||
     Boolean(window.XeniReminders && typeof window.XeniReminders.alertShowing === 'function' && window.XeniReminders.alertShowing())
   );
 }

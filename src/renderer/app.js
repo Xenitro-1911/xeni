@@ -296,6 +296,8 @@ function expand() {
   if (dragState?.active || settling || menuOpen || islandPromptHeld) return;
   // The Settings panel opens and closes the panel itself (settings/panel.js): no hover meanwhile.
   if (typeof settingsExpandBlocked === 'function' && settingsExpandBlocked()) return;
+  // A snippet's input prompt has the island (snippet-prompt.js), as the zip prompt does.
+  if (typeof snippetPromptActive === 'function' && snippetPromptActive()) return;
   cancelCollapse();
   endNotchIntro();
   if (isExpanded()) return;
@@ -544,7 +546,7 @@ function reportUiState() {
     expanded: isExpanded(),
     menu: open ? { x: menu.offsetLeft, y: menu.offsetTop, width: menu.offsetWidth, height: menu.offsetHeight } : null,
     pressed: dragState !== null || dotGridPanning(),
-    dragOut: shelfDraggingOut(),
+    dragOut: shelfDraggingOut() || (typeof snippetsDraggingOut === 'function' && snippetsDraggingOut()),
     animating: shapeAnimation !== null,
     collapsePending: collapseTimer !== null,
   };

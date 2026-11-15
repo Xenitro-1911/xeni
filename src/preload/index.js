@@ -124,6 +124,40 @@ contextBridge.exposeInMainWorld('xeni', {
       ipcRenderer.on('xeni:settings-changed', (_event, change) => callback(change));
     },
   },
+  // Text snippets (F12): the list (pushed on every change), save and remove, and the ways out:
+  // copy (a click), a drag's start and end (main reads where it ended), the input prompt's
+  // answer, and main's events (ask for the input, stop asking, done). Snippets are named by id;
+  // main validates everything again.
+  snippets: {
+    list: () => ipcRenderer.invoke('xeni:snippets-list'),
+    save: (input) =>
+      ipcRenderer.invoke('xeni:snippets-save', {
+        id: input && typeof input.id === 'string' ? input.id : null,
+        name: input && typeof input.name === 'string' ? input.name.slice(0, 200) : '',
+        text: input && typeof input.text === 'string' ? input.text.slice(0, 10001) : '',
+        input:
+          input && input.input && typeof input.input === 'object'
+            ? { start: Number(input.input.start), end: Number(input.input.end) }
+            : null,
+      }),
+    remove: (id) => ipcRenderer.invoke('xeni:snippets-remove', String(id)),
+    copy: (id) => ipcRenderer.invoke('xeni:snippet-copy', String(id)),
+    dragStart: (id) => ipcRenderer.send('xeni:snippet-drag-start', String(id)),
+    dragEnd: (id, accepted) => ipcRenderer.send('xeni:snippet-drag-end', String(id), accepted === true),
+    answer: (token, typed) => ipcRenderer.send('xeni:snippet-answer', String(token), typeof typed === 'string' ? typed.slice(0, 10001) : null),
+    onList: (callback) => {
+      ipcRenderer.on('xeni:snippets', (_event, list) => callback(list));
+    },
+    onAsk: (callback) => {
+      ipcRenderer.on('xeni:snippet-ask', (_event, request) => callback(request));
+    },
+    onAskEnd: (callback) => {
+      ipcRenderer.on('xeni:snippet-ask-end', (_event, request) => callback(request));
+    },
+    onDone: (callback) => {
+      ipcRenderer.on('xeni:snippet-done', (_event, result) => callback(result));
+    },
+  },
   // Mascot skins (docs/skins-contract.md): the loaded skins ([{ id, name, preview (data: URL),
   // glow, accent, tintHolding, tintZip }]), the chosen one ({ id, name, svg, colours }), choosing
   // one by id ({ ok, id }), and every change of skin (the new one, as get() returns it).
