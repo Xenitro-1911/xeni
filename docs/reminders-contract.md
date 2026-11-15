@@ -47,8 +47,6 @@ A reminder, as `list()` and the other calls return it:
 | `title` | string | 1 to 200 characters. Main replaces control characters and line breaks with spaces, collapses runs of spaces, and trims. |
 | `dueAt` | string \| null | ISO 8601 UTC (`"2026-11-14T09:30:00.000Z"`), always in `toISOString()` form. `null` means undated. |
 | `repeat` | `"none"` \| `"daily"` \| `"weekly"` \| `"monthly"` | Needs a `dueAt`. An undated reminder is always stored as `"none"`, even if you send another value. |
-| `done` | boolean | |
-| `doneAt` | string \| null | ISO. Set exactly when `done` is true. |
 | `snoozedUntil` | string \| null | ISO. When set, this is the reminder's due moment instead of `dueAt`. |
 | `createdAt` | string | ISO. |
 | `updatedAt` | string | ISO. Changes on every change made through the API, and when the launch catch-up moves a repeating reminder. |
@@ -58,8 +56,11 @@ Other rules:
 - **Limit:** at most **500** reminders. `create` returns `null` once the limit is reached.
 - **Sort order:** `list()` returns dated reminders first, soonest `dueAt` first, then undated
   ones. Ties are ordered by `createdAt`.
-- **Pruning:** a done reminder is deleted **7 days after `doneAt`**.
-- **Due moment:** this is `snoozedUntil` if set, otherwise `dueAt`. Undone reminders only.
+- **No "done" state:** a finished reminder is **deleted**, not kept (see "Completing a reminder"
+  below). There are no `done` or `doneAt` fields, no green state, and nothing is pruned later.
+  Files saved by an older version with `"done": true` entries have those dropped when they are
+  loaded, and the file is rewritten without them.
+- **Due moment:** this is `snoozedUntil` if set, otherwise `dueAt`.
 - **Date keys:** the calendar's unit is a **local** day written `"YYYY-MM-DD"`. Weeks start on
   **Monday**. Convert with `ctx.dates` (section 7). Never slice the date out of `dueAt`, because
   `dueAt` is in UTC.
@@ -91,8 +92,7 @@ The data lives in `reminders.json` in Xeni's app data folder (`%APPDATA%\Xeni`),
 
 Main never polls. It keeps **one timeout**, set to the soonest of:
 
-- the due moment of an undone reminder that hasn't been announced yet, and
-- the soonest prune moment.
+- the due moment of a reminder that hasn't been announced yet.
 
 The timeout is recomputed after every change, on system resume and unlock, and when Windows
 reports a clock or time-zone change (`WM_TIMECHANGE`).
@@ -105,18 +105,22 @@ reports a clock or time-zone change (`WM_TIMECHANGE`).
 - After sleep or a clock jump forward, moments that passed while Xeni was running fire as
   `due` events.
 
-**Marking done:**
+**Completing a reminder** (`setDone(id)`, the **one** place it happens: the I1 list's menu, the
+editor's "Mark done", the alert's Done button):
 
-- A **repeating** reminder marked done moves `dueAt` to its next occurrence after now (at least
-  one step on). It stays undone, and its snooze is cleared.
-- Any other reminder becomes done.
-- Undoing a reminder whose moment has passed doesn't announce it again.
+- A **repeating** reminder moves `dueAt` to its next occurrence after now (at least one step on).
+  It stays in the list, and its snooze is cleared.
+- **Any other reminder is deleted**: a one-time one, or a repeating one with no next occurrence
+  left. It leaves the list, the saved file, the I2 day rows, the calendar's dots and the notch
+  circle's count, all through the same `onChanged`.
+- The result is the reminder's copy, with `deleted: true` when it was deleted.
+- There is no undo.
 
-**At launch:** main looks at undone reminders whose moment passed while Xeni wasn't running and
+**At launch:** main looks at reminders whose moment passed while Xeni wasn't running and
 hadn't been announced.
 
 - **Non-repeating ones:** counted into **one `missed` event**, `{ count, ids }`. Main sends it
-  once, when the page is ready. They stay undone and won't be announced again.
+  once, when the page is ready. They stay in the list and won't be announced again.
 - **Repeating ones:** moved silently to their next future occurrence. They are not counted.
 
 **Repeat stepping:** each occurrence keeps the local wall-clock time across DST changes. A
@@ -135,10 +139,10 @@ Xeni's window, and checks types, keys, lengths and values. Calls that write retu
 |---|---|---|
 | `list()` | `Reminder[]` | |
 | `create(data)` | `Reminder \| null` | `data`: `{ title, dueAt?, repeat? }`, those keys only. `title` is required. `dueAt` defaults to `null` and `repeat` to `"none"`. |
-| `update(id, patch)` | `Reminder \| null` | `patch`: any non-empty subset of `{ title, dueAt, repeat }`. A new `dueAt` clears the snooze. Use `setDone` for done and `snooze` for snoozing. |
+| `update(id, patch)` | `Reminder \| null` | `patch`: any non-empty subset of `{ title, dueAt, repeat }`. A new `dueAt` clears the snooze. Use `setDone` to complete it and `snooze` for snoozing. |
 | `remove(id)` | `boolean` | |
-| `setDone(id, done)` | `Reminder \| null` | `done`: boolean. See "Marking done" above for repeating reminders. |
-| `snooze(id, minutes)` | `Reminder \| null` | `minutes`: an integer from 1 to 10080 (7 days). Undone reminders only. Sets `snoozedUntil` to now + `minutes`. |
+| `setDone(id)` | `Reminder` (with `deleted: true` when it was deleted), or `null` | Completes it: a repeating reminder moves to its next occurrence, any other is deleted. See "Completing a reminder". |
+| `snooze(id, minutes)` | `Reminder \| null` | `minutes`: an integer from 1 to 10080 (7 days). Sets `snoozedUntil` to now + `minutes`. |
 | `openFromNotch(id)` | nothing | `id`: string or `null`. Main checks that the id exists, then asks the page to open the panel (if Xeni allows it right now), the reminders views, and the editor for `id`. `null` opens only the views. Call it from a user click. |
 | `onChanged(cb)` | | `cb()` with **no payload**, after any change (API calls, pruning, launch catch-up). Call `list()` to get the new data. |
 | `onDue(cb)` | | `cb(reminder)`: one reminder whose moment has arrived. |
@@ -233,8 +237,8 @@ The foundation CSS then gives the calendar slot the whole island and hides the e
 the editor open. The editor keeps its state underneath. B removes the attribute when the month
 view closes.
 
-**Colours:** `reminders.css` defines `--rem-pending` (blue), `--rem-overdue` (red), `--rem-done`
-(green), `--rem-undated` (grey) and `--rem-accent` (teal) on `:root`. Use these for reminder
+**Colours:** `reminders.css` defines `--rem-pending` (blue), `--rem-overdue` (red), `--rem-undated`
+(grey) and `--rem-accent` (teal) on `:root`. Use these for reminder
 states everywhere.
 
 **Modules:** each module registers `window.XeniReminders.modules.<name> = { init(ctx) }`, with
@@ -283,7 +287,7 @@ The same file is used by main (`require`) and the page (`window.XENI_REM_DATES`,
 | `startOfWeek(dateLike)` | Returns the **Monday**, 00:00 local. |
 | `isSameDay(a, b)` | Each argument may be a `Date`, a timestamp, an ISO string or a date key. |
 | `nextOccurrence(dueAt, repeat, after?)` | Returns the ISO string of the first occurrence strictly after `after` (default: one step after `dueAt`). Returns `null` for `"none"`. |
-| `occurrencesInRange(reminder, startKey, endKey)` | The occurrences of `{ dueAt, repeat }` on the local days `startKey` to `endKey`, both included, as `[{ key, at }]` in order. Undated: none. Not repeating: its `dueAt` if it falls in the range. Repeating: `dueAt` itself, then every step after it, never before it. Daily is every day, weekly the same weekday, monthly the same day of the month (the last day of a shorter month), each at `dueAt`'s local time. A done repeating reminder has already moved to its next date, so it starts from there. Only the range is computed. The calendar's dots and the day list both use it. |
+| `occurrencesInRange(reminder, startKey, endKey)` | The occurrences of `{ dueAt, repeat }` on the local days `startKey` to `endKey`, both included, as `[{ key, at }]` in order. Undated: none. Not repeating: its `dueAt` if it falls in the range. Repeating: `dueAt` itself, then every step after it, never before it. Daily is every day, weekly the same weekday, monthly the same day of the month (the last day of a shorter month), each at `dueAt`'s local time. A repeating reminder that was completed has already moved to its next date, so it starts from there. Only the range is computed. The calendar's dots and the day list both use it. |
 | `REPEATS` | `["none", "daily", "weekly", "monthly"]` |
 
 ---
@@ -302,10 +306,10 @@ nothing.
   (`setInterval` started by `show`, cleared by `hide`). It also reads the reminder again when
   `onChanged` fires.
 - **Rules** (`src/shared/reminders-countdown.js`, pure, tested):
-  - **Due moment:** the scheduler's own, `snoozedUntil` else `dueAt` for an undone reminder.
+  - **Due moment:** the scheduler's own, `snoozedUntil` else `dueAt`.
   - **Repeating reminder:** one whose moment has passed counts to its next occurrence, with the
     same `nextOccurrence` call that "Mark done" uses.
-  - **Finished reminder:** shows nothing.
+  - **No reminder:** shows nothing (a finished one is deleted, so it is never hovered).
   - **No time:** "No time set".
 
 | Time left | Text |
@@ -322,11 +326,11 @@ Use these so the list, the calendar and the notch agree on a reminder's state. A
 
 | Function | |
 |---|---|
-| `momentOf(r)` | The due moment of an undone reminder (`snoozedUntil`, else `dueAt`), or `null`. |
-| `statusOf(r, now?)` | `"done"`, `"overdue"` (moment passed), `"pending"` (moment ahead) or `"undated"`. |
+| `momentOf(r)` | The due moment (`snoozedUntil`, else `dueAt`), or `null`. |
+| `statusOf(r, now?)` | `"overdue"` (moment passed), `"pending"` (moment ahead) or `"undated"`. There is no `"done"`. |
 | `dayKeyOf(r)` | The local `"YYYY-MM-DD"` of `dueAt`, or `null`. This is the day the calendar and the list's day filter use. |
 | `isReminder(r)` | Whether `r` has the shape `list()` promises. Filter `list()` results through it. |
-| `occurrenceStatus(r, at, now?)` | The state of one occurrence. The stored one (`at === dueAt`) has the reminder's own state. A later occurrence of an undone repeating series is `"overdue"` once its moment has passed, otherwise `"pending"`. |
+| `occurrenceStatus(r, at, now?)` | The state of one occurrence. The stored one (`at === dueAt`) has the reminder's own state. A later occurrence of a repeating series is `"overdue"` once its moment has passed, otherwise `"pending"`. |
 
 ### Quick-add parser: `parse.js` (A)
 
@@ -366,15 +370,25 @@ editor slot whenever no reminder is being edited and the calendar has a day sele
 day selected the slot keeps its one-line hint.
 
 - **Rows:** one 28 px row per occurrence that day (from `occurrencesInRange`), sorted by time. Each
-  has a status dot (blue, red or green, from `occurrenceStatus`), the time as `hh:mm`, the title
+  has a status dot (blue or red, from `occurrenceStatus`), the time as `hh:mm`, the title
   (with an ellipsis), and a repeat icon for a repeating one.
 - **Click:** emits `rem:edit { id }`. For a later occurrence of a series this opens the whole
-  series. There is no Done on a row.
+  series. There is no Done on a row; a reminder completed elsewhere fades out and the rows below
+  slide up into the gap (opacity, scale and `translateY` only).
 - **Empty day:** shows "Nothing on Mon 16 Nov".
 - **Scrolling:** this list is the only scroll area in the reminders view. It scrolls vertically,
   snaps to rows, has a thin dark scrollbar and stops at its ends. A mouse wheel notch moves one
   row, and a trackpad scrolls natively. The wheel never leaves the editor slot.
 - **Undated reminders** have no day, so they never appear here (grey is only used in the I1 list).
+
+
+### Completed reminders disappear (the I1 list and the circle)
+
+- **I1 list:** a reminder that goes (completed, or deleted) has its dot fade out (opacity and
+  scale, 170 ms), then the honeycomb closes the gap with the grid's own transform glide. Reduced
+  motion: a short fade and no glide.
+- **Circle:** the notch circle's count and its solid light-blue ring (`src/shared/reminders-circle.js`)
+  count the reminders that exist. When the last one goes, the slide and its ring go.
 
 ---
 
@@ -408,5 +422,6 @@ quietly.
   - Done or Snooze is pressed;
   - Esc is pressed while it shows, which is only heard when Xeni already has the keyboard for
     something else, because the alert never asks for it;
-  - the reminder is marked done or deleted elsewhere;
+  - the reminder is completed or deleted elsewhere (a repeating one moves to its next date, which
+    also ends the alert);
   - its 20 s run out.
