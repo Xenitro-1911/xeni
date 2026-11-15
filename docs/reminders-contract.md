@@ -199,18 +199,39 @@ panel and in the vertical left/right docks.
 | `.rem-calendar-slot` (top) | B | Height is `var(--rem-calendar-h, min(44px, 33%))`. B may set `--rem-calendar-h` on `.rem-panel` from B's own CSS, for example to grow while a picker is open. |
 | `.rem-editor-slot` (below) | A | Takes the rest (`flex: 1`). |
 
-Both slots are `position: relative` and are size containers (named `rem-calendar` and
-`rem-editor`). The calendar slot clips its overflow. The editor slot is the reminders view's
-only scroll area: vertical only (`overflow-y: auto`, `overflow-x: hidden`,
-`overscroll-behavior: contain`). Nothing above it may scroll, so the panel and the slides keep
-`overflow: clip`, and every `focus()` call passes `preventScroll`. Use `@container rem-editor (max-width: ...)` and similar to
-adapt to the real space, not fixed panel pixels. In the horizontal panel the editor slot is
-about 200×86 px, and in the vertical docks about 132×155 px.
+Both slots are `position: relative`, are size containers (named `rem-calendar` and
+`rem-editor`), and clip their overflow. **Nothing in the reminders view scrolls**, the editor slot
+included. Every `focus()` call passes `preventScroll`. Use `@container rem-editor (max-width:
+...)` and similar to adapt to the real space, not fixed panel pixels.
+
+**The editor is step-based (A).** It shows one step at a time: Title (quick add and its preview),
+When, Repeat, Finish (summary, Save, and for an existing reminder Mark done and Delete). Under
+the steps there is always a 28 px nav row: Back, four position dots (the notch's `.ni-dot`),
+Next (Save on the last step) and × (cancel). All steps share one draft.
+
+- **Gestures:** the wheel and two-finger swipes over the editor move one step per gesture (with
+  `createSwipe` and a 200 ms cooldown). They are stopped in the editor slot.
+- **Keys:** Enter on the Title step saves. Enter elsewhere goes on (or saves on the last step).
+  → and ← move between steps (inside a text field, only from its end or start). Esc cancels.
+
+**The calendar folds while the editor is open.** A sets `data-rem-editor="open"` on `.rem-panel`
+for as long as the editor is open, and removes it when the editor closes. The foundation CSS then
+gives the calendar slot 20 px, with a 160 ms height transition there and back. B shows only one
+date in that thin header (the edited reminder's day, else the selected day, else today), and its
+wheel does nothing there.
+
+**Measured sizes** (design px, panel padding included):
+
+| | Island 2 inner | Editor slot, calendar folded | One step (minus nav row and gap) |
+|---|---|---|---|
+| Horizontal panel | 201×136 | 201×110 | about 201×74 (two rows of 28 px chips) |
+| Vertical docks | 132×205 | 132×179 | about 132×143 (four rows) |
 
 **Month view:** while B's month view is open, B sets `data-rem-calendar="month"` on `.rem-panel`.
 The foundation CSS then gives the calendar slot the whole island and hides the editor slot
-(`display: none`). The editor keeps its state underneath. B removes the attribute when the
-month view closes.
+(`display: none`). This wins over the fold, so pick mode from the When step works the same with
+the editor open. The editor keeps its state underneath. B removes the attribute when the month
+view closes.
 
 **Colours:** `reminders.css` defines `--rem-pending` (blue), `--rem-overdue` (red), `--rem-done`
 (green), `--rem-undated` (grey) and `--rem-accent` (teal) on `:root`. Use these for reminder

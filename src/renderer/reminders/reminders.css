@@ -6,8 +6,8 @@
    (--rem-calendar-h, by default about 44 px and never more than a third of the island) and the
    editor in the rest. Everything is sized from the island, not the panel, so the horizontal
    panel and the vertical left/right docks both work; each slot is a size container, so its
-   module can use @container queries on the room it really has. The calendar slot clips; the
-   editor slot scrolls vertically (below). While the calendar's month view
+   module can use @container queries on the room it really has. Both slots clip: nothing in
+   the reminders view scrolls. While the calendar's month view
    is open (data-rem-calendar="month" on .rem-panel) the calendar slot takes the whole island and
    the editor is hidden under it, keeping its state. */
 
@@ -53,21 +53,23 @@
   container-name: rem-calendar;
 }
 
-/* The editor slot is the one scroll area of the reminders view, and the only one anywhere near
-   the islands: vertical only, kept inside the slot (overscroll-behavior: contain; nothing
-   around it scrolls anyway: the panel and the slides above it stay overflow: clip), with a thin
-   dark scrollbar. Fields in it are focused with preventScroll, and editor-view.js puts it back at
-   the top when the editor opens, so focusing never scrolls it either. */
 .rem-editor-slot {
   flex: 1 1 0;
   container-name: rem-editor;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
+/* The editor is open (data-rem-editor="open", editor-view.js): the calendar folds to a thin
+   header (calendar.css shows only the date there) and the editor takes the rest. The fold and
+   its way back are a short height transition; nothing else moves. */
+.rem-calendar-slot {
+  transition: height 160ms ease-out;
+}
+
+.rem-panel[data-rem-editor="open"] .rem-calendar-slot {
+  height: 20px;
+}
+
+/* The month view (and its pick mode) wins over the fold: it takes the whole island, as ever. */
 .rem-panel[data-rem-calendar="month"] .rem-calendar-slot {
   flex: 1 1 0;
   height: auto;
@@ -85,4 +87,10 @@
   font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   overflow: clip;
   overflow-clip-margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rem-calendar-slot {
+    transition: none;
+  }
 }

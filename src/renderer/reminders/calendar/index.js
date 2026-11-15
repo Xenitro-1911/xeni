@@ -11,6 +11,9 @@
 //     with initial outlined; clicking a day calls resolve(date) and closes it; Esc or the toggle
 //     calls resolve(null). One pick at a time: a new one answers the old with null first, and so
 //     does the view closing
+//   - folded: while the editor is open (data-rem-editor="open" on .rem-panel) the strip gives
+//     way to a thin header with one date (the edited reminder's day, else the selected day,
+//     else today) and the wheel does nothing there; the month view and pick mode work as above
 // Markers come from list() (local "YYYY-MM-DD" keys of dueAt), on start, onChanged, onDue and
 // when the view opens. The switch between the two views is a ~150 ms fade (styles in
 // calendar.css); nothing animates otherwise.
@@ -61,7 +64,14 @@ window.XeniReminders.modules.calendar = {
     const monthGrid = el('div', 'rem-cal-grid');
     month.append(monthHead, monthLetters, monthGrid);
 
-    ctx.root.append(week, month);
+    // While the editor is open (data-rem-editor="open" on .rem-panel) the strip folds into this
+    // thin header (calendar.css): the reminder's day (when editing one), else the selected day,
+    // else today.
+    const compact = el('div', 'rem-cal-compact');
+    const compactText = el('span', 'rem-cal-compact-text');
+    compact.append(el('span', 'rem-cal-compact-dot'), compactText);
+
+    ctx.root.append(week, month, compact);
 
     // --- State ---------------------------------------------------------------------------------------
 
@@ -76,6 +86,8 @@ window.XeniReminders.modules.calendar = {
     let pick = null; // { resolve, initial } while picking
     let markers = new Map(); // key -> Set of states
     let refreshToken = 0;
+    let items = []; // the last list()
+    let editingId = null; // the reminder the editor has open (rem:edit), for the folded header
 
     // --- Rendering -----------------------------------------------------------------------------------
 
@@ -112,8 +124,19 @@ window.XeniReminders.modules.calendar = {
       monthGrid.replaceChildren(...cells);
     }
 
+    function renderCompact() {
+      const edited = editingId ? items.find((r) => r.id === editingId) : null;
+      const key = (edited && model.dayKeyOf(edited)) || selected || dates.toKey(new Date());
+      const day = dates.parseKey(key);
+      const isToday = dates.isSameDay(day, new Date());
+      const label = day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+      compactText.textContent = isToday ? `Today · ${label}` : label;
+      compact.classList.toggle('today', isToday);
+    }
+
     function render() {
       ctx.root.dataset.view = view;
+      renderCompact();
       ctx.root.classList.toggle('picking', Boolean(pick));
       if (view === 'month') panel.dataset.remCalendar = 'month';
       else delete panel.dataset.remCalendar;
@@ -128,8 +151,8 @@ window.XeniReminders.modules.calendar = {
       if (token !== refreshToken || !Array.isArray(list)) return;
       const now = Date.now();
       const next = new Map();
-      for (const r of list) {
-        if (!model.isReminder(r)) continue;
+      items = list.filter(model.isReminder);
+      for (const r of items) {
         const key = model.dayKeyOf(r);
         if (!key) continue;
         if (!next.has(key)) next.set(key, new Set());
@@ -217,15 +240,22 @@ window.XeniReminders.modules.calendar = {
       bus.emit('rem:day-selected', { date: selected });
     });
 
-    // The wheel: a week (or a month) per swipe (app.js createSwipe).
+    // The wheel: a week (or a month) per swipe (app.js createSwipe). Over the folded header (the
+    // editor is open, the strip hidden) it does nothing.
     const swipe = createSwipe((direction) => step(direction));
     ctx.root.addEventListener('wheel', (event) => {
       event.preventDefault();
       event.stopPropagation();
+      if (view === 'week' && panel.dataset.remEditor === 'open') return;
       swipe(event);
     }, { passive: false });
 
     // --- Events ------------------------------------------------------------------------------------------
+
+    bus.on('rem:edit', ({ id }) => {
+      editingId = id;
+      renderCompact();
+    });
 
     bus.on('rem:pick-date', ({ initial, resolve }) => {
       endPick(null); // one pick at a time

@@ -107,12 +107,14 @@
   background: none;
 }
 
+
 /* --- The editor ---------------------------------------------------------------------------------
-   Closed: one centred line. Open: roomy rows (10 px apart) in the editor slot, which scrolls
-   vertically when they don't fit (reminders.css). The button row sticks to the bottom of the
-   scroll area on a solid background (the island's own colour), so Save, Cancel, Done and Delete
-   are always in reach; when everything fits it simply sits at the bottom. Rows wrap where the
-   slot is narrow (the vertical docks). */
+   Closed: one centred line. Open: one step at a time over a nav row, nothing scrolls. Measured
+   room (design px, the calendar folded to its 20 px header): the editor slot is about 201 x 110
+   in the horizontal panel and 132 x 179 in the vertical docks; minus the 28 px nav row and its
+   8 px gap, a step has about 201 x 74 (two rows of 28 px chips) and 132 x 143 (four rows). Every
+   step is laid out to need no more than that: rows of 28 px chips 8 px apart, wrapping where the
+   slot is narrow. The steps slide sideways (180 ms, like the notch slides); the step box clips. */
 .rem-empty {
   position: absolute;
   inset: 0;
@@ -125,44 +127,70 @@
 }
 
 .rem-empty[hidden],
-.rem-form[hidden],
-.rem-preview[hidden],
+.rem-editor[hidden],
 .rem-btn[hidden] {
   display: none;
 }
 
-.rem-form {
-  position: relative;
-  min-height: 100%;
+.rem-editor {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 3px 4px 0 2px; /* room for the focus border; a little beside the scrollbar */
+  gap: 8px;
+  font-size: 11px;
+}
+
+.rem-steps {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.rem-steps-track {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  transition: transform 180ms ease-out;
+}
+
+.rem-step {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
   box-sizing: border-box;
-  font-size: 10.5px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px; /* room for the focus border */
+  overflow: clip;
+  overflow-clip-margin: 0;
 }
 
 .rem-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
 .rem-input {
   min-width: 0;
-  height: 24px;
+  height: 28px;
   margin: 0;
   padding: 0 8px;
   box-sizing: border-box;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
+  border-radius: 8px;
   outline: 0;
   background: rgba(255, 255, 255, 0.06);
   color: #fff;
   caret-color: var(--rem-pending);
-  font: 400 10.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
 }
 
 .rem-input:focus {
@@ -173,7 +201,7 @@
   color: rgba(255, 255, 255, 0.35);
 }
 
-.rem-form.needs-click .rem-main::placeholder {
+.rem-editor.needs-click .rem-main::placeholder {
   color: rgba(255, 255, 255, 0.7);
 }
 
@@ -186,35 +214,20 @@
 }
 
 .rem-main {
-  flex: 0 0 auto;
   width: 100%;
-  height: 28px;
+  height: 32px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
-/* The preview sits close under the quick add field it describes. */
-.rem-preview {
-  flex: 0 0 auto;
-  margin-top: -5px;
-  min-height: 14px;
-  padding: 0 3px;
-  color: rgba(169, 199, 208, 0.9);
-  font-size: 10px;
-  line-height: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .rem-time {
-  width: 50px;
+  width: 54px;
   text-align: center;
 }
 
 .rem-custom {
-  width: 40px;
+  width: 46px;
   text-align: center;
 }
 
@@ -222,20 +235,41 @@
   border-color: rgba(77, 163, 255, 0.8);
 }
 
+/* The one-line preview under quick add, and the Finish step's summary (up to two lines). */
+.rem-preview,
+.rem-summary {
+  padding: 0 3px;
+  color: rgba(169, 199, 208, 0.95);
+  font-size: 10.5px;
+  line-height: 14px;
+}
+
+.rem-preview {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rem-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.88);
+  overflow-wrap: anywhere;
+}
+
 .rem-btn {
-  height: 24px;
   margin: 0;
-  padding: 0 9px;
   box-sizing: border-box;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
   background: rgba(255, 255, 255, 0.07);
-  color: rgba(255, 255, 255, 0.85);
-  font: 400 10.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  color: rgba(255, 255, 255, 0.88);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   white-space: nowrap;
   cursor: default;
   outline: 0;
-  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, opacity 120ms ease-out;
 }
 
 .rem-btn:hover:not(:disabled) {
@@ -243,49 +277,32 @@
 }
 
 .rem-btn:disabled {
-  opacity: 0.35;
-}
-
-.rem-btn.on,
-.rem-date.set {
-  border-color: rgba(77, 163, 255, 0.75);
-  background: rgba(77, 163, 255, 0.2);
-  color: #fff;
+  opacity: 0.3;
 }
 
 .rem-chip {
-  height: 22px;
-  padding: 0 10px;
-  border-radius: 11px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 14px;
+}
+
+.rem-chip.on {
+  border-color: rgba(77, 163, 255, 0.8);
+  background: rgba(77, 163, 255, 0.24);
+  color: #fff;
 }
 
 .rem-date {
-  min-width: 64px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.rem-clear {
-  padding: 0 8px;
-}
-
-.rem-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  flex: 0 0 auto;
-  margin-top: auto; /* at the bottom when everything fits */
-  padding: 8px 0 6px;
-  gap: 5px;
-  background: #161616;
-  box-shadow: 0 -6px 8px -6px rgba(0, 0, 0, 0.7);
-}
-
 .rem-save {
-  border-color: rgba(77, 163, 255, 0.8);
-  background: rgba(77, 163, 255, 0.35);
+  border-color: rgba(77, 163, 255, 0.85);
+  background: rgba(77, 163, 255, 0.4);
   color: #fff;
+  font-weight: 600;
 }
 
 .rem-done {
@@ -293,7 +310,6 @@
 }
 
 .rem-delete {
-  margin-left: auto;
   color: #ff8a82;
 }
 
@@ -302,3 +318,81 @@
   background: rgba(229, 83, 75, 0.25);
 }
 
+/* --- The nav row: Back, the step dots (the notch slides' .ni-dot), Next / Save, and × ---------- */
+.rem-nav {
+  flex: 0 0 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: #161616;
+}
+
+.rem-nav-btn {
+  flex: 0 0 auto;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.rem-nav-btn.rem-nav-save {
+  padding: 0 12px;
+  border-color: rgba(77, 163, 255, 0.85);
+  background: rgba(77, 163, 255, 0.4);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rem-close {
+  min-width: 24px;
+  border-color: transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 14px;
+}
+
+.rem-nav-mid {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.rem-nav-dots {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.rem-nav-name {
+  min-width: 0;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The vertical docks' narrow slot: the dots alone in the middle. */
+@container rem-editor (max-width: 160px) {
+  .rem-nav-name {
+    display: none;
+  }
+
+  .rem-nav {
+    gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rem-steps-track {
+    transition: none;
+  }
+}

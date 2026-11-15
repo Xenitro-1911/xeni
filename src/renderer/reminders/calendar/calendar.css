@@ -235,3 +235,55 @@
     transform: none;
   }
 }
+
+/* --- Folded while the editor is open ----------------------------------------------------------------
+   data-rem-editor="open" on .rem-panel (editor-view.js): the slot shrinks to a thin header
+   (reminders.css) and shows only the date here; the strip fades out under it and back when the
+   editor closes. The month view (pick mode included) still opens over everything. */
+.rem-cal-compact {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 150ms ease-out, visibility 0s linear 150ms;
+}
+
+.rem-cal-compact-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rem-cal-compact-dot {
+  flex: 0 0 auto;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.rem-cal-compact.today .rem-cal-compact-dot {
+  background: var(--rem-accent);
+}
+
+.rem-panel[data-rem-editor="open"]:not([data-rem-calendar="month"]) .rem-cal-compact {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 150ms ease-out, visibility 0s;
+}
+
+.rem-panel[data-rem-editor="open"]:not([data-rem-calendar="month"]) .rem-cal-week {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 120ms ease-out, visibility 0s linear 120ms;
+}

@@ -1,38 +1,53 @@
 // Reminders: the editor in island 2's .rem-editor-slot (agent A; docs/reminders-contract.md).
-//   - closed: one line, "Select a reminder or tap +"
-//   - rem:edit { id: null } (the list's "+"): a new reminder. The first field is quick add: what
-//     is typed is read by parse.js as it is typed, with a one-line preview of what was
-//     understood, and the When and Repeat rows follow it until they are changed by hand
-//   - rem:edit { id }: that reminder, its title in the first field
-//   - When: a date (the button asks the calendar, bus.pickDate) and a time ("17:00", "5pm"), or a
-//     relative choice (15 min, 30 min, 1 h, or custom minutes), resolved to an absolute dueAt on
-//     save; × clears it (undated). Repeat chips: once, daily, weekly, monthly (a repeat needs a
-//     date). Buttons: Save, Cancel, and for an existing one Mark done (Undo) and Delete (a second
-//     press within DELETE_CONFIRM_MS)
-//   - Enter saves, Esc cancels. Save, Cancel, Done and Delete close the editor
+// One step at a time, nothing scrolls:
+//   1 Title   quick add (parse.js reads it as it is typed) and a one-line preview of what was
+//             understood. For an existing reminder: its title
+//   2 When    a date chip (the calendar's month picker, bus.pickDate), a time field ("17:00",
+//             "5pm") and "No date"; relative chips 15m, 30m, 1h and custom minutes. What quick
+//             add found is filled in here, and follows it until changed by hand
+//   3 Repeat  once, daily, weekly, monthly (a repeat needs a date)
+//   4 Finish  a summary and Save; for an existing reminder also Mark done and Delete (a second
+//             press within DELETE_CONFIRM_MS)
+// Below the steps, always, a nav row: Back, the position dots (the notch slides' dots), Next
+// (Save on the last step) and × (cancel). All steps share one draft, so going back loses
+// nothing. The steps slide sideways (styles: list.css); the ones not shown are inert.
+//   - wheel and two-finger swipes (either axis) over the editor: one step per gesture (app.js
+//     createSwipe), and no new step until the slide is over (STEP_COOLDOWN_MS); they never
+//     leave the editor (the calendar's week change never sees them)
+//   - keys: Enter on step 1 saves at once (type "call mom tomorrow 5pm", Enter); Enter on the
+//     other steps goes on (saves on the last); → / ← go on / back (inside a text field only from
+//     its end / its start); Esc cancels
+//   - while the editor is open it sets data-rem-editor="open" on .rem-panel: the calendar's
+//     strip folds to a thin header (reminders.css, calendar.css), giving the editor the room
 // The keyboard is asked for as the zip name prompt does it: requested at once (the open is the
 // user's click on Xeni), the field focused with preventScroll, and if Windows refuses, after
 // FOCUS_HINT_MS the field says "Click to type" (a click on it asks again, ctx.keyboardField).
-// It is given back when the editor closes or the window loses focus. The slot scrolls when the
-// rows don't fit (reminders.css), and goes back to the top on every open. A day picked in the
-// calendar (rem:day-selected) is the date a new reminder starts with.
-// Loaded after parse.js (window.XENI_REM_PARSE) and app.js (requestKeyboard, releaseKeyboard,
-// shakeMascot).
+// Leaving step 1 blurs the field (the keyboard stays held, so the keys above still work). It is
+// given back when the editor closes or the window loses focus. A day picked in the calendar
+// (rem:day-selected) is the date a new reminder starts with.
+// Loaded after parse.js (window.XENI_REM_PARSE) and app.js (createSwipe, requestKeyboard,
+// releaseKeyboard, shakeMascot).
 //
-// Timers: the "Click to type" hint and the Delete confirmation, both cleared on close.
+// Timers: the "Click to type" hint, the Delete confirmation and the step cooldown, all cleared
+// on close.
 
 window.XeniReminders.modules.editorView = {
   init(ctx) {
     const { bus, dates, api } = ctx;
     const model = window.XeniReminders.model;
     const { parse } = window.XENI_REM_PARSE;
+    const panel = ctx.slots.panel;
     const FOCUS_HINT_MS = 300;
     const DELETE_CONFIRM_MS = 3000;
+    const STEP_COOLDOWN_MS = 200; // a little past the slide (list.css, 180 ms)
     const DEFAULT_HOUR = 9;
     const MAX_CUSTOM_MINUTES = 7 * 24 * 60;
     const RELATIVE = [15, 30, 60];
     const REPEAT_LABELS = { none: 'Once', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
+    const STEP_NAMES = ['Title', 'When', 'Repeat', 'Finish'];
+    const LAST_STEP = STEP_NAMES.length - 1;
     const KEYBOARD_HOLDER = 'reminders-editor';
+    const NEW_PLACEHOLDER = 'Call mom tomorrow 5pm';
 
     const el = (tag, className, text) => {
       const node = document.createElement(tag);
@@ -40,10 +55,11 @@ window.XeniReminders.modules.editorView = {
       if (text !== undefined) node.textContent = text;
       return node;
     };
-    const button = (className, text) => {
+    const button = (className, text, label) => {
       const node = el('button', `rem-btn ${className}`, text);
       node.type = 'button';
-      node.tabIndex = -1; // the keyboard stays in the fields
+      node.tabIndex = -1; // the keyboard stays where it is
+      if (label) node.setAttribute('aria-label', label);
       node.addEventListener('mousedown', (event) => event.preventDefault());
       return node;
     };
@@ -61,56 +77,91 @@ window.XeniReminders.modules.editorView = {
     // --- The DOM ---------------------------------------------------------------------------------
 
     const empty = el('div', 'rem-empty', 'Select a reminder or tap +');
-    const form = el('div', 'rem-form');
-    form.hidden = true;
+    const editor = el('div', 'rem-editor');
+    editor.hidden = true;
+    const viewport = el('div', 'rem-steps');
+    const track = el('div', 'rem-steps-track');
+    viewport.append(track);
 
-    const mainField = input('rem-main', 'Call mom tomorrow 5pm', 200);
+    // Step 1: Title.
+    const titleStep = el('div', 'rem-step rem-step-title');
+    const mainField = input('rem-main', NEW_PLACEHOLDER, 200);
     const preview = el('div', 'rem-preview');
+    titleStep.append(mainField, preview);
 
-    const whenRow = el('div', 'rem-row rem-when');
-    const dateButton = button('rem-date', 'Date');
-    const timeField = input('rem-time', 'Time', 8);
-    const relButtons = RELATIVE.map((minutes) => {
-      const chip = button('rem-chip', minutes < 60 ? `${minutes}m` : `${minutes / 60}h`);
+    // Step 2: When.
+    const whenStep = el('div', 'rem-step rem-step-when');
+    const whenRow = el('div', 'rem-row');
+    const dateChip = button('rem-chip rem-date', 'Date', 'Pick a date');
+    const timeField = input('rem-time', 'hh:mm', 8);
+    const noDateChip = button('rem-chip rem-nodate', 'No date');
+    whenRow.append(dateChip, timeField, noDateChip);
+    const relRow = el('div', 'rem-row');
+    const relChips = RELATIVE.map((minutes) => {
+      const chip = button('rem-chip', minutes < 60 ? `${minutes}m` : `${minutes / 60}h`, `In ${minutes} minutes`);
       chip.dataset.minutes = String(minutes);
       return chip;
     });
     const customField = input('rem-custom', 'min', 5);
     customField.inputMode = 'numeric';
-    const clearButton = button('rem-clear', '×');
-    clearButton.setAttribute('aria-label', 'No date');
-    whenRow.append(dateButton, timeField, ...relButtons, customField, clearButton);
+    relRow.append(...relChips, customField);
+    whenStep.append(whenRow, relRow);
 
-    const repeatRow = el('div', 'rem-row rem-repeat');
+    // Step 3: Repeat.
+    const repeatStep = el('div', 'rem-step rem-step-repeat');
+    const repeatRow = el('div', 'rem-row');
     const repeatChips = dates.REPEATS.map((repeat) => {
       const chip = button('rem-chip', REPEAT_LABELS[repeat]);
       chip.dataset.repeat = repeat;
       return chip;
     });
     repeatRow.append(...repeatChips);
+    repeatStep.append(repeatRow);
 
-    const actionRow = el('div', 'rem-row rem-actions');
-    const saveButton = button('rem-save', 'Save');
-    const cancelButton = button('rem-cancel', 'Cancel');
-    const doneButton = button('rem-done', 'Done');
-    const deleteButton = button('rem-delete', 'Delete');
-    actionRow.append(saveButton, cancelButton, doneButton, deleteButton);
+    // Step 4: Finish.
+    const finishStep = el('div', 'rem-step rem-step-finish');
+    const summary = el('div', 'rem-summary');
+    const finishRow = el('div', 'rem-row');
+    const saveButton = button('rem-chip rem-save', 'Save');
+    const doneButton = button('rem-chip rem-done', 'Mark done');
+    const deleteButton = button('rem-chip rem-delete', 'Delete');
+    finishRow.append(saveButton, doneButton, deleteButton);
+    finishStep.append(summary, finishRow);
 
-    form.append(mainField, preview, whenRow, repeatRow, actionRow);
-    ctx.root.append(empty, form);
+    const steps = [titleStep, whenStep, repeatStep, finishStep];
+    track.append(...steps);
+
+    // The nav row.
+    const nav = el('div', 'rem-nav');
+    const backButton = button('rem-nav-btn rem-back', '‹', 'Back');
+    const navMid = el('div', 'rem-nav-mid');
+    const dots = el('div', 'rem-nav-dots');
+    const dotEls = STEP_NAMES.map(() => el('span', 'ni-dot'));
+    dots.append(...dotEls);
+    const stepName = el('span', 'rem-nav-name');
+    navMid.append(dots, stepName);
+    const nextButton = button('rem-nav-btn rem-next', '›', 'Next');
+    const closeButton = button('rem-nav-btn rem-close', '×', 'Cancel');
+    nav.append(backButton, navMid, nextButton, closeButton);
+
+    editor.append(viewport, nav);
+    ctx.root.append(empty, editor);
 
     // --- State -------------------------------------------------------------------------------------
 
     // editing: null (closed) | { id: string | null (new), done, original (the reminder) }
     let editing = null;
-    // The When and Repeat rows. date: "YYYY-MM-DD" | null, time: { hour, minute } | null, rel:
-    // minutes | null. whenManual / repeatManual: changed by hand (quick add no longer drives it).
+    // The shared draft of every step. date: "YYYY-MM-DD" | null, time: { hour, minute } | null,
+    // rel: minutes | null. *Manual: changed by hand (quick add, or a change elsewhere, no longer
+    // drives it). The title lives in mainField.
     let draft = null;
+    let step = 0;
     let presetDay = null; // the calendar's selected day
     let saving = false;
     let openToken = 0; // the latest open (an older one still loading gives way)
     let focusHintTimer = null;
     let deleteTimer = null;
+    let cooldownTimer = null;
 
     const two = (n) => String(n).padStart(2, '0');
     const clockText = (time) => (time ? `${two(time.hour)}:${two(time.minute)}` : '');
@@ -132,23 +183,25 @@ window.XeniReminders.modules.editorView = {
     }
 
     function newDraft() {
-      return { date: presetDay, time: null, rel: null, repeat: 'none', whenManual: false, repeatManual: false };
+      return { date: presetDay, time: null, rel: null, repeat: 'none', whenManual: false, repeatManual: false, titleTouched: false };
     }
 
-    function draftFrom(r) {
+    // The When and Repeat parts of a stored reminder.
+    function whenFrom(r) {
       const due = r.dueAt ? new Date(r.dueAt) : null;
       return {
         date: due ? dates.toKey(due) : null,
         time: due ? { hour: due.getHours(), minute: due.getMinutes() } : null,
         rel: null,
-        repeat: r.repeat,
-        whenManual: false,
-        repeatManual: false,
       };
     }
 
-    // The When row as a moment: relative from now; a date at its time (09:00 without one); a time
-    // alone today, or tomorrow once it has passed. null: undated.
+    function draftFrom(r) {
+      return { ...whenFrom(r), repeat: r.repeat, whenManual: false, repeatManual: false, titleTouched: false };
+    }
+
+    // The When step as a moment: relative from now; a date at its time (09:00 without one); a
+    // time alone today, or tomorrow once it has passed. null: undated.
     function resolveDraftDue(now) {
       if (draft.rel) return new Date(now + draft.rel * 60000);
       const time = draft.time || { hour: DEFAULT_HOUR, minute: 0 };
@@ -163,27 +216,34 @@ window.XeniReminders.modules.editorView = {
       return due;
     }
 
-    // What a new reminder would be saved as now: quick add drives what wasn't changed by hand.
-    function newValues(now) {
-      const parsed = parse(mainField.value, now);
-      const title = parsed.title || mainField.value.trim();
-      let due;
-      if (draft.whenManual) due = resolveDraftDue(now);
-      else if (parsed.dueAt) due = new Date(parsed.dueAt);
-      else due = resolveDraftDue(now); // the preset day, if any
-      const repeat = draft.repeatManual ? draft.repeat : parsed.repeat;
-      return { title, dueAt: due ? due.toISOString() : null, repeat: due ? repeat : 'none' };
+    // What would be saved now: { title, dueAt, repeat }. For a new reminder quick add drives
+    // what wasn't changed by hand (parsed again now, so "in 30 min" counts from the save).
+    function values(now) {
+      if (editing.id === null) {
+        const parsed = parse(mainField.value, now);
+        const title = parsed.title || mainField.value.trim();
+        const due = draft.whenManual ? resolveDraftDue(now) : parsed.dueAt ? new Date(parsed.dueAt) : resolveDraftDue(now);
+        const repeat = draft.repeatManual ? draft.repeat : parsed.repeat;
+        return { title, dueAt: due ? due.toISOString() : null, repeat: due ? repeat : 'none' };
+      }
+      const original = editing.original;
+      let dueAt = original.dueAt;
+      if (draft.whenManual) {
+        const due = resolveDraftDue(now);
+        dueAt = due ? due.toISOString() : null;
+      }
+      return { title: mainField.value.trim(), dueAt, repeat: dueAt ? draft.repeat : 'none' };
     }
 
     // --- Rendering ------------------------------------------------------------------------------------
 
-    function dayLabel(key) {
+    function dayLabel(key, short) {
       const day = dates.parseKey(key);
       if (!day) return 'Date';
       const today = new Date();
-      if (dates.isSameDay(day, today)) return 'Today';
-      if (dates.isSameDay(day, dates.addDays(today, 1))) return 'Tomorrow';
-      return day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+      if (!short && dates.isSameDay(day, today)) return 'Today';
+      if (!short && dates.isSameDay(day, dates.addDays(today, 1))) return 'Tomorrow';
+      return day.toLocaleDateString(undefined, short ? { day: 'numeric', month: 'short' } : { weekday: 'short', day: 'numeric', month: 'short' });
     }
 
     function momentLabel(iso) {
@@ -191,16 +251,15 @@ window.XeniReminders.modules.editorView = {
       return `${dayLabel(dates.toKey(due))} ${clockText({ hour: due.getHours(), minute: due.getMinutes() })}`;
     }
 
-    // The quick add preview: "Call mom · Tomorrow 17:00 · Daily".
-    function renderPreview() {
-      if (!editing || editing.id !== null) return;
-      const values = newValues(Date.now());
-      const parts = [values.title || '…', values.dueAt ? momentLabel(values.dueAt) : 'No date'];
-      if (values.repeat !== 'none') parts.push(REPEAT_LABELS[values.repeat]);
-      preview.textContent = parts.join(' · ');
+    // "Call mom · Tomorrow 17:00 · Daily"
+    function summaryText() {
+      const v = values(Date.now());
+      const parts = [v.title || '…', v.dueAt ? momentLabel(v.dueAt) : 'No date'];
+      if (v.repeat !== 'none') parts.push(REPEAT_LABELS[v.repeat]);
+      return parts.join(' · ');
     }
 
-    // The When and Repeat rows follow quick add (for a new reminder) until changed by hand.
+    // The When and Repeat steps follow quick add (for a new reminder) until changed by hand.
     function syncFromQuickAdd() {
       if (!editing || editing.id !== null) return;
       const parsed = parse(mainField.value, Date.now());
@@ -218,43 +277,98 @@ window.XeniReminders.modules.editorView = {
       if (!draft.repeatManual) draft.repeat = parsed.repeat;
     }
 
-    function renderRows() {
+    function renderSteps() {
       const dated = Boolean(draft.rel || draft.date || draft.time);
-      dateButton.textContent = draft.rel ? `In ${draft.rel} min` : draft.date ? dayLabel(draft.date) : 'Date';
-      dateButton.classList.toggle('set', Boolean(draft.date || draft.rel));
+      // When.
+      dateChip.textContent = draft.rel ? `In ${draft.rel} min` : draft.date ? dayLabel(draft.date, true) : 'Date';
+      dateChip.classList.toggle('on', Boolean(draft.date));
       if (document.activeElement !== timeField) timeField.value = draft.rel ? '' : clockText(draft.time);
       timeField.disabled = Boolean(draft.rel);
-      for (const chip of relButtons) chip.classList.toggle('on', draft.rel === Number(chip.dataset.minutes));
+      noDateChip.classList.toggle('on', !dated);
+      for (const chip of relChips) chip.classList.toggle('on', draft.rel === Number(chip.dataset.minutes));
       const custom = draft.rel && !RELATIVE.includes(draft.rel);
       if (document.activeElement !== customField) customField.value = custom ? String(draft.rel) : '';
       customField.classList.toggle('on', Boolean(custom));
-      clearButton.hidden = !dated;
+      // Repeat.
       for (const chip of repeatChips) {
         chip.classList.toggle('on', (dated ? draft.repeat : 'none') === chip.dataset.repeat);
         chip.disabled = !dated && chip.dataset.repeat !== 'none';
       }
+      // Title preview and Finish.
+      const text = summaryText();
+      preview.textContent = text;
+      summary.textContent = text;
+    }
+
+    function renderNav() {
+      track.style.transform = `translateX(${-step * 100}%)`;
+      steps.forEach((element, index) => {
+        element.inert = index !== step;
+      });
+      dotEls.forEach((dot, index) => dot.classList.toggle('current', index === step));
+      stepName.textContent = STEP_NAMES[step];
+      backButton.disabled = step === 0;
+      const last = step === LAST_STEP;
+      nextButton.textContent = last ? 'Save' : '›';
+      nextButton.setAttribute('aria-label', last ? 'Save' : 'Next');
+      nextButton.classList.toggle('rem-nav-save', last);
     }
 
     function render() {
       const open = editing !== null;
       empty.hidden = open;
-      form.hidden = !open;
+      editor.hidden = !open;
+      if (open) panel.dataset.remEditor = 'open';
+      else delete panel.dataset.remEditor;
       if (!open) return;
       const isNew = editing.id === null;
-      form.classList.toggle('rem-new', isNew);
-      preview.hidden = !isNew;
+      editor.classList.toggle('rem-new', isNew);
       doneButton.hidden = isNew;
       deleteButton.hidden = isNew;
-      doneButton.textContent = editing.done ? 'Undo' : 'Done';
-      renderRows();
-      renderPreview();
+      doneButton.textContent = editing.done ? 'Mark undone' : 'Mark done';
+      renderSteps();
+      renderNav();
     }
+
+    // --- Steps ------------------------------------------------------------------------------------------
+
+    function goTo(next) {
+      if (!editing) return;
+      const target = Math.max(0, Math.min(LAST_STEP, next));
+      if (target === step) return;
+      step = target;
+      // Off step 1 the field can't be typed into unseen: it gives up the focus (the keyboard stays
+      // held, so the keys still work). Back on step 1 it takes it again.
+      if (step !== 0 && editor.contains(document.activeElement)) document.activeElement.blur();
+      renderNav();
+      if (step === 0) mainField.focus({ preventScroll: true });
+      clearTimeout(cooldownTimer);
+      cooldownTimer = setTimeout(() => {
+        cooldownTimer = null;
+      }, STEP_COOLDOWN_MS);
+    }
+
+    // One step per gesture (createSwipe), either axis (the larger), none during the cooldown.
+    const swipe = createSwipe((direction) => {
+      if (cooldownTimer) return;
+      goTo(step + direction);
+    });
+
+    editor.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      if (!editing) return;
+      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      swipe({ deltaY: horizontal ? event.deltaX : event.deltaY, deltaMode: event.deltaMode, timeStamp: event.timeStamp });
+    }, { passive: false });
+
+    // Nothing over the editor slot (the empty line too) ever reaches the calendar or the panel.
+    ctx.root.addEventListener('wheel', (event) => event.stopPropagation(), { passive: true });
 
     // --- The keyboard (as the zip name prompt asks for it) -------------------------------------------
 
     function setHint(on) {
-      mainField.placeholder = on ? 'Click to type' : editing && editing.id === null ? 'Call mom tomorrow 5pm' : 'Title';
-      form.classList.toggle('needs-click', on);
+      mainField.placeholder = on ? 'Click to type' : editing && editing.id === null ? NEW_PLACEHOLDER : 'Title';
+      editor.classList.toggle('needs-click', on);
     }
 
     function takeKeyboard() {
@@ -270,19 +384,47 @@ window.XeniReminders.modules.editorView = {
     function giveKeyboardBack() {
       clearTimeout(focusHintTimer);
       focusHintTimer = null;
-      if (form.contains(document.activeElement)) document.activeElement.blur();
+      if (editor.contains(document.activeElement)) document.activeElement.blur();
       releaseKeyboard(KEYBOARD_HOLDER);
     }
 
-    // Granted late (or after a click): the field takes it, the hint goes.
+    // Granted late (or after a click): on step 1 the field takes it; the hint goes.
     window.addEventListener('focus', () => {
       if (!editing) return;
       setHint(false);
-      if (!form.contains(document.activeElement)) mainField.focus({ preventScroll: true });
+      if (step === 0 && !editor.contains(document.activeElement)) mainField.focus({ preventScroll: true });
     });
 
     // Another app took the focus: the keyboard is given back (a click on a field asks again).
     window.addEventListener('blur', () => releaseKeyboard(KEYBOARD_HOLDER));
+
+    // The editor's keys, on the document while it is open (off step 1 nothing has the focus).
+    // A pick in the calendar handles Esc first (capture) and stops it there.
+    function caretAt(field, end) {
+      if (field.selectionStart !== field.selectionEnd) return false;
+      return end ? field.selectionEnd === field.value.length : field.selectionStart === 0;
+    }
+
+    function onKey(event) {
+      if (!editing || event.defaultPrevented) return;
+      const target = event.target;
+      const field = target instanceof HTMLInputElement && editor.contains(target) ? target : null;
+      if (!field && target !== document.body && !editor.contains(target)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        if (step === 0 || step === LAST_STEP) save();
+        else goTo(step + 1);
+      } else if (event.key === 'ArrowRight' && (!field || caretAt(field, true))) {
+        event.preventDefault();
+        goTo(step + 1);
+      } else if (event.key === 'ArrowLeft' && (!field || caretAt(field, false))) {
+        event.preventDefault();
+        goTo(step - 1);
+      }
+    }
 
     // --- Opening, saving, closing --------------------------------------------------------------------
 
@@ -313,9 +455,11 @@ window.XeniReminders.modules.editorView = {
         draft = draftFrom(found);
         mainField.value = found.title;
       }
+      step = 0;
+      document.removeEventListener('keydown', onKey);
+      document.addEventListener('keydown', onKey);
       setHint(false);
       render();
-      ctx.root.scrollTop = 0; // back to the top, then the field (focused with preventScroll)
       takeKeyboard();
     }
 
@@ -324,19 +468,26 @@ window.XeniReminders.modules.editorView = {
       editing = null;
       draft = null;
       saving = false;
+      step = 0;
+      clearTimeout(cooldownTimer);
+      cooldownTimer = null;
       resetDelete();
+      document.removeEventListener('keydown', onKey);
       giveKeyboardBack();
       setHint(false);
       render();
+      // Back on step 1 while hidden (display: none, so no slide shows): the next open starts there.
+      renderNav();
     }
 
-    // The result of a call: closes on success, shakes on a refusal.
+    // The result of a call: closes on success, shakes on a refusal. One that comes back after
+    // the editor closed or opened another reminder changes nothing here.
     async function finish(promise) {
       if (saving) return;
       const session = editing;
       saving = true;
       const result = await Promise.resolve(promise).catch(() => null);
-      if (editing !== session) return; // closed or reopened meanwhile
+      if (editing !== session) return;
       saving = false;
       if (!result) {
         shakeMascot();
@@ -347,32 +498,21 @@ window.XeniReminders.modules.editorView = {
 
     function save() {
       if (!editing || saving) return;
-      const now = Date.now();
-      if (editing.id === null) {
-        const values = newValues(now);
-        if (!values.title) {
-          shakeMascot();
-          return;
-        }
-        finish(api.create(values));
+      const v = values(Date.now());
+      if (!v.title) {
+        shakeMascot();
+        goTo(0);
         return;
       }
-      const title = mainField.value.trim();
-      if (!title) {
-        shakeMascot();
+      if (editing.id === null) {
+        finish(api.create(v));
         return;
       }
       const original = editing.original;
       const patch = {};
-      if (title !== original.title) patch.title = title;
-      if (draft.whenManual) {
-        const due = resolveDraftDue(now);
-        const dueAt = due ? due.toISOString() : null;
-        if (dueAt !== original.dueAt) patch.dueAt = dueAt;
-      }
-      const dated = 'dueAt' in patch ? patch.dueAt !== null : original.dueAt !== null;
-      const repeat = dated ? draft.repeat : 'none';
-      if (repeat !== original.repeat) patch.repeat = repeat;
+      if (v.title !== original.title) patch.title = v.title;
+      if (v.dueAt !== original.dueAt) patch.dueAt = v.dueAt;
+      if (v.repeat !== original.repeat) patch.repeat = v.repeat;
       if (!Object.keys(patch).length) {
         close();
         return;
@@ -384,12 +524,17 @@ window.XeniReminders.modules.editorView = {
 
     mainField.addEventListener('input', () => {
       if (!editing) return;
-      if (editing.id === null) {
-        syncFromQuickAdd();
-        renderRows();
-        renderPreview();
-      }
+      draft.titleTouched = true;
+      syncFromQuickAdd();
+      renderSteps();
     });
+
+    // A change by hand on the When step.
+    function setWhen(change) {
+      if (!editing) return;
+      Object.assign(draft, change, { whenManual: true });
+      renderSteps();
+    }
 
     timeField.addEventListener('input', () => {
       if (!editing) return;
@@ -397,11 +542,7 @@ window.XeniReminders.modules.editorView = {
       const time = text ? parseClock(text) : null;
       timeField.classList.toggle('invalid', Boolean(text) && !time);
       if (text && !time) return;
-      draft.time = time;
-      draft.rel = null;
-      draft.whenManual = true;
-      renderRows();
-      renderPreview();
+      setWhen({ time, rel: null });
     });
 
     customField.addEventListener('input', () => {
@@ -410,50 +551,26 @@ window.XeniReminders.modules.editorView = {
       const minutes = Number(text);
       const valid = /^\d+$/.test(text) && minutes >= 1 && minutes <= MAX_CUSTOM_MINUTES;
       customField.classList.toggle('invalid', Boolean(text) && !valid);
-      if (!valid) return;
-      draft.rel = minutes;
-      draft.date = null;
-      draft.time = null;
-      draft.whenManual = true;
-      renderRows();
-      renderPreview();
+      if (valid) setWhen({ rel: minutes, date: null, time: null });
     });
 
-    for (const chip of relButtons) {
+    for (const chip of relChips) {
       chip.addEventListener('click', () => {
         if (!editing) return;
         const minutes = Number(chip.dataset.minutes);
-        draft.rel = draft.rel === minutes ? null : minutes;
-        draft.date = null;
-        draft.time = null;
-        draft.whenManual = true;
-        renderRows();
-        renderPreview();
+        setWhen({ rel: draft.rel === minutes ? null : minutes, date: null, time: null });
       });
     }
 
-    clearButton.addEventListener('click', () => {
-      if (!editing) return;
-      draft.date = null;
-      draft.time = null;
-      draft.rel = null;
-      draft.whenManual = true;
-      renderRows();
-      renderPreview();
-    });
+    noDateChip.addEventListener('click', () => setWhen({ date: null, time: null, rel: null }));
 
-    dateButton.addEventListener('click', async () => {
+    dateChip.addEventListener('click', async () => {
       if (!editing) return;
       const session = editing;
       const initial = draft.date || presetDay || dates.toKey(new Date());
       const picked = await bus.pickDate(initial);
       if (editing !== session || !picked) return;
-      draft.date = picked;
-      draft.rel = null;
-      draft.whenManual = true;
-      renderRows();
-      renderPreview();
-      mainField.focus({ preventScroll: true });
+      setWhen({ date: picked, rel: null });
     });
 
     for (const chip of repeatChips) {
@@ -461,13 +578,17 @@ window.XeniReminders.modules.editorView = {
         if (!editing || chip.disabled) return;
         draft.repeat = chip.dataset.repeat;
         draft.repeatManual = true;
-        renderRows();
-        renderPreview();
+        renderSteps();
       });
     }
 
+    backButton.addEventListener('click', () => goTo(step - 1));
+    nextButton.addEventListener('click', () => {
+      if (step === LAST_STEP) save();
+      else goTo(step + 1);
+    });
+    closeButton.addEventListener('click', close);
     saveButton.addEventListener('click', save);
-    cancelButton.addEventListener('click', close);
     doneButton.addEventListener('click', () => {
       if (editing && editing.id) finish(api.setDone(editing.id, !editing.done));
     });
@@ -483,21 +604,6 @@ window.XeniReminders.modules.editorView = {
       finish(api.remove(editing.id));
     });
 
-    form.addEventListener('keydown', (event) => {
-      if (!editing) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        close();
-      } else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
-        event.preventDefault();
-        save();
-      }
-    });
-
-    // The wheel (and a two-finger swipe) over the editor scrolls the editor slot natively and goes
-    // no further: nothing around it (the calendar, the panel) ever sees it.
-    ctx.root.addEventListener('wheel', (event) => event.stopPropagation(), { passive: true });
-
     // --- Events -----------------------------------------------------------------------------------------
 
     bus.on('rem:edit', ({ id }) => {
@@ -507,14 +613,14 @@ window.XeniReminders.modules.editorView = {
       presetDay = date;
       if (editing && editing.id === null && !draft.whenManual) {
         syncFromQuickAdd();
-        renderRows();
-        renderPreview();
+        renderSteps();
       }
     });
     ctx.onViewChange((isOpen) => {
       if (!isOpen && editing) close();
     });
-    // The reminder being edited went (deleted from the list's menu): the editor closes.
+    // A change elsewhere (an alert's Done or Snooze, the list's menu): the editor follows what is
+    // stored, except what was changed by hand here; deleted, it closes.
     api.onChanged(async () => {
       if (!editing || editing.id === null) return;
       const session = editing;
@@ -527,6 +633,9 @@ window.XeniReminders.modules.editorView = {
       }
       session.done = found.done;
       session.original = found; // a save compares with what is stored now
+      if (!draft.whenManual) Object.assign(draft, whenFrom(found));
+      if (!draft.repeatManual) draft.repeat = found.repeat;
+      if (!draft.titleTouched && document.activeElement !== mainField) mainField.value = found.title;
       render();
     });
 

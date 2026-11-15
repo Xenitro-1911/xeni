@@ -51,13 +51,36 @@ window.XeniReminders.modules.notch = {
 
     // --- The circle slide ------------------------------------------------------------------------
 
-    // The faint track, then the arc inside its glow wrapper (reminders-notch.css), then the count.
+    // Two SVG rings over each other (reminders-notch.css): the faint track, and the arc (one solid
+    // light-blue stroke from 12 o'clock, clockwise, its length set by stroke-dashoffset; its glow
+    // is a drop-shadow on its own SVG, so the track never glows). Then the count.
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const RING_BOX = 22; // viewBox units = design px (the SVG is 22 px, centred in the 32 px circle)
+    const RING_R = 9.5; // with the 3 px stroke the ring's outer edge is 11 px from the centre
+    const RING_LENGTH = 2 * Math.PI * RING_R;
+
+    function ringSvg(className) {
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('class', className);
+      svg.setAttribute('viewBox', `0 0 ${RING_BOX} ${RING_BOX}`);
+      svg.setAttribute('aria-hidden', 'true');
+      const circle = document.createElementNS(SVG_NS, 'circle');
+      circle.setAttribute('cx', String(RING_BOX / 2));
+      circle.setAttribute('cy', String(RING_BOX / 2));
+      circle.setAttribute('r', String(RING_R));
+      circle.setAttribute('fill', 'none');
+      svg.append(circle);
+      return { svg, circle };
+    }
+
     const circleItem = el('div', 'rem-notch-circle');
-    const circleTrack = el('div', 'rem-notch-track');
-    const circleGlow = el('div', 'rem-notch-glow');
-    circleGlow.append(el('div', 'rem-notch-arc'));
+    const circleTrack = ringSvg('rem-notch-track');
+    const circleArc = ringSvg('rem-notch-arc');
+    circleArc.circle.setAttribute('transform', `rotate(-90 ${RING_BOX / 2} ${RING_BOX / 2})`);
+    circleArc.circle.setAttribute('stroke-dasharray', RING_LENGTH.toFixed(2));
+    circleArc.circle.style.strokeDashoffset = RING_LENGTH.toFixed(2); // empty until the first value
     const circleCount = el('span', 'rem-notch-count');
-    circleItem.append(circleTrack, circleGlow, circleCount);
+    circleItem.append(circleTrack.svg, circleArc.svg, circleCount);
 
     function renderCircle(list, now) {
       const unfinished = list.filter((r) => !r.done);
@@ -74,7 +97,9 @@ window.XeniReminders.modules.notch = {
       }).length;
       const total = doneToday + dueToday;
       circleItem.classList.toggle('idle', total === 0);
-      circleItem.style.setProperty('--rem-p', total ? (doneToday / total).toFixed(3) : '0');
+      // The arc's length; the change animates (stroke-dashoffset transition, 300 ms).
+      const progress = total ? doneToday / total : 0;
+      circleArc.circle.style.strokeDashoffset = (RING_LENGTH * (1 - progress)).toFixed(2);
       circleCount.textContent = unfinished.length > MAX_COUNT_SHOWN ? `${MAX_COUNT_SHOWN}+` : String(unfinished.length);
       circleCount.classList.toggle('wide', circleCount.textContent.length > 2); // "99+"
       circleItem.setAttribute('aria-label', `${unfinished.length} unfinished reminders`);
