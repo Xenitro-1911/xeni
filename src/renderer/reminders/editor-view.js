@@ -13,7 +13,8 @@
 // The keyboard is asked for as the zip name prompt does it: requested at once (the open is the
 // user's click on Xeni), the field focused with preventScroll, and if Windows refuses, after
 // FOCUS_HINT_MS the field says "Click to type" (a click on it asks again, ctx.keyboardField).
-// It is given back when the editor closes or the window loses focus. A day picked in the
+// It is given back when the editor closes or the window loses focus. The slot scrolls when the
+// rows don't fit (reminders.css), and goes back to the top on every open. A day picked in the
 // calendar (rem:day-selected) is the date a new reminder starts with.
 // Loaded after parse.js (window.XENI_REM_PARSE) and app.js (requestKeyboard, releaseKeyboard,
 // shakeMascot).
@@ -314,6 +315,7 @@ window.XeniReminders.modules.editorView = {
       }
       setHint(false);
       render();
+      ctx.root.scrollTop = 0; // back to the top, then the field (focused with preventScroll)
       takeKeyboard();
     }
 
@@ -491,6 +493,10 @@ window.XeniReminders.modules.editorView = {
         save();
       }
     });
+
+    // The wheel (and a two-finger swipe) over the editor scrolls the editor slot natively and goes
+    // no further: nothing around it (the calendar, the panel) ever sees it.
+    ctx.root.addEventListener('wheel', (event) => event.stopPropagation(), { passive: true });
 
     // --- Events -----------------------------------------------------------------------------------------
 

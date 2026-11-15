@@ -51,10 +51,13 @@ window.XeniReminders.modules.notch = {
 
     // --- The circle slide ------------------------------------------------------------------------
 
+    // The faint track, then the arc inside its glow wrapper (reminders-notch.css), then the count.
     const circleItem = el('div', 'rem-notch-circle');
-    const circleRing = el('div', 'rem-notch-ring');
+    const circleTrack = el('div', 'rem-notch-track');
+    const circleGlow = el('div', 'rem-notch-glow');
+    circleGlow.append(el('div', 'rem-notch-arc'));
     const circleCount = el('span', 'rem-notch-count');
-    circleItem.append(circleRing, circleCount);
+    circleItem.append(circleTrack, circleGlow, circleCount);
 
     function renderCircle(list, now) {
       const unfinished = list.filter((r) => !r.done);
@@ -73,6 +76,7 @@ window.XeniReminders.modules.notch = {
       circleItem.classList.toggle('idle', total === 0);
       circleItem.style.setProperty('--rem-p', total ? (doneToday / total).toFixed(3) : '0');
       circleCount.textContent = unfinished.length > MAX_COUNT_SHOWN ? `${MAX_COUNT_SHOWN}+` : String(unfinished.length);
+      circleCount.classList.toggle('wide', circleCount.textContent.length > 2); // "99+"
       circleItem.setAttribute('aria-label', `${unfinished.length} unfinished reminders`);
       // startedAt 0: a newer timer or shelf item is never pushed aside by an update here.
       setCircleItem('reminders', circleItem, 0);

@@ -108,8 +108,11 @@
 }
 
 /* --- The editor ---------------------------------------------------------------------------------
-   Closed: one centred line. Open: compact rows that fill the slot without scrolling; the rows
-   wrap where the slot is narrow (the vertical docks) and the preview goes where it is short. */
+   Closed: one centred line. Open: roomy rows (10 px apart) in the editor slot, which scrolls
+   vertically when they don't fit (reminders.css). The button row sticks to the bottom of the
+   scroll area on a solid background (the island's own colour), so Save, Cancel, Done and Delete
+   are always in reach; when everything fits it simply sits at the bottom. Rows wrap where the
+   slot is narrow (the vertical docks). */
 .rem-empty {
   position: absolute;
   inset: 0;
@@ -129,38 +132,37 @@
 }
 
 .rem-form {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  font-size: 10px;
-  overflow: clip;
-  overflow-clip-margin: 0;
+  gap: 10px;
+  padding: 3px 4px 0 2px; /* room for the focus border; a little beside the scrollbar */
+  box-sizing: border-box;
+  font-size: 10.5px;
 }
 
 .rem-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
   min-width: 0;
 }
 
 .rem-input {
   min-width: 0;
-  height: 16px;
+  height: 24px;
   margin: 0;
-  padding: 0 6px;
+  padding: 0 8px;
   box-sizing: border-box;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 5px;
+  border-radius: 6px;
   outline: 0;
   background: rgba(255, 255, 255, 0.06);
   color: #fff;
   caret-color: var(--rem-pending);
-  font: 400 10px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font: 400 10.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
 }
 
 .rem-input:focus {
@@ -184,30 +186,35 @@
 }
 
 .rem-main {
+  flex: 0 0 auto;
   width: 100%;
-  height: 18px;
-  font-size: 11px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
   font-weight: 600;
 }
 
+/* The preview sits close under the quick add field it describes. */
 .rem-preview {
-  height: 11px;
-  padding: 0 2px;
+  flex: 0 0 auto;
+  margin-top: -5px;
+  min-height: 14px;
+  padding: 0 3px;
   color: rgba(169, 199, 208, 0.9);
-  font-size: 9.5px;
-  line-height: 11px;
+  font-size: 10px;
+  line-height: 14px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .rem-time {
-  width: 34px;
+  width: 50px;
   text-align: center;
 }
 
 .rem-custom {
-  width: 24px;
+  width: 40px;
   text-align: center;
 }
 
@@ -216,15 +223,15 @@
 }
 
 .rem-btn {
-  height: 16px;
+  height: 24px;
   margin: 0;
-  padding: 0 5px;
+  padding: 0 9px;
   box-sizing: border-box;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 5px;
+  border-radius: 6px;
   background: rgba(255, 255, 255, 0.07);
   color: rgba(255, 255, 255, 0.85);
-  font: 400 10px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font: 400 10.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   white-space: nowrap;
   cursor: default;
   outline: 0;
@@ -247,19 +254,32 @@
 }
 
 .rem-chip {
-  padding: 0 4px;
-  font-size: 9.5px;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 11px;
 }
 
 .rem-date {
-  min-width: 46px;
+  min-width: 64px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .rem-clear {
-  padding: 0 5px;
+  padding: 0 8px;
+}
+
+.rem-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  margin-top: auto; /* at the bottom when everything fits */
+  padding: 8px 0 6px;
+  gap: 5px;
+  background: #161616;
+  box-shadow: 0 -6px 8px -6px rgba(0, 0, 0, 0.7);
 }
 
 .rem-save {
@@ -282,22 +302,3 @@
   background: rgba(229, 83, 75, 0.25);
 }
 
-/* The rows fit the horizontal panel's slot (about 200 x 86 px) with the preview, and wrap in
-   the vertical docks' narrower, taller one. Only an even shorter slot tightens them, and only
-   below that does the preview go. */
-@container rem-editor (max-height: 82px) {
-  .rem-input,
-  .rem-btn {
-    height: 15px;
-  }
-
-  .rem-main {
-    height: 16px;
-  }
-}
-
-@container rem-editor (max-height: 74px) {
-  .rem-form.rem-new .rem-preview {
-    display: none;
-  }
-}

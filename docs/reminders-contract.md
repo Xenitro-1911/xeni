@@ -199,8 +199,11 @@ panel and in the vertical left/right docks.
 | `.rem-calendar-slot` (top) | B | Height is `var(--rem-calendar-h, min(44px, 33%))`. B may set `--rem-calendar-h` on `.rem-panel` from B's own CSS, for example to grow while a picker is open. |
 | `.rem-editor-slot` (below) | A | Takes the rest (`flex: 1`). |
 
-Both slots are `position: relative`, clip their overflow, and are size containers (named
-`rem-calendar` and `rem-editor`). Use `@container rem-editor (max-width: ...)` and similar to
+Both slots are `position: relative` and are size containers (named `rem-calendar` and
+`rem-editor`). The calendar slot clips its overflow. The editor slot is the reminders view's
+only scroll area: vertical only (`overflow-y: auto`, `overflow-x: hidden`,
+`overscroll-behavior: contain`). Nothing above it may scroll, so the panel and the slides keep
+`overflow: clip`, and every `focus()` call passes `preventScroll`. Use `@container rem-editor (max-width: ...)` and similar to
 adapt to the real space, not fixed panel pixels. In the horizontal panel the editor slot is
 about 200×86 px, and in the vertical docks about 132×155 px.
 

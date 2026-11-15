@@ -4,9 +4,24 @@
    animation per alert. */
 
 /* --- Circle slide -------------------------------------------------------------------------------
-   The count over a ring filled white to blue by today's progress (--rem-p, 0 to 1): a conic
-   gradient masked to a thin ring, inside the item's slide (clipped to the circle). .idle:
-   nothing due today, a faint thinner ring. */
+   The count inside a ring that fills by today's progress (--rem-p, 0 to 1).
+     track  a faint dim ring all the way round
+     arc    a conic gradient along the arc itself: white where it starts (12 o'clock), blue
+            where it ends (--rem-p of the way round, clockwise), masked to a 2.6 px ring. A
+            stroke's linearGradient runs straight across the box instead of around the circle
+            (a near-full ring would read white, blue, white), so the arc is a conic gradient
+     glow   a soft blue drop-shadow on the arc's wrapper, so it follows the arc's shape
+   The ring is inset 4 px in the 32 px circle: its outer edge is 12 px from the centre and the
+   ~3 px glow ends inside the circle's 16 px, so nothing clips and the circle keeps its size. It
+   all lives in the item's own slide (circle.js), never over another item or the dots.
+   --rem-p is a registered number, so a change of value animates the arc (300 ms) and nothing
+   moves at rest. .idle (nothing due today): the faint track only, thinner, no arc, no glow. */
+@property --rem-p {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
 .rem-notch-circle {
   position: absolute;
   inset: 0;
@@ -14,34 +29,74 @@
   align-items: center;
   justify-content: center;
   --rem-p: 0;
+  transition: --rem-p 300ms ease-out;
 }
 
-.rem-notch-ring {
+.rem-notch-track,
+.rem-notch-glow,
+.rem-notch-arc {
   position: absolute;
-  inset: 2px;
   border-radius: 50%;
-  background: conic-gradient(
-    #ffffff 0turn,
-    var(--rem-pending) calc(var(--rem-p) * 1turn),
-    rgba(255, 255, 255, 0.13) calc(var(--rem-p) * 1turn)
-  );
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.6px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.6px));
   pointer-events: none;
 }
 
-.rem-notch-circle.idle .rem-notch-ring {
+.rem-notch-track,
+.rem-notch-glow {
+  inset: 4px;
+}
+
+.rem-notch-arc {
+  inset: 0;
+}
+
+.rem-notch-track {
+  background: rgba(255, 255, 255, 0.13);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - 2.2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - 2.2px));
+}
+
+.rem-notch-glow {
+  filter: drop-shadow(0 0 3px rgba(77, 163, 255, 0.55));
+}
+
+.rem-notch-arc {
+  background: conic-gradient(
+    from 0deg,
+    #ffffff 0turn,
+    var(--rem-pending) calc(var(--rem-p) * 1turn),
+    transparent calc(var(--rem-p) * 1turn)
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - 2.2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - 2.2px));
+}
+
+.rem-notch-circle.idle .rem-notch-track {
   background: rgba(255, 255, 255, 0.16);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1px), #000 calc(100% - 0.7px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 1px), #000 calc(100% - 0.7px));
 }
 
+.rem-notch-circle.idle .rem-notch-glow {
+  display: none;
+}
+
 .rem-notch-count {
   position: relative;
   color: rgba(255, 255, 255, 0.95);
-  font: 600 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font: 600 10.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+}
+
+/* "99+" inside the ring. */
+.rem-notch-count.wide {
+  font-size: 8.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rem-notch-circle {
+    transition: none;
+  }
 }
 
 /* --- The long island: cycling and the next-reminder slide --------------------------------------
