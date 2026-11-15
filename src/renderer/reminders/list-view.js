@@ -1,32 +1,213 @@
-// Reminders: the list view in island 1 (agent A owns this file; see docs/reminders-contract.md).
-// STUB: a plain text list, newest data on every change. A click on a row opens it in the editor
-// (rem:edit { id }); "New" opens an empty editor (rem:edit { id: null }).
+// Reminders: the list in island 1 (agent A; docs/reminders-contract.md).
+//   - a "Reminders" header (with the selected day, when the calendar has one), and the
+//     reminders as round dots in the shared dot grid (dotgrid.js: the launcher's honeycomb,
+//     zoom and pan): a "+" first, then overdue, pending, undated and done ones. Each dot shows
+//     the first letters of its title; colour by state (model.statusOf): blue pending, red
+//     overdue, green done, grey undated. Hovering a dot shows its title in the header
+//   - click: rem:edit { id } (the "+": { id: null }, a new one). Right-click: a small menu with
+//     Mark done (Mark undone), Snooze 10 min and Delete
+//   - rem:day-selected filters the dots to that day (null: all); rem:edit marks the dot being
+//     edited
+// Data: list() on start, on onChanged, on onDue (an overdue colour) and when the view opens.
+// Loaded after dotgrid.js and launcher.js (createDotGrid, svgIcon), projects.js (PLUS_ICON) and app.js (shakeMascot).
+//
+// No timers: everything follows an event.
 
 window.XeniReminders.modules.listView = {
   init(ctx) {
-    const newButton = document.createElement('button');
-    newButton.type = 'button';
-    newButton.className = 'rem-stub-new';
-    newButton.textContent = 'New';
-    newButton.addEventListener('click', () => ctx.bus.emit('rem:edit', { id: null }));
-    const list = document.createElement('ul');
-    list.className = 'rem-stub-list';
-    ctx.root.append(newButton, list);
+    const { bus, dates, api } = ctx;
+    const model = window.XeniReminders.model;
+    const SNOOZE_MINUTES = 10;
 
-    const refresh = async () => {
-      const items = await ctx.api.list().catch(() => null);
-      if (!Array.isArray(items)) return;
-      list.replaceChildren(
-        ...items.map((r) => {
-          const row = document.createElement('li');
-          const due = r.dueAt ? ` · ${new Date(r.dueAt).toLocaleString()}` : '';
-          row.textContent = `${r.done ? '✓ ' : ''}${r.title}${due}`;
-          row.addEventListener('click', () => ctx.bus.emit('rem:edit', { id: r.id }));
-          return row;
-        }),
-      );
+    const el = (tag, className, text) => {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
     };
-    ctx.api.onChanged(refresh);
+
+    const head = el('div', 'rem-list-head', 'Reminders');
+    const grid = createDotGrid('rem-grid');
+    const menu = el('div', 'rem-menu');
+    menu.setAttribute('role', 'menu');
+    const menuDone = el('div', 'rem-menu-item', 'Mark done');
+    const menuSnooze = el('div', 'rem-menu-item', `Snooze ${SNOOZE_MINUTES} min`);
+    const menuDelete = el('div', 'rem-menu-item rem-menu-danger', 'Delete');
+    for (const item of [menuDone, menuSnooze, menuDelete]) item.setAttribute('role', 'menuitem');
+    menu.append(menuDone, menuSnooze, menuDelete);
+    ctx.root.append(head, grid.el, menu);
+
+    const addDot = el('div', 'grid-dot rem-dot rem-add');
+    addDot.setAttribute('role', 'button');
+    addDot.setAttribute('aria-label', 'New reminder');
+    addDot.append(svgIcon(PLUS_ICON));
+    addDot.addEventListener('click', () => bus.emit('rem:edit', { id: null }));
+    addDot.addEventListener('mouseenter', () => showHeadText('New reminder'));
+    addDot.addEventListener('mouseleave', restoreHead);
+
+    let items = []; // the last list()
+    let dayFilter = null; // "YYYY-MM-DD" | null
+    let editingId = null;
+    let menuFor = null; // the reminder whose menu is open
+    let refreshToken = 0;
+    const dots = new Map(); // id -> dot element
+
+    // --- The header ----------------------------------------------------------------------------
+
+    function headText() {
+      if (!dayFilter) return 'Reminders';
+      const day = dates.parseKey(dayFilter);
+      return `Reminders · ${day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
+    }
+
+    function showHeadText(text) {
+      head.textContent = text;
+    }
+
+    function restoreHead() {
+      head.textContent = headText();
+    }
+
+    // --- Dots -----------------------------------------------------------------------------------
+
+    // The first letters of the title: of its first two words, or its first two characters.
+    function initials(title) {
+      const words = title.trim().split(/\s+/).filter(Boolean);
+      const letters = words.length >= 2 ? Array.from(words[0])[0] + Array.from(words[1])[0] : Array.from(words[0] || '?').slice(0, 2).join('');
+      return letters.toUpperCase();
+    }
+
+    const STATUS_ORDER = { overdue: 0, pending: 1, undated: 2, done: 3 };
+
+    function dotFor(r) {
+      let dot = dots.get(r.id);
+      if (!dot) {
+        dot = el('div', 'grid-dot rem-dot');
+        dot.setAttribute('role', 'button');
+        dot.dataset.id = r.id;
+        dot.addEventListener('click', (event) => {
+          if (event.button === 0) bus.emit('rem:edit', { id: dot.dataset.id });
+        });
+        // Right button: the dot's own menu (and not the panel's right-drag).
+        dot.addEventListener('pointerdown', (event) => {
+          if (event.button === 2) event.stopPropagation();
+        });
+        dot.addEventListener('pointerup', (event) => {
+          if (event.button === 2) openMenu(dot.dataset.id, event);
+        });
+        dot.addEventListener('mouseenter', () => {
+          const found = items.find((item) => item.id === dot.dataset.id);
+          if (found) showHeadText(found.title);
+        });
+        dot.addEventListener('mouseleave', restoreHead);
+        dots.set(r.id, dot);
+      }
+      const status = model.statusOf(r);
+      dot.dataset.status = status;
+      dot.classList.toggle('editing', r.id === editingId);
+      dot.setAttribute('aria-label', `${r.title} (${status})`);
+      dot.textContent = initials(r.title);
+      return dot;
+    }
+
+    function render() {
+      const now = Date.now();
+      const shown = items
+        .filter((r) => !dayFilter || model.dayKeyOf(r) === dayFilter)
+        .map((r, index) => ({ r, index, status: model.statusOf(r, now) }))
+        .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.index - b.index)
+        .map(({ r }) => dotFor(r));
+      for (const [id, dot] of dots) {
+        if (!items.some((r) => r.id === id)) dots.delete(id); // gone: setDots removes its element
+        else if (!shown.includes(dot)) dot.remove();
+      }
+      grid.setDots([addDot, ...shown]);
+      if (menuFor && !items.some((r) => r.id === menuFor)) closeMenu();
+      restoreHead();
+    }
+
+    async function refresh() {
+      const token = ++refreshToken;
+      const list = await api.list().catch(() => null);
+      if (token !== refreshToken || !Array.isArray(list)) return;
+      items = list.filter(model.isReminder);
+      render();
+    }
+
+    // --- The menu ------------------------------------------------------------------------------
+
+    function openMenu(id, event) {
+      const r = items.find((item) => item.id === id);
+      if (!r) return;
+      menuFor = id;
+      menuDone.textContent = r.done ? 'Mark undone' : 'Mark done';
+      menuSnooze.classList.toggle('disabled', r.done);
+      const rect = ctx.root.getBoundingClientRect();
+      const scale = rect.width ? ctx.root.offsetWidth / rect.width : 1;
+      const x = (event.clientX - rect.left) * scale;
+      const y = (event.clientY - rect.top) * scale;
+      menu.classList.add('open');
+      menu.style.left = `${Math.max(4, Math.min(x, ctx.root.offsetWidth - menu.offsetWidth - 4))}px`;
+      menu.style.top = `${Math.max(4, Math.min(y, ctx.root.offsetHeight - menu.offsetHeight - 4))}px`;
+      document.addEventListener('pointerdown', onPointerDownAroundMenu, true);
+    }
+
+    function closeMenu() {
+      menuFor = null;
+      menu.classList.remove('open');
+      document.removeEventListener('pointerdown', onPointerDownAroundMenu, true);
+    }
+
+    function onPointerDownAroundMenu(event) {
+      if (!menu.contains(event.target)) closeMenu();
+    }
+
+    // A menu action: the menu closes first; a refused change shakes the mascot.
+    function menuAction(run) {
+      const id = menuFor;
+      closeMenu();
+      if (!id) return;
+      Promise.resolve(run(id))
+        .then((result) => {
+          if (!result) shakeMascot();
+        })
+        .catch(() => shakeMascot());
+    }
+
+    menuDone.addEventListener('click', () => {
+      const r = items.find((item) => item.id === menuFor);
+      menuAction((id) => api.setDone(id, !(r && r.done)));
+    });
+    menuSnooze.addEventListener('click', () => {
+      if (menuSnooze.classList.contains('disabled')) return;
+      menuAction((id) => api.snooze(id, SNOOZE_MINUTES));
+    });
+    menuDelete.addEventListener('click', () => menuAction((id) => api.remove(id)));
+
+    // --- Events ---------------------------------------------------------------------------------
+
+    bus.on('rem:day-selected', ({ date }) => {
+      dayFilter = date;
+      render();
+    });
+    bus.on('rem:edit', ({ id }) => {
+      editingId = id;
+      for (const [dotId, dot] of dots) dot.classList.toggle('editing', dotId === id);
+    });
+    ctx.onViewChange((open) => {
+      if (open) {
+        refresh();
+        grid.schedule();
+      } else {
+        closeMenu();
+        editingId = null;
+        for (const dot of dots.values()) dot.classList.remove('editing');
+      }
+    });
+    // The island's size changes with the layout (horizontal or vertical panel): lay out again.
+    new ResizeObserver(() => grid.schedule()).observe(grid.el);
+    api.onChanged(refresh);
+    api.onDue(refresh);
     refresh();
   },
 };

@@ -8,7 +8,8 @@
 //   - main's openFromNotch relay (onOpenRequest): the panel opens (if it can), then both views,
 //     then rem:edit { id } for the editor
 //   - every registered module (bus.js namespace) gets init(ctx) once, here; one that throws is
-//     reported and the rest still start
+//     reported and the rest still start. ctx.onViewChange(fn) tells them when the views open
+//     and close (fn(true) / fn(false), once per change)
 // Loaded after app.js and launcher.js (registerFeature, FEATURE_COLORS, claimIsland2,
 // openFeature, isExpanded, expand, requestKeyboard, holdPanelOpen, releasePanelHold) and after
 // the other reminders scripts.
@@ -41,16 +42,35 @@
 
   let viewOpen = false;
   let upcoming = 0; // undone reminders, for the dot's preview line
+  const viewListeners = new Set();
+
+  // Every module hears the views open and close (onViewChange), once per change.
+  function setViewOpen(open) {
+    if (open === viewOpen) return;
+    viewOpen = open;
+    panel.hidden = !open;
+    for (const fn of Array.from(viewListeners)) {
+      try {
+        fn(open);
+      } catch (err) {
+        console.error('[xeni] reminders: a view listener failed:', err);
+      }
+    }
+  }
 
   function openView() {
     claimIsland2('reminders');
-    viewOpen = true;
-    panel.hidden = false;
+    setViewOpen(true);
   }
 
   function closeView() {
-    viewOpen = false;
-    panel.hidden = true;
+    setViewOpen(false);
+  }
+
+  function onViewChange(fn) {
+    if (typeof fn !== 'function') throw new TypeError('onViewChange needs a function');
+    viewListeners.add(fn);
+    return () => viewListeners.delete(fn);
   }
 
   // A text field that needs the keyboard (the window takes no focus on a click): marked for
@@ -105,6 +125,7 @@
     api,
     slots: Object.freeze({ list: listView, calendar: calendarSlot, editor: editorSlot, panel }),
     isViewOpen: () => viewOpen,
+    onViewChange,
     openReminders,
     keyboardField,
     holdPanel,

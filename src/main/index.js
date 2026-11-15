@@ -905,6 +905,9 @@ ipcMain.on('xeni:drag-start', (event) => {
     return;
   }
   stopTween();
+  // A drag ends a visit to the notch (a reminder alert's; the zip prompt blocks drags): Xeni
+  // stays where it is put, and the visit's way back is skipped.
+  zipTrip = null;
   // The press that moves Xeni is never a drop: no drop hover until it is released.
   holdOnXeni = true;
   cancelDropGrace();

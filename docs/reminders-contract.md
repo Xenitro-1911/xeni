@@ -15,10 +15,10 @@ Xeni's renderer uses classic scripts (`<script defer>`) and page globals, not ES
 
 | Owner | Files | Notes |
 |---|---|---|
-| Foundation | `src/main/reminders.js`, the Reminders sections of `src/main/index.js` and `src/preload/index.js`, `src/shared/reminders-dates.js`, `src/renderer/reminders/bus.js`, `src/renderer/reminders/feature.js`, `src/renderer/reminders/reminders.css`, `FEATURE_COLORS.reminders` in `launcher.js`, this file | Don't edit these. Ask for changes. |
-| **A** | `src/renderer/reminders/list-view.js`, `src/renderer/reminders/editor-view.js`, `src/renderer/reminders/list.css`, and any new parser files under `src/renderer/reminders/` (for example `parser.js`) | |
+| Foundation | `src/main/reminders.js`, the Reminders sections of `src/main/index.js` and `src/preload/index.js`, `src/shared/reminders-dates.js`, `src/renderer/reminders/bus.js`, `src/renderer/reminders/model.js`, `src/renderer/reminders/feature.js`, `src/renderer/reminders/reminders.css`, `FEATURE_COLORS.reminders` in `launcher.js`, this file | Don't edit these. Ask for changes. |
+| **A** | `src/renderer/reminders/list-view.js`, `src/renderer/reminders/editor-view.js`, `src/renderer/reminders/parse.js`, `src/renderer/reminders/list.css`, `tests/reminders-parse.test.js` | |
 | **B** | Everything under `src/renderer/reminders/calendar/` (`index.js`, `calendar.css`, any new files) | |
-| **C** | `src/renderer/notch/reminders-notch.js`, `src/renderer/notch/reminders-notch.css`, any new files under `src/renderer/notch/`, plus the edits needed in the existing circle code (`circle.js`) and long-island cycling code (`system.js`'s long island) | Keep edits to the existing files minimal, and don't change other features' behaviour. |
+| **C** | `src/renderer/notch/reminders-notch.js`, `src/renderer/notch/reminders-notch.css`, any new files under `src/renderer/notch/`, plus the edits needed in the existing circle code (`circle.js`) and long-island cycling code (`system.js`'s long island) | Keep edits to the existing files minimal, and don't change other features' behaviour. Section 9 lists the hooks those edits added. |
 
 **`index.html`:** it has one marked block per owner, inside `<!-- reminders: ... -->`
 comments, for both stylesheets and scripts. Add `<link>` and `<script defer>` tags **only inside
@@ -183,8 +183,8 @@ label is "Reminders", and its preview line is "N reminders" or "No reminders yet
 **Clicking it** opens both views, the same way other features open theirs:
 
 - **Island 1:** the reminders layer, with launcher.js's back button. Its content is
-  `.rem-list-view`, which A fills. It has left padding so it stays clear of the back button
-  (top-left).
+  `.rem-list-view`, which A fills and lays out. The back button sits over its top-left corner,
+  so keep that corner clear.
 - **Island 2:** `.rem-panel`, which claims island 2 through `claimIsland2('reminders')`.
 
 **The island 2 view closes** when the layer is left (back button), when another feature claims
@@ -201,7 +201,17 @@ panel and in the vertical left/right docks.
 
 Both slots are `position: relative`, clip their overflow, and are size containers (named
 `rem-calendar` and `rem-editor`). Use `@container rem-editor (max-width: ...)` and similar to
-adapt to the real space, not fixed panel pixels.
+adapt to the real space, not fixed panel pixels. In the horizontal panel the editor slot is
+about 200×86 px, and in the vertical docks about 132×155 px.
+
+**Month view:** while B's month view is open, B sets `data-rem-calendar="month"` on `.rem-panel`.
+The foundation CSS then gives the calendar slot the whole island and hides the editor slot
+(`display: none`). The editor keeps its state underneath. B removes the attribute when the
+month view closes.
+
+**Colours:** `reminders.css` defines `--rem-pending` (blue), `--rem-overdue` (red), `--rem-done`
+(green), `--rem-undated` (grey) and `--rem-accent` (teal) on `:root`. Use these for reminder
+states everywhere.
 
 **Modules:** each module registers `window.XeniReminders.modules.<name> = { init(ctx) }`, with
 these names:
@@ -226,6 +236,7 @@ still start. A parser is a helper for A's own modules; it has no `init` of its o
 | `api` | `window.xeni.reminders` (section 4). |
 | `slots` | `{ list, calendar, editor, panel }`, the elements, for reading only. Don't append to another owner's slot. |
 | `isViewOpen()` | Whether island 2's reminders view is open. |
+| `onViewChange(fn)` | `fn(true)` when the reminders views open and `fn(false)` when they close, once per change. Returns an `off` function. Use it to close an editor, end a pick, or lay out again on open. |
 | `openReminders(id \| null)` | Opens the panel (if Xeni allows it), both views, and the editor for `id`. Returns `true` if the panel is open. C should normally call `api.openFromNotch(id)` instead, which ends up here. |
 | `keyboardField(input)` | Makes a text field take the keyboard when pressed. This is needed because Xeni's window never takes focus on a click. Use it for every text field. |
 | `holdPanel(holder, on)` | Keeps the panel open while `on` (for example while the editor has unsaved text or a picker is open). Always release it again. |
@@ -251,14 +262,41 @@ The same file is used by main (`require`) and the page (`window.XENI_REM_DATES`,
 
 ---
 
-## 8. The stubs (to be replaced by their owners)
+## 8. Shared helpers
 
-| File | Does now |
+### State helpers: `window.XeniReminders.model` (`model.js`, foundation)
+
+Use these so the list, the calendar and the notch agree on a reminder's state. All are pure.
+
+| Function | |
 |---|---|
-| `list-view.js` | A plain text list and a "New" button. A row click emits `rem:edit { id }`. |
-| `editor-view.js` | A title field and Save. It handles `rem:edit`, then saves with `create` or `update`. |
-| `calendar/index.js` | An empty placeholder. |
-| `notch/reminders-notch.js` | Nothing. |
-| `list.css`, `calendar/calendar.css`, `notch/reminders-notch.css` | Stub styles or empty. |
+| `momentOf(r)` | The due moment of an undone reminder (`snoozedUntil`, else `dueAt`), or `null`. |
+| `statusOf(r, now?)` | `"done"`, `"overdue"` (moment passed), `"pending"` (moment ahead) or `"undated"`. |
+| `dayKeyOf(r)` | The local `"YYYY-MM-DD"` of `dueAt`, or `null`. This is the day the calendar and the list's day filter use. |
+| `isReminder(r)` | Whether `r` has the shape `list()` promises. Filter `list()` results through it. |
 
-Nothing in the foundation listens for `onDue` or `onMissed`. Showing alerts is C's job.
+### Quick-add parser: `parse.js` (A)
+
+`parse(text, now)` returns `{ title, dueAt, repeat }`. In the page it is
+`window.XENI_REM_PARSE.parse`; in Node it is `require('src/renderer/reminders/parse.js')`. It
+loads with the same dual pattern as `reminders-dates.js`. The file's header lists what it
+understands and its rules (past times roll forward, a day without a time is 09:00, a past date
+without a year rolls to next year). Run its tests with `node tests/reminders-parse.test.js`.
+
+---
+
+## 9. Notch hooks (C's edits to existing files)
+
+| Hook | Where | |
+|---|---|---|
+| Circle slide id `'reminders'` | `circle.js` `CIRCLE_ORDER` (last) | Shown with `setCircleItem('reminders', el, 0)`. A `startedAt` of 0 means an update never pushes a timer or the shelf count aside. |
+| `setLongIslandNext(el \| null)` | `system.js` | The long island's third slide, after media and the system line, in the same wheel cycle and position dots. `null` removes it; if it was shown, the system line slides back. While it is shown, the slot has `show-system` (so media's gestures and wave stay off) and `show-next`. |
+| `cycle-on` class | `system.js`, on the slot and the pill | Two or more slides exist. `reminders-notch.css` gives the slot the wheel and lifts the pill, as `media-on` does. |
+| `xeni:island-free` (DOM event on `document`) | `zip.js` | Fired when a zip flow ends or is reset. Alerts held back for the zip prompt wait 450 ms after it, then show. |
+| A drag ends a notch visit | `src/main/index.js` (`xeni:drag-start` clears `zipTrip`) | A reminder alert visits the notch from the docked circle with `zipVisitNotch` / `zipLeaveNotch`, as the zip prompt does. If the user drags Xeni during the visit, Xeni stays where it was put. The zip prompt blocks drags, so zip's own behaviour doesn't change. |
+| Other prompts in zip's self-check | `zip.js` `zipSlides`, `zipCheckVisuals` | The next slide moves with zip's slide animation, and zip's visual check accepts another prompt (a reminder alert) or the next slide as "what shows now". |
+
+**Alerts** are long-island prompts (`setLongIslandPrompt`), one at a time from a queue. They never
+ask for the keyboard. They wait while the zip prompt holds the island, while the panel is open,
+during a drag, or during the notch intro. If one of those starts mid-alert, the alert goes back to
+the front of the queue.

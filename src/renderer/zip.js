@@ -184,7 +184,14 @@ const ZIP_VISUAL_CHECK_MS = 1000;
 const zipSlide = { token: 0, running: false, startedAt: 0, animations: [] };
 let zipVisualTimer = null;
 
-const zipSlides = () => [['media', niMediaContent], ['system', systemLine], ['prompt', zipPrompt]];
+// The next reminder's slide (system.js longIsland.next) moves with them while it exists.
+const zipSlides = () => [['media', niMediaContent], ['system', systemLine], ...(longIsland.next ? [['next', longIsland.next]] : []), ['prompt', zipPrompt]];
+
+// The long island is free again (the flow ended or was reset): reminders-notch.js shows any
+// alert it held back. A plain DOM event, so nothing here depends on that file.
+function announceZipIslandFree() {
+  document.dispatchEvent(new Event('xeni:island-free'));
+}
 
 // The long island and everything around it, up to the page: none of them is ever scrolled (the
 // island's slides are placed by transforms alone). A scrolled one shifts every slide at once.
@@ -303,8 +310,10 @@ function zipCheckVisuals(phase) {
     if (!hit || !zipPrompt.contains(hit)) problems.push('input covered');
   } else {
     if (zipPrompt.isConnected && inPlace(zipPrompt)) problems.push('prompt: still in place');
-    const current = !longIsland.media || longIsland.current === 'system' ? systemLine : niMediaContent;
-    if (!inPlace(current)) problems.push(`${current === systemLine ? 'system line' : 'media'}: not in place`);
+    // Another prompt (a reminder alert) or the next reminder may be what shows now.
+    const current = longIsland.prompt || (longIsland.current === 'next' && longIsland.next) || (!longIsland.media || longIsland.current === 'system' ? systemLine : niMediaContent);
+    const name = current === systemLine ? 'system line' : current === niMediaContent ? 'media' : 'another slide';
+    if (!inPlace(current)) problems.push(`${name}: not in place`);
   }
   if (!problems.length) return true;
   ++zipSlide.token; // a slide still finishing is overtaken
@@ -386,6 +395,7 @@ function zipResetAll(reason) {
   window.xeni.animStall(); // repaint
   stopZipSafety();
   if (wasShowing) shakeMascot();
+  announceZipIslandFree();
 }
 
 // A flow that ended normally (Enter, Esc, a refusal handled by closeZipPrompt).
@@ -396,6 +406,7 @@ function endZipFlow(flow) {
   zipFlow = null;
   islandPromptHeld = false;
   stopZipSafety();
+  announceZipIslandFree();
 }
 
 // --- The safety check ------------------------------------------------------------------------------

@@ -1,9 +1,237 @@
-/* Reminders: the calendar (agent B owns calendar/*; docs/reminders-contract.md).
-   STUB: the empty placeholder. */
+/* Reminders: the calendar (agent B owns calendar/*; docs/reminders-contract.md). The week strip
+   and the month view share the slot; the one shown fades and scales in over ~150 ms
+   (data-view on the slot), the other is hidden so it takes no pointer events. Sizes follow the
+   slot (flex, percentages), so both layouts work. Colours: the --rem-* tokens. */
 
-.rem-stub-calendar {
+.rem-cal-week,
+.rem-cal-month {
   position: absolute;
   inset: 0;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
+  transition: opacity 150ms ease-out, transform 150ms ease-out, visibility 0s;
+}
+
+.rem-calendar-slot:not([data-view="month"]) .rem-cal-month,
+.rem-calendar-slot[data-view="month"] .rem-cal-week {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 150ms ease-out, transform 150ms ease-out, visibility 0s linear 150ms;
+}
+
+.rem-calendar-slot:not([data-view="month"]) .rem-cal-month {
+  transform: scale(0.97);
+}
+
+.rem-calendar-slot[data-view="month"] .rem-cal-week {
+  transform: scale(1.03);
+}
+
+.rem-cal-btn {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.85);
+  font: inherit;
+  cursor: default;
+}
+
+.rem-cal-arrow {
+  flex: 0 0 12px;
+  height: 100%;
+  border-radius: 5px;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.rem-cal-arrow:hover,
+.rem-cal-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.rem-cal-toggle {
+  flex: 0 0 16px;
+  height: 16px;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* The month toggle's glyph: a tiny grid. */
+.rem-cal-toggle-icon {
+  width: 9px;
+  height: 9px;
+  border: 1.2px solid currentColor;
+  border-radius: 2px;
+  box-sizing: border-box;
+  background:
+    linear-gradient(currentColor, currentColor) 50% 0 / 1px 100% no-repeat,
+    linear-gradient(currentColor, currentColor) 0 50% / 100% 1px no-repeat;
+}
+
+/* --- Week strip ------------------------------------------------------------------------------- */
+.rem-cal-week {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+}
+
+.rem-cal-week-days {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+}
+
+/* --- Day cells (both views) ------------------------------------------------------------------- */
+.rem-cal-day {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.rem-cal-day:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.rem-cal-letter {
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 8px;
+  line-height: 9px;
+}
+
+.rem-cal-num {
+  font-size: 11px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rem-cal-day.today .rem-cal-num {
+  color: var(--rem-accent);
+  font-weight: 700;
+}
+
+.rem-cal-day.today {
+  background: rgba(31, 158, 150, 0.16);
+}
+
+.rem-cal-day.selected {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+}
+
+.rem-cal-day.outside {
+  color: rgba(255, 255, 255, 0.3);
+}
+
+.rem-cal-dots {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+}
+
+.rem-cal-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+}
+
+.rem-cal-dot.pending {
+  background: var(--rem-pending);
+}
+
+.rem-cal-dot.overdue {
+  background: var(--rem-overdue);
+}
+
+.rem-cal-dot.done {
+  background: var(--rem-done);
+}
+
+/* --- Month view --------------------------------------------------------------------------------- */
+.rem-cal-month {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.rem-cal-month-head {
+  flex: 0 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rem-cal-month-title {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rem-calendar-slot.picking .rem-cal-month-title {
+  color: var(--rem-pending);
+}
+
+.rem-cal-month-head .rem-cal-arrow {
+  height: 16px;
+}
+
+.rem-cal-close {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.rem-cal-letters {
+  flex: 0 0 10px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 8px;
+  line-height: 10px;
+  text-align: center;
+}
+
+.rem-cal-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+}
+
+.rem-cal-grid .rem-cal-day {
+  gap: 0;
+  border-radius: 4px;
+}
+
+.rem-cal-grid .rem-cal-num {
+  font-size: 9.5px;
+  line-height: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rem-cal-week,
+  .rem-cal-month,
+  .rem-calendar-slot:not([data-view="month"]) .rem-cal-month,
+  .rem-calendar-slot[data-view="month"] .rem-cal-week {
+    transform: none;
+  }
 }

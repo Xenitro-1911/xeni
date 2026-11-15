@@ -1,2 +1,231 @@
-/* Reminders in the collapsed notch (agent C owns this file; docs/reminders-contract.md).
-   STUB: no styles yet. */
+/* Reminders in the collapsed notch (agent C owns this file; docs/reminders-contract.md):
+   the circle slide, the long island's next-reminder slide and its wheel cycle, and the alert.
+   Nothing here animates at rest: the slides are transitions, the alert's motion is one
+   animation per alert. */
+
+/* --- Circle slide -------------------------------------------------------------------------------
+   The count over a ring filled white to blue by today's progress (--rem-p, 0 to 1): a conic
+   gradient masked to a thin ring, inside the item's slide (clipped to the circle). .idle:
+   nothing due today, a faint thinner ring. */
+.rem-notch-circle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  --rem-p: 0;
+}
+
+.rem-notch-ring {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: conic-gradient(
+    #ffffff 0turn,
+    var(--rem-pending) calc(var(--rem-p) * 1turn),
+    rgba(255, 255, 255, 0.13) calc(var(--rem-p) * 1turn)
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.6px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.6px));
+  pointer-events: none;
+}
+
+.rem-notch-circle.idle .rem-notch-ring {
+  background: rgba(255, 255, 255, 0.16);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1px), #000 calc(100% - 0.7px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 1px), #000 calc(100% - 0.7px));
+}
+
+.rem-notch-count {
+  position: relative;
+  color: rgba(255, 255, 255, 0.95);
+  font: 600 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- The long island: cycling and the next-reminder slide --------------------------------------
+   cycle-on (system.js): two or more slides, so the slot takes the wheel (and the pill is lifted
+   above the hit area), as media-on does. The next slide takes clicks only while shown. */
+.mode-notch:not(.expanded) .island-pill.cycle-on {
+  z-index: 1;
+}
+
+.mode-notch:not(.expanded) .ni-media.cycle-on {
+  pointer-events: auto;
+}
+
+.ni-long-next {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px 0 22px;
+  box-sizing: border-box;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  pointer-events: none;
+  transition: transform 250ms ease-out;
+}
+
+.ni-long-next.instant {
+  transition: none;
+}
+
+.mode-notch:not(.expanded) .ni-media.show-next:not(.show-prompt) .ni-long-next {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.rem-notch-next-text {
+  min-width: 0;
+  max-width: 100%;
+  color: rgba(255, 255, 255, 0.92);
+  font: 500 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rem-notch-next::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--rem-pending);
+}
+
+/* --- The alert ----------------------------------------------------------------------------------
+   A long island prompt. The island swells with a short liquid wobble (one animation: a taller
+   overshoot, a dip, then it settles) and holds a slightly grown, uniform size while the alert
+   shows, so the text is never stretched; the content comes in after it, and going back is a
+   transition. Grown from the centre by 2%: that stays inside the pill (main's click-through
+   rectangle) and clear of the circle beside it. */
+.ni-media {
+  transform-origin: 50% 50%;
+  transition: transform 220ms ease-out;
+}
+
+.ni-media.rem-liquid {
+  transform: scale(1.02);
+  animation: rem-liquid 640ms ease-out both;
+}
+
+@keyframes rem-liquid {
+  0% { transform: scale(1, 1); }
+  32% { transform: scale(1.035, 1.14); }
+  58% { transform: scale(1.01, 0.97); }
+  80% { transform: scale(1.025, 1.05); }
+  100% { transform: scale(1.02); }
+}
+
+.rem-notch-alert {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 16px;
+  box-sizing: border-box;
+  color: #fff;
+  font: 600 11.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  cursor: default;
+}
+
+.ni-media.rem-liquid .rem-notch-alert > * {
+  animation: rem-alert-in 320ms ease-out 140ms both;
+}
+
+@keyframes rem-alert-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rem-notch-alert-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rem-pending);
+  box-shadow: 0 0 6px rgba(77, 163, 255, 0.7);
+}
+
+.rem-notch-alert.missed .rem-notch-alert-dot {
+  background: var(--rem-overdue);
+  box-shadow: 0 0 6px rgba(229, 83, 75, 0.7);
+}
+
+.rem-notch-alert-title {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rem-notch-alert-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 4px;
+}
+
+.rem-notch-alert-actions[hidden] {
+  display: none;
+}
+
+.rem-notch-alert-btn {
+  height: 20px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-top-color: rgba(255, 255, 255, 0.32);
+  border-radius: 10px;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: 600 10px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color 150ms ease-out, transform 200ms var(--spring);
+}
+
+.rem-notch-alert-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.rem-notch-alert-btn:active {
+  transform: scale(0.92);
+  transition-duration: 90ms;
+}
+
+.rem-notch-done {
+  border-color: rgba(77, 163, 255, 0.6);
+  background: rgba(77, 163, 255, 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ni-media.rem-liquid {
+    animation: none;
+    transform: none;
+  }
+
+  .ni-media.rem-liquid .rem-notch-alert > * {
+    animation-name: rem-alert-fade;
+  }
+
+  @keyframes rem-alert-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  .rem-notch-alert-btn:active {
+    transform: none;
+  }
+}

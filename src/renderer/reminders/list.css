@@ -1,43 +1,303 @@
-/* Reminders: the list view and the editor (agent A owns this file; docs/reminders-contract.md).
-   STUB styles for the stub list and editor. */
+/* Reminders: the list (island 1) and the editor (island 2's .rem-editor-slot). Agent A owns this
+   file (docs/reminders-contract.md). Colours: the --rem-* tokens in reminders.css. */
 
-.rem-stub-list {
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-  overflow-y: auto;
-  max-height: calc(100% - 28px);
-}
-
-.rem-stub-list li {
-  padding: 2px 0;
+/* --- The list ----------------------------------------------------------------------------------
+   The header sits beside the layer's back button (top-left); the dot grid fills the rest. */
+.rem-list-head {
+  position: absolute;
+  left: 38px;
+  right: 10px;
+  top: 11px;
+  height: 14px;
+  color: rgba(255, 255, 255, 0.6);
+  font: 600 10px/14px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  letter-spacing: 0.02em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: pointer;
+  pointer-events: none;
 }
 
-.rem-stub-new,
-.rem-stub-save {
-  font: inherit;
-  color: inherit;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 6px;
-  padding: 2px 8px;
-  cursor: pointer;
+.rem-grid {
+  top: 26px;
 }
 
-.rem-stub-title {
-  display: block;
-  width: 100%;
+.rem-dot {
+  cursor: default;
+  --dot-color: var(--rem-undated);
+}
+
+.rem-dot[data-status="pending"] {
+  --dot-color: var(--rem-pending);
+}
+
+.rem-dot[data-status="overdue"] {
+  --dot-color: var(--rem-overdue);
+}
+
+.rem-dot[data-status="done"] {
+  --dot-color: var(--rem-done);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+/* The one being edited: a white outline. */
+.rem-dot.editing {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+.rem-add {
   box-sizing: border-box;
-  margin-bottom: 6px;
-  font: inherit;
-  color: #fff;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 6px;
-  padding: 3px 6px;
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.rem-add svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+/* Right-click a reminder: Mark done, Snooze 10 min, Delete (like the wallpapers' menu). */
+.rem-menu {
+  position: absolute;
+  z-index: 5;
+  min-width: 96px;
+  padding: 3px;
+  box-sizing: border-box;
+  background: rgba(31, 31, 31, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: scale(0.92);
+  transform-origin: 0 0;
+  pointer-events: none;
+  transition: opacity 100ms ease-out, transform 100ms ease-out;
+}
+
+.rem-menu.open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.rem-menu-item {
+  padding: 4px 9px;
+  border-radius: 5px;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.rem-menu-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.rem-menu-item.rem-menu-danger {
+  color: #ff8a82;
+}
+
+.rem-menu-item.disabled {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.rem-menu-item.disabled:hover {
+  background: none;
+}
+
+/* --- The editor ---------------------------------------------------------------------------------
+   Closed: one centred line. Open: compact rows that fill the slot without scrolling; the rows
+   wrap where the slot is narrow (the vertical docks) and the preview goes where it is short. */
+.rem-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.rem-empty[hidden],
+.rem-form[hidden],
+.rem-preview[hidden],
+.rem-btn[hidden] {
+  display: none;
+}
+
+.rem-form {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  font-size: 10px;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.rem-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rem-input {
+  min-width: 0;
+  height: 16px;
+  margin: 0;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
   outline: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  caret-color: var(--rem-pending);
+  font: 400 10px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+
+.rem-input:focus {
+  border-color: rgba(77, 163, 255, 0.6);
+}
+
+.rem-input::placeholder {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.rem-form.needs-click .rem-main::placeholder {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.rem-input.invalid {
+  border-color: rgba(229, 83, 75, 0.8);
+}
+
+.rem-input:disabled {
+  opacity: 0.4;
+}
+
+.rem-main {
+  width: 100%;
+  height: 18px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rem-preview {
+  height: 11px;
+  padding: 0 2px;
+  color: rgba(169, 199, 208, 0.9);
+  font-size: 9.5px;
+  line-height: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rem-time {
+  width: 34px;
+  text-align: center;
+}
+
+.rem-custom {
+  width: 24px;
+  text-align: center;
+}
+
+.rem-custom.on {
+  border-color: rgba(77, 163, 255, 0.8);
+}
+
+.rem-btn {
+  height: 16px;
+  margin: 0;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.85);
+  font: 400 10px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  cursor: default;
+  outline: 0;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.rem-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.rem-btn:disabled {
+  opacity: 0.35;
+}
+
+.rem-btn.on,
+.rem-date.set {
+  border-color: rgba(77, 163, 255, 0.75);
+  background: rgba(77, 163, 255, 0.2);
+  color: #fff;
+}
+
+.rem-chip {
+  padding: 0 4px;
+  font-size: 9.5px;
+}
+
+.rem-date {
+  min-width: 46px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rem-clear {
+  padding: 0 5px;
+}
+
+.rem-save {
+  border-color: rgba(77, 163, 255, 0.8);
+  background: rgba(77, 163, 255, 0.35);
+  color: #fff;
+}
+
+.rem-done {
+  color: #9be3b4;
+}
+
+.rem-delete {
+  margin-left: auto;
+  color: #ff8a82;
+}
+
+.rem-delete.confirm {
+  border-color: rgba(229, 83, 75, 0.8);
+  background: rgba(229, 83, 75, 0.25);
+}
+
+/* The rows fit the horizontal panel's slot (about 200 x 86 px) with the preview, and wrap in
+   the vertical docks' narrower, taller one. Only an even shorter slot tightens them, and only
+   below that does the preview go. */
+@container rem-editor (max-height: 82px) {
+  .rem-input,
+  .rem-btn {
+    height: 15px;
+  }
+
+  .rem-main {
+    height: 16px;
+  }
+}
+
+@container rem-editor (max-height: 74px) {
+  .rem-form.rem-new .rem-preview {
+    display: none;
+  }
 }

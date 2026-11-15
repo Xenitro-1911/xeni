@@ -1,13 +1,15 @@
 // System glance (F8): download and upload speed, CPU and RAM, sampled by main
 // (src/main/system.js) once a second while they are shown here; this file shows them.
-//   - the long island (the notch's media slot) is a two-item carousel: the media view first, the
-//     system line second ("↓1.2M ↑0.3M | 23% | 61%"). Without media the system line fills the
+//   - the long island (the notch's media slot) is a carousel: the media view first, the system
+//     line second ("↓1.2M ↑0.3M | 23% | 61%"), the next reminder third (reminders-notch.js,
+//     setLongIslandNext; only while there is one). Without media the system line fills the
 //     slot; when media shows, its view slides in; when it goes, the system line slides back. The
-//     wheel or a two-finger swipe over the long island switches between them (one swipe, one
+//     wheel or a two-finger swipe over the long island cycles through them (one swipe, one
 //     item; the same throttle and position dots as the circle carousel), and the choice stays
-//     until media goes. Media's click gestures apply only on the media view (media.js). A
-//     prompt (the zip name, zip.js) can slide in over both (setLongIslandPrompt) and away again,
-//     back to whichever was shown; the wheel doesn't switch views meanwhile
+//     until the shown one goes. Media's click gestures apply only on the media view (media.js).
+//     A prompt (the zip name, zip.js; a reminder alert, reminders-notch.js) can slide in over
+//     them (setLongIslandPrompt) and away again, back to whichever was shown; the wheel doesn't
+//     switch views meanwhile
 //   - launcher: a System dot (no layer of its own) opens the System view in island 2: download
 //     and upload (each with its peak over the last 60 s), CPU and RAM, each with a 60-second
 //     sparkline. It updates only while open; it closes when the panel closes or another view
@@ -16,8 +18,8 @@
 // docked or being moved), or while the System view is open. The 60-sample history is kept here.
 // Loaded after app.js, launcher.js and circle.js, whose globals it uses (stage, reducedMotion,
 // isExpanded, niMediaPart, niMediaContent, niPill, registerFeature, FEATURE_COLORS, claimIsland2,
-// createSwipe); media.js (loaded after it) calls
-// setLongIslandMedia, zip.js setLongIslandPrompt.
+// createSwipe); media.js (loaded after it) calls setLongIslandMedia, zip.js and
+// reminders-notch.js setLongIslandPrompt, reminders-notch.js setLongIslandNext.
 //
 // No timers: main's samples drive every update, the slide is a CSS transition.
 
@@ -106,8 +108,9 @@ const gigabytes = (bytes) => (bytes / 1024 ** 3).toFixed(1);
 
 // --- The long island: the media view and the system line ------------------------------------------
 
-// current: 'media' | 'system'; prompt: an element shown over them (zip.js), or null.
-const longIsland = { media: false, current: 'system', prompt: null };
+// current: 'media' | 'system' | 'next'; prompt: an element shown over them (zip.js, reminder
+// alerts), or null; next: the next reminder's slide (reminders-notch.js), or null.
+const longIsland = { media: false, current: 'system', prompt: null, next: null };
 
 // The system line, one centred block: "↓ 0.7K  ↑ 0.4K | 23% | 61%". Each arrow and its speed are
 // one tight group; speeds in silver-blue, CPU in amber, RAM in coral, dim separators. Every value
@@ -147,32 +150,73 @@ const longIslandDots = sysEl('div', 'ni-dots ni-long-dots');
 longIslandDots.hidden = true;
 niPill.append(longIslandDots);
 
-// Media first, the system line second: each sits one slot-height from the shown one. Without
-// media the system line is shown and the (empty) media slide waits above. show-system on the slot
-// tells the stylesheet (gestures off, the slot takes the wheel) and media.js (no wave). A prompt
-// comes up from below while the shown view goes up, and goes back down the same way; the view
-// choice underneath is untouched. show-prompt on the slot (and prompt-on on the pill): the
-// prompt takes the pointer, nothing else does.
+// The slides in cycle order: media (while media shows), the system line (always), the next
+// reminder (reminders-notch.js, while it has one). Each sits one slot-height from the shown one
+// (cyclically, the nearest way round, so with three a wrap moves one slide without a
+// transition rather than across the slot); without media the (empty) media slide waits above,
+// without a next reminder its slide waits below. show-system on the slot means "not the media
+// view" (the system line or the next reminder): it tells the stylesheet (gestures off, the slot
+// takes the wheel) and media.js (no wave, no gestures); show-next marks the next reminder. A
+// prompt comes up from below while the shown slide goes up, and goes back down the same way;
+// the choice underneath is untouched. show-prompt on the slot (and prompt-on on the pill): the
+// prompt takes the pointer, nothing else does. cycle-on (slot and pill): two or more slides, so
+// the slot takes the wheel even without media.
 const longIslandPrompts = new Set(); // prompt elements mounted in the slot
+const longIslandOffsets = new WeakMap(); // slide element -> its last offset
+
+function longIslandIds() {
+  return [...(longIsland.media ? ['media'] : []), 'system', ...(longIsland.next ? ['next'] : [])];
+}
+
+// One slide at its offset (-1 above, 0 shown, 1 below). A move of more than one place jumps.
+function placeLongIslandSlide(element, offset, instant) {
+  const last = longIslandOffsets.get(element);
+  const jump = !instant && last !== undefined && Math.abs(offset - last) > 1;
+  if (jump) {
+    element.classList.add('instant');
+    void element.offsetWidth;
+  }
+  element.style.transform = `translateY(${offset * 100}%)`;
+  if (jump) {
+    void element.offsetWidth;
+    element.classList.remove('instant');
+  }
+  longIslandOffsets.set(element, offset);
+}
 
 function renderLongIsland(instant = false) {
-  const showSystem = !longIsland.media || longIsland.current === 'system';
+  const ids = longIslandIds();
+  if (!ids.includes(longIsland.current)) longIsland.current = longIsland.media ? 'media' : 'system';
   const prompt = longIsland.prompt;
+  const count = ids.length;
+  const at = ids.indexOf(longIsland.current);
   if (instant) niMediaPart.classList.add('instant');
-  niMediaContent.style.transform = prompt || showSystem ? 'translateY(-100%)' : 'translateY(0)';
-  systemLine.style.transform = showSystem ? (prompt ? 'translateY(-100%)' : 'translateY(0)') : 'translateY(100%)';
+  const offsetOf = (id) => {
+    if (!ids.includes(id)) return id === 'media' ? -1 : 1;
+    let offset = ids.indexOf(id) - at;
+    if (count > 2) {
+      offset = ((offset % count) + count) % count;
+      if (offset > count / 2) offset -= count;
+    }
+    // A prompt: the shown slide goes up; the others stay where they are.
+    return prompt && offset === 0 ? -1 : offset;
+  };
+  placeLongIslandSlide(niMediaContent, offsetOf('media'), instant);
+  placeLongIslandSlide(systemLine, offsetOf('system'), instant);
+  if (longIsland.next) placeLongIslandSlide(longIsland.next, offsetOf('next'), instant);
   for (const element of longIslandPrompts) element.style.transform = element === prompt ? 'translateY(0)' : 'translateY(100%)';
-  niMediaPart.classList.toggle('show-system', showSystem);
+  niMediaPart.classList.toggle('show-system', longIsland.current !== 'media');
+  niMediaPart.classList.toggle('show-next', longIsland.current === 'next');
   niMediaPart.classList.toggle('show-prompt', Boolean(prompt));
+  niMediaPart.classList.toggle('cycle-on', count >= 2);
   niPill.classList.toggle('prompt-on', Boolean(prompt));
+  niPill.classList.toggle('cycle-on', count >= 2);
   if (instant) {
     void niMediaPart.offsetWidth;
     niMediaPart.classList.remove('instant');
   }
-  if (longIsland.media && !prompt) {
-    longIslandDots.replaceChildren(
-      ...['media', 'system'].map((id) => sysEl('span', id === longIsland.current ? 'ni-dot current' : 'ni-dot')),
-    );
+  if (count >= 2 && !prompt) {
+    longIslandDots.replaceChildren(...ids.map((id) => sysEl('span', id === longIsland.current ? 'ni-dot current' : 'ni-dot')));
     longIslandDots.hidden = false;
   } else {
     longIslandDots.replaceChildren();
@@ -204,16 +248,38 @@ function setLongIslandPrompt(element) {
   renderLongIsland();
 }
 
-function cycleLongIsland() {
-  if (!longIsland.media || longIsland.prompt) return;
-  longIsland.current = longIsland.current === 'media' ? 'system' : 'media';
+// From reminders-notch.js: the next reminder's slide (an element), or null when there is none.
+// The element is mounted in the slot the first time, waiting below; while it is the shown slide
+// and goes, the system line slides back.
+function setLongIslandNext(element) {
+  const next = element || null;
+  if (next && !next.isConnected) {
+    next.classList.add('ni-long-next');
+    next.style.transform = 'translateY(100%)';
+    longIslandOffsets.set(next, 1);
+    niMediaPart.insertBefore(next, systemLine.nextSibling);
+    void next.offsetWidth;
+  }
+  if (next === longIsland.next) return;
+  const old = longIsland.next;
+  longIsland.next = next;
+  if (!next && longIsland.current === 'next') longIsland.current = 'system';
+  if (old) placeLongIslandSlide(old, 1, false); // waits below
+  renderLongIsland();
+}
+
+function cycleLongIsland(direction) {
+  const ids = longIslandIds();
+  if (ids.length < 2 || longIsland.prompt) return;
+  const at = Math.max(0, ids.indexOf(longIsland.current));
+  longIsland.current = ids[(at + direction + ids.length) % ids.length];
   renderLongIsland();
 }
 
 // Wheel over the long island: only switches views (never reaches the panel or a dot grid). One
 // swipe moves one item (app.js createSwipe). The slot only gets wheel events in the collapsed
-// notch while media shows (styles.css), the only time there is a choice.
-const longIslandSwipe = createSwipe(() => cycleLongIsland());
+// notch while there is a choice (styles.css: media-on; reminders-notch.css: cycle-on).
+const longIslandSwipe = createSwipe((direction) => cycleLongIsland(direction));
 
 niMediaPart.addEventListener('wheel', (event) => {
   event.preventDefault();
@@ -227,6 +293,7 @@ function systemLineVisible() {
     stage.classList.contains('mode-notch') &&
     !stage.classList.contains('expanded') &&
     niMediaPart.classList.contains('show-system') &&
+    !niMediaPart.classList.contains('show-next') &&
     !longIsland.prompt
   );
 }

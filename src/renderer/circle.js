@@ -1,5 +1,5 @@
 // The notch island's circle slot (#ni-circle) as a small carousel: it can hold the shelf count,
-// the timer and the pomodoro, shown one at a time inside the fixed circle (it never changes
+// the timer, the pomodoro and the unfinished reminders (reminders-notch.js), shown one at a time inside the fixed circle (it never changes
 // size). With two or more, the mouse wheel or a trackpad swipe over the circle cycles through
 // them (in that order) with a short vertical slide, and tiny dots beside it show which one is
 // shown. By default the most recently started item is shown; after a scroll it stays where it was
@@ -12,7 +12,7 @@
 // No timers but one fallback per leaving item: the slide is a CSS transition, and the wheel is
 // read as swipes (app.js createSwipe: one swipe, one item).
 
-const CIRCLE_ORDER = ['shelf', 'timer', 'pomodoro'];
+const CIRCLE_ORDER = ['shelf', 'timer', 'pomodoro', 'reminders'];
 const CIRCLE_LEAVE_FALLBACK_MS = 400; // a leaving item is removed by then even without transitionend
 
 const niCircle = document.getElementById('ni-circle');
