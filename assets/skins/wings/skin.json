@@ -1,0 +1,11 @@
+{
+  "id": "wings",
+  "name": "Wings",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#FFFFFF",
+  "accent": "#C2273D",
+  "tintHolding": "#c3e0fd",
+  "tintZip": "#ffd9e8"
+}

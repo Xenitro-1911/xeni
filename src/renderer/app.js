@@ -9,7 +9,8 @@ const hitArea = document.getElementById('hit-area');
 const mascotHit = document.getElementById('mascot-hit');
 const mascotWrap = document.getElementById('mascot-wrap');
 const mascot = document.getElementById('mascot');
-const eyes = document.getElementById('eyes');
+// The skin's eyes group (skins.js swaps the mascot SVG's contents; rebindMascotParts finds it again).
+let eyes = document.getElementById('eyes');
 const menu = document.getElementById('menu');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -901,6 +902,7 @@ window.xeni
     if (initial) applyLayout(initial);
   })
   .catch(() => {}) // no layout: main's own fallback shows the window anyway
+  .then(() => whenMascotSkinApplied())
   .then(() => requestAnimationFrame(() => window.xeni.ready()));
 
 // --- Drag and context menu ------------------------------------------------------------
@@ -1332,7 +1334,7 @@ function scheduleBlink() {
 function stopGlancing() {
   clearTimeout(glanceTimer);
   glanceTimer = null;
-  eyes.style.removeProperty('--glance-x');
+  eyes?.style.removeProperty('--glance-x');
 }
 
 function scheduleGlance() {
@@ -1343,7 +1345,7 @@ function scheduleGlance() {
     const screenPx = (1 + Math.random()) * (Math.random() < 0.5 ? -1 : 1);
     // Art units shrink with the mascot, so convert screen px at the collapsed scale.
     const units = (screenPx * ART_UNITS_PER_PX) / (G.mascotScale * layout.scale);
-    eyes.style.setProperty('--glance-x', px(units.toFixed(2)));
+    eyes?.style.setProperty('--glance-x', px(units.toFixed(2)));
     glanceTimer = setTimeout(scheduleGlance, GLANCE_MS);
   }, 6000 + Math.random() * 6000);
 }
@@ -1353,8 +1355,8 @@ function stopFollowing() {
   cancelAnimationFrame(followFrame);
   followFrame = 0;
   pointer = null;
-  eyes.style.removeProperty('--follow-x');
-  eyes.style.removeProperty('--follow-y');
+  eyes?.style.removeProperty('--follow-x');
+  eyes?.style.removeProperty('--follow-y');
 }
 
 function followOffset(delta) {
@@ -1363,7 +1365,7 @@ function followOffset(delta) {
 
 function updateFollow() {
   followFrame = 0;
-  if (!pointer || !isExpanded()) return;
+  if (!pointer || !isExpanded() || !eyes) return;
   if (!eyeCenter) {
     // From the untransformed layout spot (the expanded rest position, not a mid-animation
     // one); the eyes sit at (37, 42) in the art's 72-unit box. Reset on layout change.
@@ -1693,6 +1695,27 @@ function shakeMascot() {
   mascotWrap.classList.add('shake');
   clearTimeout(shakeTimer);
   shakeTimer = setTimeout(() => mascotWrap.classList.remove('shake'), SHAKE_MS);
+}
+
+// --- Mascot skin (skins.js) ---------------------------------------------------------------------
+// The mascot's SVG contents come from the chosen skin (skins.js puts them in #mascot, whose own
+// element, classes and listeners stay). The page reports ready once the first skin is in, or
+// after MASCOT_SKIN_WAIT_MS at the latest. After every swap the parts cached here are found
+// again (the eyes, which carry the glance and follow offsets: they start again from rest).
+const MASCOT_SKIN_WAIT_MS = 1000;
+let mascotSkinIn = null;
+const mascotSkinReady = new Promise((resolve) => {
+  mascotSkinIn = resolve;
+});
+
+function whenMascotSkinApplied() {
+  return Promise.race([mascotSkinReady, new Promise((resolve) => setTimeout(resolve, MASCOT_SKIN_WAIT_MS))]);
+}
+
+function rebindMascotParts() {
+  eyes = document.getElementById('eyes');
+  eyeCenter = null;
+  mascotSkinIn();
 }
 
 function resetIdleMotion() {

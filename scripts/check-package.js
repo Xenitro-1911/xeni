@@ -21,7 +21,8 @@
 //   manifest   Xeni.exe asks to run as invoker (never elevated)
 //   helper     XeniMedia.exe has the size and SHA-256 recorded in app.asar
 //              (src/main/generated/media-helper.json)
-//   contents   app.asar holds only Xeni's sources, package.json and koffi's runtime files: no
+//   contents   app.asar holds only Xeni's sources, the mascot skins (assets/skins: .json and
+//              .svg files), package.json and koffi's runtime files: no
 //              source maps, tests, .env, docs, tools, headers or the build-time icon
 //   install    (Program Files only) a standard user can't write the install folder, the
 //              uninstaller is registered for the machine (HKLM), not the user, there is a
@@ -58,6 +59,8 @@ const EXPECTED_FUSES = {
 const ALLOWED = [
   /^package\.json$/,
   /^src(\/|$)/,
+  // Mascot skins (docs/skins-contract.md): assets/skins/<id>/ with its .json and .svg files only.
+  /^assets(\/skins(\/[a-z0-9-]{1,24}(\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.(json|svg))?)?)?$/,
   /^node_modules(\/@koromix)?$/,
   /^node_modules\/koffi(\/(LICENSE\.txt|package\.json|cnoke\.cjs|index\.c?js|indirect\.c?js))?$/,
   /^node_modules\/koffi\/src(\/koffi(\/(index|indirect)\.c?js|\/src(\/(static\.c?js|trampolines\.cjs|abi))?)?)?$/,

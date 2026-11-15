@@ -1,0 +1,11 @@
+{
+  "id": "classic",
+  "name": "Classic",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#3ddc84",
+  "accent": "#eceef3",
+  "tintHolding": "#c3e0fd",
+  "tintZip": "#ffd9e8"
+}

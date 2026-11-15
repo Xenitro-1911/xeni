@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 72 72">
+  <defs>
+    <linearGradient id="pv-shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.3" stop-color="#4B3F8F"/>
+      <stop offset="1" stop-color="#1E1A3C"/>
+    </linearGradient>
+  </defs>
+  <path d="M7 38 C7 19 19 10 37 10 C55 10 67 19 67 38 L67 61 Q62.5 69 58 63 T49 63 T40 63 T31 63 T22 63 T13 63 Q9 69 7 61 Z" fill="none" stroke="#2FD6E6" stroke-opacity="0.10" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M7 38 C7 19 19 10 37 10 C55 10 67 19 67 38 L67 61 Q62.5 69 58 63 T49 63 T40 63 T31 63 T22 63 T13 63 Q9 69 7 61 Z" fill="none" stroke="#2FD6E6" stroke-opacity="0.20" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M7 38 C7 19 19 10 37 10 C55 10 67 19 67 38 L67 61 Q62.5 69 58 63 T49 63 T40 63 T31 63 T22 63 T13 63 Q9 69 7 61 Z" fill="url(#pv-shade)" stroke="#2FD6E6" stroke-width="1.8" stroke-linejoin="round"/>
+  <g fill="#2FD6E6">
+    <ellipse cx="30.5" cy="42" rx="3.4" ry="5"/>
+    <ellipse cx="43.5" cy="42" rx="3.4" ry="5"/>
+  </g>
+  <circle cx="31.7" cy="40" r="1.1" fill="#FF3D9A"/>
+  <circle cx="44.7" cy="40" r="1.1" fill="#FF3D9A"/>
+</svg>

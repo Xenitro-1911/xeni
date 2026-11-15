@@ -1,0 +1,11 @@
+{
+  "id": "celestial-grace",
+  "name": "Celestial Grace",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#EAD6FF",
+  "accent": "#B58ADD",
+  "tintHolding": "#C4E8FF",
+  "tintZip": "#FFE1ED"
+}

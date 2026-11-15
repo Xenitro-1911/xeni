@@ -76,13 +76,17 @@ function makeStick(kind) {
 }
 
 const privacySticks = { mic: makeStick('mic'), camera: makeStick('camera') };
-{
-  // Behind the body: the first rect of the mascot is its body.
-  const body = mascot.querySelector(':scope > rect');
-  const group = svgEl('g', { class: 'privacy-sticks' });
-  group.append(privacySticks.mic.show, privacySticks.camera.show);
-  mascot.insertBefore(group, body);
+const privacyStickGroup = svgEl('g', { class: 'privacy-sticks' });
+privacyStickGroup.append(privacySticks.mic.show, privacySticks.camera.show);
+
+// Behind the body: the first rect of the mascot is its body. Mounted again after every skin swap
+// (skins.js replaces the SVG's contents, these included, and says so with xeni:mascot-skin).
+function mountPrivacySticks() {
+  mascot.insertBefore(privacyStickGroup, mascot.querySelector(':scope > rect'));
 }
+
+mountPrivacySticks();
+document.addEventListener('xeni:mascot-skin', mountPrivacySticks);
 
 const privacyTip = document.createElement('div');
 privacyTip.className = 'privacy-tip';

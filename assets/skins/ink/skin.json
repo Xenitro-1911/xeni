@@ -1,0 +1,11 @@
+{
+  "id": "ink",
+  "name": "Ink",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#9FB4FF",
+  "accent": "#7A4DFF",
+  "tintHolding": "#c3e0fd",
+  "tintZip": "#ffd9e8"
+}

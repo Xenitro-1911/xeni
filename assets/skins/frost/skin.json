@@ -1,0 +1,9 @@
+{
+  "id": "frost",
+  "name": "Frost",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#A9D6E5",
+  "accent": "#7FE0F0"
+}

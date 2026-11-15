@@ -1,0 +1,9 @@
+{
+  "id": "spike",
+  "name": "Spike",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#E5173F",
+  "accent": "#FF3D7F"
+}

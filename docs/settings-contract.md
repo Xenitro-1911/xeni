@@ -112,6 +112,7 @@ Current stored keys:
 |---|---|---|
 | `startWithWindows` | boolean | `startup.js`: the saved choice |
 | `startupDefaultApplied` | boolean | `startup.js`: the first-run default has been applied |
+| `mascot.skin` | string | `skins.js`: the chosen mascot skin's id (default `classic`) |
 
 **The renderer's allowlist:** the renderer can only see keys defined with `settings.define(key,
 spec)` in `defineSettings()` in `index.js`.
@@ -127,6 +128,7 @@ spec)` in `defineSettings()` in `index.js`.
 | `startWithWindows` | boolean | read/write | What Windows will do at login: `startup.state().on`, and `startup.set(v)` to change it. The same setting as the menu's tick. |
 | `startWithWindowsAvailable` | boolean | read-only | Whether it can be changed (packaged app only). |
 | `appVersion` | string | read-only | `package.json`'s version. |
+| `mascot.skin` | string | read/write | The mascot skin's id. Only a skin that loaded is accepted (`docs/skins-contract.md`). |
 
 **IPC:**
 
@@ -222,6 +224,6 @@ once; call `set()` with the answer's value if the change was refused.
 | Order | Category | Contents |
 |---|---|---|
 | 10 | General | Start with Windows |
-| 20 | Appearance | "Nothing here yet" |
+| 20 | Appearance | Mascot style (the skin picker, `docs/skins-contract.md`) |
 | 30 | Features | "Nothing here yet" |
 | 90 | About | Xeni, the version, "Made by Xenitro" |

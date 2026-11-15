@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72">
+  <defs>
+    <linearGradient id="mascot-shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.45" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfe3ea"/>
+    </linearGradient>
+    <linearGradient id="tint-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e6f3ff"/>
+      <stop offset="0.55" stop-color="#bfdfff"/>
+      <stop offset="1" stop-color="#94c6fb"/>
+    </linearGradient>
+    <radialGradient id="tint-gloss" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tint-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.7" stop-color="#5aa9ff" stop-opacity="0.6"/>
+      <stop offset="0.85" stop-color="#5aa9ff" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#5aa9ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="zip-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff2f7"/>
+      <stop offset="0.55" stop-color="#ffd6e6"/>
+      <stop offset="1" stop-color="#f9b9d2"/>
+    </linearGradient>
+    <radialGradient id="zip-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.7" stop-color="#ff8fbd" stop-opacity="0.55"/>
+      <stop offset="0.85" stop-color="#ff8fbd" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ff8fbd" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Wing membranes: dark at the root, brighter crimson toward the tips. -->
+    <linearGradient id="mem-near" x1="1" y1="0.5" x2="0" y2="0.5">
+      <stop offset="0" stop-color="#7E1527"/>
+      <stop offset="1" stop-color="#C2273D"/>
+    </linearGradient>
+    <linearGradient id="mem-far" x1="1" y1="0.5" x2="0" y2="0.5">
+      <stop offset="0" stop-color="#4A0C19"/>
+      <stop offset="1" stop-color="#7A1427"/>
+    </linearGradient>
+    <!-- Shadow a wing casts on the body next to its root. -->
+    <radialGradient id="wing-shadow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#1B1D27" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#1B1D27" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="body-clip">
+      <rect x="9.1" y="11" width="55.8" height="54" rx="19.8"/>
+    </clipPath>
+
+    <!-- Left wing parts (the right wing is these mirrored around x = 37). Unpainted: the
+         <use> that references them supplies fill and stroke. -->
+    <path id="wing-sil" d="M17 41 Q8 33 1.5 28.5 Q5 37 1.2 42.5 Q5.5 49 4.5 54 Q10 55 17 57 Z"/>
+    <path id="wing-bones" d="M16 47.5 L1.6 42.6 M16 52.5 L4.8 54"/>
+    <path id="wing-lead" d="M17 41.5 Q8 33.5 1.8 28.8"/>
+    <path id="wing-rim" d="M16.4 40.2 Q8 32.2 2.3 27.9"/>
+    <g id="wing-near-art">
+      <use href="#wing-sil" fill="url(#mem-near)" stroke="#2A2D3A" stroke-width="1.5" stroke-linejoin="round"/>
+      <use href="#wing-bones" fill="none" stroke="#2A2D3A" stroke-width="1.5" stroke-linecap="round"/>
+      <use href="#wing-lead" fill="none" stroke="#2A2D3A" stroke-width="2.4" stroke-linecap="round"/>
+      <use href="#wing-rim" fill="none" stroke="#5A5F73" stroke-width="0.8" stroke-linecap="round"/>
+    </g>
+    <g id="wing-far-art">
+      <use href="#wing-sil" fill="url(#mem-far)" stroke="#1B1D27" stroke-width="1.5" stroke-linejoin="round"/>
+      <use href="#wing-bones" fill="none" stroke="#1B1D27" stroke-width="1.5" stroke-linecap="round"/>
+      <use href="#wing-lead" fill="none" stroke="#1B1D27" stroke-width="2.4" stroke-linecap="round"/>
+      <use href="#wing-rim" fill="none" stroke="#3A3E50" stroke-width="0.8" stroke-linecap="round"/>
+    </g>
+
+    <!-- Hat: brim and crown, tilted 8 degrees. Unpainted, so the tints can reuse it. -->
+    <g id="hat-sil" transform="rotate(8 39 11)">
+      <ellipse cx="39" cy="11.4" rx="11" ry="2.2"/>
+      <rect x="32.5" y="1.6" width="13" height="10" rx="1.6"/>
+    </g>
+  </defs>
+
+  <!-- Body glow for the tints, as in classic. -->
+  <ellipse class="shelf-tint" cx="37" cy="38" rx="38" ry="37" fill="url(#tint-glow)"/>
+  <ellipse class="zip-tint" cx="37" cy="38" rx="38" ry="37" fill="url(#zip-glow)"/>
+
+  <!-- Far wings: smaller, darker, up and in from the near ones. -->
+  <use href="#wing-far-art" transform="matrix(0.8 0 0 0.8 6.9 5.6)"/>
+  <use href="#wing-far-art" transform="matrix(-0.8 0 0 0.8 67.1 5.6)"/>
+  <g class="shelf-tint" fill="#6FB0FF" fill-opacity="0.6">
+    <use href="#wing-sil" transform="matrix(0.8 0 0 0.8 6.9 5.6)"/>
+    <use href="#wing-sil" transform="matrix(-0.8 0 0 0.8 67.1 5.6)"/>
+  </g>
+  <g class="zip-tint" fill="#FF8FBD" fill-opacity="0.7">
+    <use href="#wing-sil" transform="matrix(0.8 0 0 0.8 6.9 5.6)"/>
+    <use href="#wing-sil" transform="matrix(-0.8 0 0 0.8 67.1 5.6)"/>
+  </g>
+  <!-- Near wings -->
+  <use href="#wing-near-art"/>
+  <use href="#wing-near-art" transform="matrix(-1 0 0 1 74 0)"/>
+  <g class="shelf-tint" fill="#6FB0FF" fill-opacity="0.6">
+    <use href="#wing-sil"/>
+    <use href="#wing-sil" transform="matrix(-1 0 0 1 74 0)"/>
+  </g>
+  <g class="zip-tint" fill="#FF8FBD" fill-opacity="0.7">
+    <use href="#wing-sil"/>
+    <use href="#wing-sil" transform="matrix(-1 0 0 1 74 0)"/>
+  </g>
+
+  <!-- Body: classic's rounded square, shrunk to 90% around (37, 38) to leave room for the wings. -->
+  <rect x="9.1" y="11" width="55.8" height="54" rx="19.8" fill="url(#mascot-shade)"/>
+  <g class="shelf-tint">
+    <rect x="9.1" y="11" width="55.8" height="54" rx="19.8" fill="url(#tint-body)"/>
+    <ellipse cx="35.2" cy="23.2" rx="17.1" ry="7.2" fill="url(#tint-gloss)"/>
+  </g>
+  <g class="zip-tint">
+    <rect x="9.1" y="11" width="55.8" height="54" rx="19.8" fill="url(#zip-body)"/>
+    <ellipse cx="35.2" cy="23.2" rx="17.1" ry="7.2" fill="url(#tint-gloss)"/>
+  </g>
+  <!-- Wing shadows on the body edge, clipped to the body. -->
+  <g clip-path="url(#body-clip)">
+    <ellipse cx="9.5" cy="49" rx="8.5" ry="9" fill="url(#wing-shadow)"/>
+    <ellipse cx="64.5" cy="49" rx="8.5" ry="9" fill="url(#wing-shadow)"/>
+  </g>
+
+  <g class="eyes" id="eyes" fill="#141518">
+    <ellipse class="eye" cx="31.2" cy="41.6" rx="3.1" ry="4.5"/>
+    <ellipse class="eye" cx="42.8" cy="41.6" rx="3.1" ry="4.5"/>
+  </g>
+  <ellipse class="yawn-mouth" cx="37" cy="51.5" rx="2.7" ry="3.2" fill="#141518"/>
+  <ellipse class="drop-mouth" cx="37" cy="51.5" rx="3.4" ry="4" fill="#141518"/>
+
+  <!-- Top hat, tilted, clear of both badges. -->
+  <use href="#hat-sil" fill="#1B1D27"/>
+  <g transform="rotate(8 39 11)">
+    <rect x="32.5" y="7.6" width="13" height="3" fill="#C2273D"/>
+    <rect x="34.2" y="2.8" width="1.6" height="4" rx="0.8" fill="#5A5F73"/>
+  </g>
+  <g class="shelf-tint" fill="#6FB0FF" fill-opacity="0.55">
+    <use href="#hat-sil"/>
+  </g>
+  <g class="zip-tint" fill="#FF8FBD" fill-opacity="0.65">
+    <use href="#hat-sil"/>
+  </g>
+
+  <circle cx="13" cy="14" r="9" fill="#000"/>
+  <circle class="status-light" cx="13" cy="14" r="7"/>
+  <g class="status-glyph"></g>
+  <g class="lock-badge">
+    <circle cx="61" cy="14" r="9" fill="#000"/>
+    <circle cx="61" cy="14" r="7" fill="#2a2a2e"/>
+    <path class="lock-shackle" d="M59.4 13.2 V11.6 a1.6 1.6 0 0 1 3.2 0 V13.2" fill="none" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/>
+    <rect class="lock-body" x="58.2" y="13" width="5.6" height="4.4" rx="1" fill="#fff"/>
+  </g>
+</svg>

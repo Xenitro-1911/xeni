@@ -16,6 +16,7 @@
     "productName": "Xeni",
     "files": [
       "src/**/*",
+      "assets/skins/**/*",
       "package.json",
       "!node_modules/koffi/{doc,vendor,lib}{,/**/*}",
       "!node_modules/koffi/src/**/*.{hh,inc,S,asm,def,h,txt}",

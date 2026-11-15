@@ -13,6 +13,7 @@ const wallpapers = require('./wallpapers');
 const privacy = require('./privacy');
 const startup = require('./startup');
 const settings = require('./settings');
+const skins = require('./skins');
 const { describeError } = require('./errors');
 
 // Failures: an unhandled rejection is logged (without paths) and Xeni carries on. An uncaught
@@ -130,6 +131,8 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     // Settings (settings.js): settings.json, read before anything that keeps a value in it.
     settings.init();
+    // Mascot skins (skins.js): loaded from assets/skins once, before the page asks for one.
+    skins.init((skin) => sendToXeni('xeni:skin-changed', skin));
     defineSettings();
     // Start with Windows (startup.js): on by default the first time, then the saved choice.
     startup.init();
@@ -1599,6 +1602,7 @@ ipcMain.handle('xeni:startup-set', (event, on) => {
 //   startWithWindows           boolean: what Windows will do at login (startup.js; the menu's tick)
 //   startWithWindowsAvailable  boolean, read-only: whether it can be changed (packaged app only)
 //   appVersion                 string, read-only: package.json's version
+//   mascot.skin                string: the mascot skin's id (one that loaded; skins.js)
 function defineSettings() {
   settings.define('startWithWindows', {
     type: 'boolean',
@@ -1607,12 +1611,36 @@ function defineSettings() {
   });
   settings.define('startWithWindowsAvailable', { type: 'boolean', readOnly: true, get: () => startup.state().available });
   settings.define('appVersion', { type: 'string', readOnly: true, get: () => app.getVersion() });
+  // The mascot's skin: a loaded skin's id (skins.js; docs/skins-contract.md).
+  settings.define('mascot.skin', {
+    type: 'string',
+    validate: (id) => skins.has(id),
+    get: () => skins.currentId(),
+    set: (id) => {
+      skins.select(id);
+      return skins.currentId();
+    },
+  });
   settings.onChange((change) => sendToXeni('xeni:settings-changed', change));
 }
 
 const SETTINGS_VALUE_MAX_CHARS = 1000;
 const isSettingsValue = (value) =>
   typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= SETTINGS_VALUE_MAX_CHARS);
+
+// --- Mascot skins ---------------------------------------------------------------------------------
+// skins.js loads and checks them; the page gets the list (with previews), the chosen one (its
+// cleaned SVG and colours), and changes it by id (the same as setting mascot.skin).
+ipcMain.handle('xeni:skins-list', (event) => (fromXeni(event) ? skins.list() : null));
+
+ipcMain.handle('xeni:skins-get', (event) => (fromXeni(event) ? skins.current() : null));
+
+ipcMain.handle('xeni:skins-set', (event, id) => {
+  if (!fromXeni(event) || !skins.isId(id) || !skins.has(id)) return { ok: false };
+  skins.select(id);
+  settings.changed('mascot.skin'); // the Settings picker follows
+  return { ok: true, id: skins.currentId() };
+});
 
 ipcMain.handle('xeni:settings-get', (event, key) => {
   if (!fromXeni(event) || !settings.isPublicKey(key)) return null;

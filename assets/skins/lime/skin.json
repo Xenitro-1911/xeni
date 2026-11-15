@@ -1,0 +1,11 @@
+{
+  "id": "lime",
+  "name": "Lime",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#B6F25A",
+  "accent": "#F7F9F0",
+  "tintHolding": "#c3e0fd",
+  "tintZip": "#ffd9e8"
+}

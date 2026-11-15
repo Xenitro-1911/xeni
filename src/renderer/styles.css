@@ -470,15 +470,16 @@ html, body {
   opacity: 1;
 }
 
-/* Around the body, centred on it (37, 38). */
+/* Around the body, centred on it (37, 38). Its colour is the skin's glow (skins.js sets
+   --skin-glow on .mascot-wrap), else the status colour, as before. */
 .mascot-glow {
   left: calc(-23 / 72 * 100%);
   top: calc(-22 / 72 * 100%);
   width: calc(120 / 72 * 100%);
   height: calc(120 / 72 * 100%);
   background: radial-gradient(closest-side,
-    color-mix(in srgb, var(--status-color, #3ddc84) 30%, transparent) 50%,
-    color-mix(in srgb, var(--status-color, #3ddc84) 10%, transparent) 75%,
+    color-mix(in srgb, var(--skin-glow, var(--status-color, #3ddc84)) 30%, transparent) 50%,
+    color-mix(in srgb, var(--skin-glow, var(--status-color, #3ddc84)) 10%, transparent) 75%,
     transparent 100%);
 }
 
@@ -1032,18 +1033,19 @@ html, body {
   to { opacity: 0.42; }
 }
 
-/* The nub: the body's colour (blue with a full shelf, pink in zip mode). */
+/* The nub: the body's colour (blue with a full shelf, pink in zip mode): the skin's accent,
+   tintHolding and tintZip (skins.js sets them on .mascot-wrap), else these. */
 .stick-nub {
-  fill: #eceef3;
+  fill: var(--skin-accent, #eceef3);
   transition: fill 300ms ease-in-out;
 }
 
 .tummy-full .stick-nub {
-  fill: #c3e0fd;
+  fill: var(--skin-tint-holding, #c3e0fd);
 }
 
 .zip-mode .stick-nub {
-  fill: #ffd9e8;
+  fill: var(--skin-tint-zip, #ffd9e8);
 }
 
 /* The tooltip: the app names, under (or over) the stick. */

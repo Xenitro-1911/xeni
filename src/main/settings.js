@@ -30,6 +30,7 @@ const TYPES = new Set(['boolean', 'number', 'string']);
 const STORED = {
   startWithWindows: { type: 'boolean', default: false }, // startup.js: the saved choice
   startupDefaultApplied: { type: 'boolean', default: false }, // startup.js: the first-run default done
+  'mascot.skin': { type: 'string', default: 'classic' }, // skins.js: the chosen skin's id
 };
 
 let data = defaults();

@@ -1,0 +1,11 @@
+{
+  "id": "moonlit-bunny",
+  "name": "Moonlit Bunny",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#E9F0FF",
+  "accent": "#8995BD",
+  "tintHolding": "#C4E8FF",
+  "tintZip": "#F4B9D2"
+}

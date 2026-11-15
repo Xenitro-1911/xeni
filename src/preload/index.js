@@ -124,6 +124,17 @@ contextBridge.exposeInMainWorld('xeni', {
       ipcRenderer.on('xeni:settings-changed', (_event, change) => callback(change));
     },
   },
+  // Mascot skins (docs/skins-contract.md): the loaded skins ([{ id, name, preview (data: URL),
+  // glow, accent, tintHolding, tintZip }]), the chosen one ({ id, name, svg, colours }), choosing
+  // one by id ({ ok, id }), and every change of skin (the new one, as get() returns it).
+  skins: {
+    list: () => ipcRenderer.invoke('xeni:skins-list'),
+    get: () => ipcRenderer.invoke('xeni:skins-get'),
+    set: (id) => ipcRenderer.invoke('xeni:skins-set', String(id).slice(0, 24)),
+    onChanged: (callback) => {
+      ipcRenderer.on('xeni:skin-changed', (_event, skin) => callback(skin));
+    },
+  },
   // The Settings panel's window (settings/panel.js only): the big layout and back (true once the
   // window has its bounds).
   settingsOpen: () => ipcRenderer.invoke('xeni:settings-open'),

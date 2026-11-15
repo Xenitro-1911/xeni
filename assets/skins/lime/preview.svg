@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 72 72">
+  <defs>
+    <path id="hair-shape" d="M12 40 C12 19 22 6 37 6 C52 6 62 19 62 40 L62 53 C62 58 65.5 60.5 66 66 Q60 65.5 55 65.5 C48 66.5 26 66.5 19 65.5 Q13 66.5 8.5 68.5 C11 63 12 58 12 53 Z"/>
+    <linearGradient id="mascot-shade" gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="0" y2="68">
+      <stop offset="0.3" stop-color="#9BE22E"/>
+      <stop offset="1" stop-color="#6FB81F"/>
+    </linearGradient>
+    <radialGradient id="lime-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#B6F25A" stop-opacity="0.85"/>
+      <stop offset="0.6" stop-color="#B6F25A" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#B6F25A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Soft white outer glow, inside the 72-unit box. -->
+  <use href="#hair-shape" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="5" stroke-linejoin="round"/>
+  <use href="#hair-shape" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- Body: the hair's dome (first rect, so the wands sit behind it). -->
+  <rect x="14" y="9" width="46" height="38" rx="23" fill="url(#mascot-shade)"/>
+  <!-- Arm nubs, outside the hair at the classic arm height. -->
+  <ellipse cx="9.5" cy="47" rx="4" ry="3.2" fill="#F7F9F0"/>
+  <ellipse cx="64.5" cy="47" rx="4" ry="3.2" fill="#F7F9F0"/>
+  <!-- Hair: dome, two long curtains, tapered outward tips (left longer). -->
+  <use href="#hair-shape" fill="url(#mascot-shade)"/>
+  <ellipse cx="37" cy="62" rx="22" ry="4.5" fill="#6FB81F" opacity="0.7"/>
+  <ellipse cx="37" cy="28" rx="22" ry="16" fill="url(#lime-glow)"/>
+  <g fill="none" stroke="#C6F56A" stroke-width="1.7" stroke-linecap="round">
+    <path d="M22 14 Q27 9.5 33 8.5"/>
+    <path d="M15.5 34 C14.8 43 15 52 13.5 60"/>
+    <path d="M58.5 33 C59 42 58.5 50 60.5 57"/>
+  </g>
+  <path d="M37 8 L37 23" fill="none" stroke="#6FB81F" stroke-width="1.2" stroke-linecap="round"/>
+  <!-- Face plate, peaked at the centre parting. -->
+  <path d="M37 23.5 Q43 26 50 29.5 Q56 33 56 40 L56 50 Q56 59 47 59 L27 59 Q18 59 18 50 L18 40 Q18 33 24 29.5 Q31 26 37 23.5 Z" fill="#F7F9F0"/>
+  <!-- Feet nubs at the plate's bottom edge. -->
+  <ellipse cx="30" cy="60.5" rx="3.6" ry="2.3" fill="#F7F9F0"/>
+  <ellipse cx="44" cy="60.5" rx="3.6" ry="2.3" fill="#F7F9F0"/>
+  <g fill="#B5762A">
+    <ellipse cx="29" cy="43" rx="3" ry="4.2"/>
+    <ellipse cx="45" cy="43" rx="3" ry="4.2"/>
+  </g>
+  <circle cx="13" cy="14" r="9" fill="#000"/>
+  <circle cx="13" cy="14" r="7" fill="#3ddc84"/>
+</svg>

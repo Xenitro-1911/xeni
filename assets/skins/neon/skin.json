@@ -1,0 +1,9 @@
+{
+  "id": "neon",
+  "name": "Neon",
+  "version": 1,
+  "mascot": "mascot.svg",
+  "preview": "preview.svg",
+  "glow": "#2FD6E6",
+  "accent": "#FF3D9A"
+}

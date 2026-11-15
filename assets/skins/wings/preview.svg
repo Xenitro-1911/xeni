@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 72 72">
+  <defs>
+    <linearGradient id="p-shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.45" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfe3ea"/>
+    </linearGradient>
+    <linearGradient id="p-mem-near" x1="1" y1="0.5" x2="0" y2="0.5">
+      <stop offset="0" stop-color="#7E1527"/>
+      <stop offset="1" stop-color="#C2273D"/>
+    </linearGradient>
+    <linearGradient id="p-mem-far" x1="1" y1="0.5" x2="0" y2="0.5">
+      <stop offset="0" stop-color="#4A0C19"/>
+      <stop offset="1" stop-color="#7A1427"/>
+    </linearGradient>
+    <path id="p-sil" d="M17 41 Q8 33 1.5 28.5 Q5 37 1.2 42.5 Q5.5 49 4.5 54 Q10 55 17 57 Z"/>
+    <path id="p-bones" d="M16 47.5 L1.6 42.6 M16 52.5 L4.8 54"/>
+    <path id="p-lead" d="M17 41.5 Q8 33.5 1.8 28.8"/>
+    <path id="p-rim" d="M16.4 40.2 Q8 32.2 2.3 27.9"/>
+    <g id="p-near">
+      <use href="#p-sil" fill="url(#p-mem-near)" stroke="#2A2D3A" stroke-width="1.5" stroke-linejoin="round"/>
+      <use href="#p-bones" fill="none" stroke="#2A2D3A" stroke-width="1.5" stroke-linecap="round"/>
+      <use href="#p-lead" fill="none" stroke="#2A2D3A" stroke-width="2.4" stroke-linecap="round"/>
+      <use href="#p-rim" fill="none" stroke="#5A5F73" stroke-width="0.8" stroke-linecap="round"/>
+    </g>
+    <g id="p-far">
+      <use href="#p-sil" fill="url(#p-mem-far)" stroke="#1B1D27" stroke-width="1.5" stroke-linejoin="round"/>
+      <use href="#p-bones" fill="none" stroke="#1B1D27" stroke-width="1.5" stroke-linecap="round"/>
+      <use href="#p-lead" fill="none" stroke="#1B1D27" stroke-width="2.4" stroke-linecap="round"/>
+      <use href="#p-rim" fill="none" stroke="#3A3E50" stroke-width="0.8" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <use href="#p-far" transform="matrix(0.8 0 0 0.8 6.9 5.6)"/>
+  <use href="#p-far" transform="matrix(-0.8 0 0 0.8 67.1 5.6)"/>
+  <use href="#p-near"/>
+  <use href="#p-near" transform="matrix(-1 0 0 1 74 0)"/>
+  <rect x="9.1" y="11" width="55.8" height="54" rx="19.8" fill="url(#p-shade)"/>
+  <g fill="#141518">
+    <ellipse cx="31.2" cy="41.6" rx="3.1" ry="4.5"/>
+    <ellipse cx="42.8" cy="41.6" rx="3.1" ry="4.5"/>
+  </g>
+  <g transform="rotate(8 39 11)">
+    <ellipse cx="39" cy="11.4" rx="11" ry="2.2" fill="#1B1D27"/>
+    <rect x="32.5" y="1.6" width="13" height="10" rx="1.6" fill="#1B1D27"/>
+    <rect x="32.5" y="7.6" width="13" height="3" fill="#C2273D"/>
+    <rect x="34.2" y="2.8" width="1.6" height="4" rx="0.8" fill="#5A5F73"/>
+  </g>
+  <circle cx="13" cy="14" r="9" fill="#000"/>
+  <circle cx="13" cy="14" r="7" fill="#3ddc84"/>
+</svg>
