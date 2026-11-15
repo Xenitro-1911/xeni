@@ -59,8 +59,8 @@ function createSnippetFlow(deps) {
 
   function ask(snippet, purpose, point) {
     const token = crypto.randomUUID();
-    state = { name: 'asking', token, id: snippet.id, purpose, point };
-    deps.send('xeni:snippet-ask', { token, id: snippet.id, hint: deps.rules.inputHint(snippet.text, snippet.input) });
+    state = { name: 'asking', token, id: snippet.id, purpose, point, keyboardRequested: false };
+    deps.send('xeni:snippet-ask', { token, id: snippet.id, drop: purpose === 'deliver', hint: deps.rules.inputHint(snippet.text, snippet.input) });
     clearTimeout(askTimer);
     askTimer = setTimeout(() => {
       if (state.name !== 'asking' || state.token !== token) return;
@@ -71,6 +71,13 @@ function createSnippetFlow(deps) {
 
   return {
     state: () => state.name,
+
+    // One keyboard acquisition per live external-drop prompt. Copy/editor/zip cannot use it.
+    takeDropKeyboard(token, take) {
+      if (state.name !== 'asking' || state.token !== token || state.purpose !== 'deliver' || state.keyboardRequested) return false;
+      state.keyboardRequested = true;
+      return take();
+    },
 
     dragStart(id) {
       if (state.name === 'dragging') idle(); // a drag whose end never came: the new one wins

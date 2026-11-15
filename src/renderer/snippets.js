@@ -17,9 +17,10 @@
 //     Cancel. The marked area follows the text as it is edited (snippet-text.js adjustRange).
 //     It holds the panel open; Esc, Cancel, the panel closing, the layer closing or another
 //     island 2 view cancel it without saving
-// The editor takes the keyboard the way the zip name prompt does (requestKeyboard, the field
-// focused with preventScroll, "Click to type" when Windows refuses, a click asks again) and gives
-// it back when it closes or another app takes the focus.
+// The editor takes the keyboard the way the zip name prompt does (keyboard-handoff.js: request,
+// the Name field focused with preventScroll and its text selected when editing, "Click to type"
+// when Windows refuses, a click anywhere on it asks again) and gives it back when it closes,
+// however it closes. Tab moves Name to Shortcut, Esc cancels.
 // Globals for the other files: snippetsDraggingOut (app.js, shelf.js).
 // Loaded after app.js, dotgrid.js, launcher.js and projects.js (createDotGrid, registerFeature,
 // FEATURE_COLORS, svgIcon, claimIsland2, PLUS_ICON, requestKeyboard, releaseKeyboard,
@@ -259,7 +260,7 @@ function showSnippetPreview(id) {
 
 // --- The editor (island 2) -------------------------------------------------------------------------------
 
-const snippetEditor = { open: false, id: null, range: null, lastText: '', saving: false };
+const snippetEditor = { open: false, id: null, range: null, lastText: '', saving: false, selectOnFocus: false };
 const snippetEditorEl = snipEl('div', 'snippet-editor');
 snippetEditorEl.hidden = true;
 const editorName = snipEl('input', 'snippet-field snippet-name');
@@ -371,16 +372,6 @@ reducedMotion.addEventListener('change', () => {
 });
 island2Content.append(snippetEditorEl);
 
-for (const field of [editorName, editorText]) {
-  field.dataset.needsKeyboard = '';
-  // As the projects form: a press asks for the keyboard at once (the window takes no focus on a
-  // click), and the field is focused once the window has it.
-  field.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
-    requestKeyboard('field');
-    if (!document.hasFocus()) window.addEventListener('focus', () => field.focus({ preventScroll: true }), { once: true });
-  });
-}
 
 // The backdrop draws the same text as the textarea (same font, wrapping and padding), with the
 // input area highlighted; the textarea above it is see-through. It follows the textarea's own
@@ -409,6 +400,11 @@ editorText.addEventListener('scroll', syncEditorScroll);
 
 editorText.addEventListener('keydown', (event) => {
   if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
+  if (event.shiftKey) {
+    event.preventDefault();
+    editorName.focus({ preventScroll: true }); // Shift+Tab: back to the name
+    return;
+  }
   event.preventDefault(); // a tab is typed, not a focus move
   editorText.setRangeText('\t', editorText.selectionStart, editorText.selectionEnd, 'end');
   onEditorTextChanged();
@@ -438,53 +434,75 @@ editorCancel.addEventListener('click', () => closeSnippetEditor());
 editorSave.addEventListener('click', () => saveSnippetEditor());
 
 editorName.addEventListener('input', () => {
+  snippetEditor.selectOnFocus = false; // typed: the text is no longer "untouched"
   setEditorError('');
 });
 
-snippetEditorEl.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    closeSnippetEditor();
-  } else if (event.key === 'Enter' && event.target === editorName) {
+// Enter on the name saves. Tab moves Name to Shortcut (and Shift+Tab back); inside the Shortcut a
+// Tab is typed (see the textarea's own handler). Both are explicit, so the focus never travels
+// anywhere else on the page.
+editorName.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
     event.preventDefault();
     saveSnippetEditor();
+  } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    editorText.focus({ preventScroll: true });
   }
 });
 
-// The keyboard, as the zip name prompt takes it.
-let snippetFocusTimer = null;
-
-function takeSnippetEditorKeyboard() {
-  requestKeyboard(SNIPPET_EDITOR_HOLDER);
-  editorName.focus({ preventScroll: true });
-  clearTimeout(snippetFocusTimer);
-  snippetFocusTimer = setTimeout(() => {
-    snippetFocusTimer = null;
-    if (!snippetEditor.open || document.hasFocus()) return;
-    editorName.placeholder = 'Click to type';
-    snippetEditorEl.classList.add('needs-click');
-  }, SNIPPET_FOCUS_HINT_MS);
+// Esc cancels the editor wherever the focus is (also when it is nowhere in it: a button was
+// pressed, or the keyboard came late). A mascot menu open on top gets its own Esc first (app.js).
+function onSnippetEditorKey(event) {
+  if (!snippetEditor.open || event.defaultPrevented || event.key !== 'Escape') return;
+  if (menuOpen) return;
+  event.preventDefault();
+  closeSnippetEditor();
 }
 
-function giveSnippetEditorKeyboardBack() {
-  clearTimeout(snippetFocusTimer);
-  snippetFocusTimer = null;
-  editorName.placeholder = 'Name';
-  snippetEditorEl.classList.remove('needs-click');
-  if (snippetEditorEl.contains(document.activeElement)) document.activeElement.blur();
-  releaseKeyboard(SNIPPET_EDITOR_HOLDER);
-}
-
-window.addEventListener('focus', () => {
-  if (!snippetEditor.open) return;
-  editorName.placeholder = 'Name';
-  snippetEditorEl.classList.remove('needs-click');
-  if (!snippetEditorEl.contains(document.activeElement)) editorName.focus({ preventScroll: true });
+// --- The keyboard (the zip name prompt's handoff, keyboard-handoff.js) ----------------------------------
+// The editor's one keyboard holder. The Name field gets the keyboard and the text cursor by
+// itself when the editor opens (selected, when it holds an existing snippet's name); Windows may
+// refuse the focus: after SNIPPET_FOCUS_HINT_MS the name says "Click to type", and a click
+// anywhere on the editor asks again (main is asked unconditionally, as the zip prompt does it)
+// and focuses the field. The fields are NOT marked data-needs-keyboard (the zip input isn't): no
+// second keyboard holder, and a window blur doesn't drop the keyboard. Given back by
+// closeSnippetEditor, whichever way it closes (Cancel, Save, Esc, the panel, the layer).
+const snippetHandoff = window.XENI_KEYBOARD_HANDOFF.createKeyboardHandoff({
+  holder: SNIPPET_EDITOR_HOLDER,
+  hintMs: SNIPPET_FOCUS_HINT_MS,
+  isActive: () => snippetEditor.open,
+  request: requestKeyboard,
+  release: releaseKeyboard,
+  ask: () => window.xeni.keyboard(true),
+  focusField: () => {
+    editorName.focus({ preventScroll: true });
+    if (snippetEditor.selectOnFocus) editorName.select();
+  },
+  fieldFocused: () => snippetEditorEl.contains(document.activeElement),
+  blurField: () => {
+    if (snippetEditorEl.contains(document.activeElement)) document.activeElement.blur();
+  },
+  hasFocus: () => document.hasFocus(),
+  setHint: (on) => {
+    editorName.placeholder = on ? 'Click to type' : 'Name';
+    snippetEditorEl.classList.toggle('needs-click', on);
+  },
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id),
+  requestFrame: (fn) => requestAnimationFrame(fn),
 });
 
-window.addEventListener('blur', () => {
-  if (snippetEditor.open) releaseKeyboard(SNIPPET_EDITOR_HOLDER);
+// A press anywhere on the editor (a field, the background; the buttons keep the focus where it is
+// but still ask): the keyboard again, as the zip prompt's pointerdown.
+snippetEditorEl.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  snippetEditor.selectOnFocus = false; // the user is placing the cursor: no select-all any more
+  snippetHandoff.pointerAsk();
 });
+
+// The window got the focus (granted late, or after a click): the field takes it, the hint goes.
+window.addEventListener('focus', () => snippetHandoff.windowFocus());
 
 function openSnippetEditor(id) {
   const snippet = id ? snippetById(id) : null;
@@ -504,8 +522,11 @@ function openSnippetEditor(id) {
   editorSave.textContent = snippet ? 'Save' : 'Add';
   snippetEditorEl.hidden = false;
   renderEditorText();
+  snippetEditor.selectOnFocus = Boolean(snippet); // Edit: the existing name selected
+  document.removeEventListener('keydown', onSnippetEditorKey);
+  document.addEventListener('keydown', onSnippetEditorKey);
   holdPanelOpen(SNIPPET_EDITOR_HOLDER);
-  takeSnippetEditorKeyboard();
+  snippetHandoff.take();
 }
 
 // Cancel, Esc, saved, the panel or the layer closing, another island 2 view: nothing is saved.
@@ -516,7 +537,9 @@ function closeSnippetEditor() {
   snippetEditor.range = null;
   snippetEditor.saving = false;
   setEditorError(''); // no marquee for a hidden editor
-  giveSnippetEditorKeyboardBack();
+  snippetEditor.selectOnFocus = false;
+  document.removeEventListener('keydown', onSnippetEditorKey);
+  snippetHandoff.release(); // the keyboard goes back, whichever way the editor closed
   snippetEditorEl.hidden = true;
   releasePanelHold(SNIPPET_EDITOR_HOLDER);
 }

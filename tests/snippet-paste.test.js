@@ -81,6 +81,18 @@ async function main() {
     if (mode === 'inside' || mode === 'offscreen' || mode === 'cursor') assert.equal(f.state.calls.length, 0);
   }
 
+  for (const mode of ['success', 'outside', 'restore', 'click', 'cursor']) {
+    const f = fixture();
+    f.state.inside = mode !== 'outside';
+    if (mode === 'restore') f.state.fail = 2;
+    if (mode === 'click') f.state.fail = 1;
+    if (mode === 'cursor') f.state.cursorOK = false;
+    assert.equal(await f.input.clickSnippetPrompt({ x: 50, y: 50 }), mode === 'success', mode);
+    assert(f.state.calls.every(c => c.count === 3 || c.count === 1), 'Prompt must never send keys');
+    if (mode === 'success' || mode === 'restore' || mode === 'click') assert.deepEqual(f.state.calls.map(c => c.count), [3, 1]);
+    else assert.equal(f.state.calls.length, 0);
+  }
+
   // The foreground check uses the existing binding and checks every Xeni HWND, not just the
   // primary overlay. Native failure / no foreground must never authorize Ctrl+V.
   let foreground = 99n;

@@ -144,6 +144,7 @@ contextBridge.exposeInMainWorld('xeni', {
     copy: (id) => ipcRenderer.invoke('xeni:snippet-copy', String(id)),
     dragStart: (id) => ipcRenderer.send('xeni:snippet-drag-start', String(id)),
     dragEnd: (id) => ipcRenderer.send('xeni:snippet-drag-end', String(id)),
+    promptKeyboard: (token, rect) => ipcRenderer.invoke('xeni:snippet-prompt-keyboard', token, rect),
     answer: (token, typed) => ipcRenderer.send('xeni:snippet-answer', String(token), typeof typed === 'string' ? typed.slice(0, 10001) : null),
     onList: (callback) => {
       ipcRenderer.on('xeni:snippets', (_event, list) => callback(list));

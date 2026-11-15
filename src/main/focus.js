@@ -68,6 +68,18 @@ function restoreForeground() {
   }
 }
 
+// TEMP-DIAG: handles only, never titles, process names or field contents.
+function foregroundSnapshot(ownHandle) {
+  try {
+    if (!user32) return { available: false };
+    const hwnd = user32.GetForegroundWindow();
+    return { available: true, hwnd: String(hwnd || 0), own: String(handleValue(ownHandle)),
+      isOwn: Boolean(hwnd) && BigInt(hwnd) === handleValue(ownHandle) };
+  } catch {
+    return { available: false };
+  }
+}
+
 function forgetForeground() {
   previous = null;
 }
@@ -86,4 +98,4 @@ function isForegroundOutsideXeni() {
   }
 }
 
-module.exports = { rememberForeground, restoreForeground, forgetForeground, isForegroundOutsideXeni };
+module.exports = { rememberForeground, restoreForeground, forgetForeground, isForegroundOutsideXeni, foregroundSnapshot };

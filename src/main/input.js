@@ -13,6 +13,7 @@
 // If koffi or user32 is unavailable, nothing is polled and the button reads as up.
 // Snippet delivery additionally uses exactly SendInput and GetCursorPos (lazily bound).
 // It sends one left click, one Ctrl+V and a cursor restore; never arbitrary keys or text.
+// The drop prompt also reuses the mouse-only sequence for one guarded click inside Xeni.
 
 const { EventEmitter } = require('events');
 const { describeError } = require('./errors');
@@ -95,7 +96,7 @@ function nativePaste() {
 }
 
 // Check all app windows in DIP, including transparent areas. On uncertainty refuse input.
-function isPointInsideXeni(point) {
+function isPointInsideXeni(point, onError = true) {
   try {
     const { BrowserWindow } = require('electron');
     return BrowserWindow.getAllWindows().some((window) => {
@@ -104,7 +105,7 @@ function isPointInsideXeni(point) {
       return point.x >= b.x && point.x < b.x + b.width && point.y >= b.y && point.y < b.y + b.height;
     });
   } catch {
-    return true;
+    return onError;
   }
 }
 
@@ -135,9 +136,28 @@ function absolutePoint(point, bounds) {
   };
 }
 
+let promptClickRunning = false;
+
+// Only main's token-checked drop prompt handler calls this. No keys, and the inverse
+// window-boundary guard from paste: a prompt click must be inside Xeni.
+async function clickSnippetPrompt(point) {
+  if (promptClickRunning) return false;
+  promptClickRunning = true;
+  try {
+    return await inputAtPoint(point, true);
+  } finally {
+    promptClickRunning = false;
+  }
+}
+
 async function pasteAtPoint(point) {
+  return inputAtPoint(point, false);
+}
+
+async function inputAtPoint(point, ownPrompt) {
   const native = nativePaste();
-  if (!native || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || isPointInsideXeni(point)) return false;
+  if (!native || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+      isPointInsideXeni(point, !ownPrompt) !== ownPrompt) return false;
   let restore = null;
   let result = false;
   try {
@@ -159,9 +179,13 @@ async function pasteAtPoint(point) {
     const click = Buffer.concat([mouseEvent(ABSOLUTE_MOVE, at.x, at.y), mouseEvent(0x0002), mouseEvent(0x0004)]);
     if (native.SendInput(3, click, INPUT_SIZE) !== 3) return false;
     await new Promise((resolve) => setTimeout(resolve, 80));
-    if (!require('./focus').isForegroundOutsideXeni()) return false;
-    const keys = Buffer.concat([keyEvent(0x11, false), keyEvent(0x56, false), keyEvent(0x56, true), keyEvent(0x11, true)]);
-    result = native.SendInput(4, keys, INPUT_SIZE) === 4;
+    if (ownPrompt) {
+      result = true;
+    } else {
+      if (!require('./focus').isForegroundOutsideXeni()) return false;
+      const keys = Buffer.concat([keyEvent(0x11, false), keyEvent(0x56, false), keyEvent(0x56, true), keyEvent(0x11, true)]);
+      result = native.SendInput(4, keys, INPUT_SIZE) === 4;
+    }
   } catch {
     result = false;
   } finally {
@@ -182,5 +206,6 @@ module.exports = {
   isLeftButtonDown,
   isPointInsideXeni,
   pasteAtPoint,
+  clickSnippetPrompt,
   on: (name, listener) => events.on(name, listener),
 };

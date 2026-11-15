@@ -91,6 +91,31 @@ async function test(name, fn) {
     assert.strictEqual(last().payload.cancelled, true);
   });
 
+  await test('drop keyboard capability is token-bound, one-shot, and revoked on cancel', async () => {
+    const { flow, last, env } = setup();
+    let takes = 0;
+    const take = () => { takes++; return true; };
+    assert.equal(flow.takeDropKeyboard('stale', take), false);
+    flow.copy(GIT.id);
+    assert.equal(last().payload.drop, false);
+    assert.equal(flow.takeDropKeyboard(last().payload.token, take), false);
+    flow.answer(last().payload.token, null);
+    flow.dragStart(GIT.id);
+    flow.dragEnd(GIT.id);
+    assert.equal(last().payload.drop, true);
+    const token = last().payload.token;
+    assert.equal(flow.takeDropKeyboard('wrong', take), false);
+    assert.equal(flow.takeDropKeyboard(token, take), true);
+    assert.equal(flow.takeDropKeyboard(token, take), false);
+    flow.answer(token, null);
+    assert.equal(flow.takeDropKeyboard(token, take), false);
+    assert.equal(takes, 1);
+    env.cursor.inside = true;
+    flow.dragStart(GIT.id); flow.dragEnd(GIT.id);
+    assert.equal(flow.state(), 'idle');
+    assert.equal(flow.takeDropKeyboard(token, take), false);
+  });
+
   await test('one flow at a time; a drag whose end never came is replaced', async () => {
     const { flow } = setup();
     flow.dragStart(GIT.id);

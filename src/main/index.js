@@ -835,9 +835,14 @@ function focusRestore() {
 ipcMain.on('xeni:keyboard', (event, wanted) => {
   if (!fromXeni(event) || typeof wanted !== 'boolean') return;
   if (wanted) {
+    const diagnostic = snippetFlow.state() === 'asking';
+    const before = diagnostic ? focusRestore().foregroundSnapshot(win.getNativeWindowHandle()) : null;
     if (!win.isFocused()) focusRestore().rememberForeground(win.getNativeWindowHandle());
     win.setFocusable(true);
     win.focus();
+    if (diagnostic) console.info('[TEMP-DIAG snippet-focus] initial', {
+      before, focusResult: 'void', after: focusRestore().foregroundSnapshot(win.getNativeWindowHandle()), electronFocused: win.isFocused(),
+    });
     reapplyClickThrough();
     raiseIfCovered();
     return;
@@ -1656,6 +1661,49 @@ const snippetFlow = createSnippetFlow({
 });
 
 const isSnippetToken = (value) => typeof value === 'string' && value.length === 36 && /^[0-9a-f-]{36}$/i.test(value);
+
+// A narrow capability for one live external-drop prompt, never a general input endpoint.
+// rect is the field's client rectangle; convert its centre to screen DIP in main.
+ipcMain.handle('xeni:snippet-prompt-keyboard', (event, token, rect) => {
+  if (!fromXeni(event) || !isSnippetToken(token) || !rect ||
+      !['x', 'y', 'width', 'height'].every((key) => Number.isFinite(rect[key])) ||
+      rect.width <= 0 || rect.height <= 0 || !win || win.isDestroyed()) return false;
+  return snippetFlow.takeDropKeyboard(token, async () => {
+    const bounds = win.getContentBounds();
+    const zoom = win.webContents.getZoomFactor();
+    if (rect.x < 0 || rect.y < 0 || (rect.x + rect.width) * zoom > bounds.width ||
+        (rect.y + rect.height) * zoom > bounds.height) return false;
+    const point = { x: bounds.x + (rect.x + rect.width / 2) * zoom,
+      y: bounds.y + (rect.y + rect.height / 2) * zoom };
+    const focus = focusRestore();
+    const handle = win.getNativeWindowHandle();
+    const before = focus.foregroundSnapshot(handle);
+    let focusResult = 'void';
+    try {
+      if (!win.isFocused()) focus.rememberForeground(handle);
+      win.setFocusable(true);
+      win.focus(); // Electron returns void: verify the foreground HWND instead.
+    } catch { focusResult = 'threw'; }
+    reapplyClickThrough();
+    raiseIfCovered();
+    const after = focus.foregroundSnapshot(handle);
+    console.info('[TEMP-DIAG snippet-focus] standard', { before, focusResult, after, electronFocused: win.isFocused() });
+    if (after.isOwn) return true;
+    if (!after.available) return false; // Unknown native state: preserve the click-to-type fallback.
+    try {
+      // Cursor-away hit testing normally makes the overlay click-through. The input move
+      // and button events are queued together, so do not wait for the next hit-test poll.
+      win.setIgnoreMouseEvents(false);
+      const inserted = await require('./input').clickSnippetPrompt(point);
+      console.info('[TEMP-DIAG snippet-focus] click', { inserted, after: focus.foregroundSnapshot(handle), electronFocused: win.isFocused() });
+      return inserted;
+    } catch {
+      return false;
+    } finally {
+      reapplyClickThrough();
+    }
+  });
+});
 
 ipcMain.handle('xeni:snippets-list', (event) => (fromXeni(event) ? snippets.list() : null));
 

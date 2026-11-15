@@ -102,12 +102,23 @@ every start) and koffi's native module (`resources\app.asar.unpacked`).
 Snippet drag-out delivery (`src/main/paste.js` → `src/main/input.js`) leaves the text on the
 clipboard, clicks the main-process release point, waits 80 ms, and sends only Ctrl+V after
 `focus.js` confirms the foreground window is outside Xeni. It rejects Xeni window bounds,
-serializes delivery and allows at most one run per 500 ms. No renderer IPC accepts text or
-coordinates for input injection. `input.js` binds exactly `GetAsyncKeyState` (the existing
+serializes delivery and allows at most one run per 500 ms. No delivery IPC accepts text or
+coordinates for pasting into other apps. `input.js` binds exactly `GetAsyncKeyState` (the existing
 left-button watcher), `SendInput`, and `GetCursorPos` from System32 user32.dll; the paste path
-adds only the latter two. `focus.js` keeps its existing five native functions. Electron screen
+adds only the latter two. `focus.js` binds exactly `GetForegroundWindow`, `IsWindow`,
+`IsWindowVisible`, `IsIconic`, and `SetForegroundWindow`. Electron screen
 conversion handles DIP release points and mixed-DPI virtual desktop bounds. Elevated targets
 may reject injection; the clipboard remains available for manual paste. No old clipboard is restored.
+
+Only an active snippet prompt from an external drop may request one focus click, using its
+one-shot main-process token and a validated field rectangle inside Xeni. Ordinary Electron
+focus is tried first; if the foreground HWND is still elsewhere, `input.js` sends one left
+click inside Xeni and restores the cursor, with no keys. This reuses `SendInput` and
+`GetCursorPos`; no native functions are added. Input queues are not attached because
+`SetForegroundWindow` with shared queues can block on another application. The prompt keeps
+its "Click to type" fallback. Enter/Esc releases keyboard focus before answering the flow;
+Enter's existing delivery then clicks the captured release point and pastes. Zip is unchanged.
+Marked `TEMP-DIAG snippet-focus` logs record HWNDs and focus results only, never snippet text.
 
 `npm run check:package` checks a build: layout, fuses, the asar integrity record, the
 `asInvoker` manifest, the helper's hash and what `app.asar` contains (`dist\win-unpacked` by

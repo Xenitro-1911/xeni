@@ -7,9 +7,12 @@
 //     (zipLeaveNotch)
 //   - the long island turns into a text field (system.js setLongIslandPrompt) with the
 //     placeholder text as its hint
-//   - the keyboard is asked for exactly as the zip prompt does it (requestKeyboard, the field
-//     focused with preventScroll; "Click to type" after SNIPPET_PROMPT_HINT_MS if Windows refused;
-//     a click on the field asks again, a late focus is taken); given back when it closes
+//   - the keyboard is first asked for as the zip prompt does it (keyboard-handoff.js: request,
+//     the field focused with preventScroll; "Click to type" after SNIPPET_PROMPT_HINT_MS if Windows
+//     refused; a click asks again, a late focus is taken; the field is focused again if the window
+//     has focus and the field not); the prompt shows once the notch is laid out (whenNotchShown,
+//     whichever way Xeni came); external drops additionally request a one-shot guarded field
+//     click after the slide if ordinary focus failed; given back when it closes
 //   - Enter answers with the text (empty: a shake), Esc cancels; main's xeni:snippet-ask-end
 //     (its own time limit) closes it unanswered. A drag of the mascot cancels it
 //   - while it is up the panel doesn't open (app.js), drops are ignored (shelf.js), Settings and
@@ -19,7 +22,7 @@
 // Globals for the other files: snippetPromptActive (app.js, shelf.js, settings/panel.js).
 // Loaded after app.js, system.js, zip.js and snippets.js.
 //
-// Timers: the collapse and slide waits and the "Click to type" hint, all one-shot.
+// Timers: the collapse and slide waits (as zip.js) and the handoff's one-shot hint timer.
 
 const SNIPPET_PROMPT_COLLAPSE_MS = 260; // the panel's collapse (as zip.js)
 const SNIPPET_PROMPT_SLIDE_MS = 250; // the island's slide (styles.css)
@@ -28,7 +31,6 @@ const SNIPPET_PROMPT_HOLDER = 'snippet';
 
 // { token, stage: 'opening' | 'open' | 'closing', visited, hint }
 let snippetAsk = null;
-let snippetPromptHintTimer = null;
 
 function snippetPromptActive() {
   return snippetAsk !== null;
@@ -62,17 +64,25 @@ function setSnippetPromptHint(clickHint) {
   snippetPrompt.classList.toggle('needs-click', clickHint);
 }
 
-// The keyboard: asked for, never waited for (as takeZipKeyboard).
-function takeSnippetPromptKeyboard(ask) {
-  requestKeyboard(SNIPPET_PROMPT_HOLDER);
-  snippetPromptInput.focus({ preventScroll: true });
-  clearTimeout(snippetPromptHintTimer);
-  snippetPromptHintTimer = setTimeout(() => {
-    snippetPromptHintTimer = null;
-    if (snippetAsk !== ask || ask.stage !== 'open' || document.hasFocus()) return;
-    setSnippetPromptHint(true);
-  }, SNIPPET_PROMPT_HINT_MS);
-}
+// The keyboard: the zip prompt's own handoff (keyboard-handoff.js): asked for, never waited for;
+// the field is focused with preventScroll; "Click to type" if Windows refused; a click asks again;
+// a late window focus is taken. It is active only while the prompt is open.
+const snippetPromptHandoff = window.XENI_KEYBOARD_HANDOFF.createKeyboardHandoff({
+  holder: SNIPPET_PROMPT_HOLDER,
+  hintMs: SNIPPET_PROMPT_HINT_MS,
+  isActive: () => snippetAsk !== null && snippetAsk.stage === 'open',
+  request: requestKeyboard,
+  release: releaseKeyboard,
+  ask: () => window.xeni.keyboard(true),
+  focusField: () => snippetPromptInput.focus({ preventScroll: true }),
+  fieldFocused: () => document.activeElement === snippetPromptInput,
+  blurField: () => snippetPromptInput.blur(),
+  hasFocus: () => document.hasFocus(),
+  setHint: (on) => setSnippetPromptHint(on),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id),
+  requestFrame: (fn) => requestAnimationFrame(fn),
+});
 
 async function openSnippetPrompt(request) {
   const ask = { token: request.token, stage: 'opening', visited: false, hint: typeof request.hint === 'string' ? request.hint : '' };
@@ -100,33 +110,51 @@ async function openSnippetPrompt(request) {
       answerSnippetPrompt(null);
       return;
     }
-    await whenNotchShown(); // zip.js
-    if (!current()) return;
   }
+  // The notch laid out and its intro over (zip.js whenNotchShown: at once when it already is): the
+  // moment the field can show and keep the text cursor. Event-driven, no fixed delay.
+  await whenNotchShown();
+  if (!current()) return;
   snippetPromptInput.value = '';
   setSnippetPromptHint(false);
   ask.stage = 'open';
   setLongIslandPrompt(snippetPrompt);
-  takeSnippetPromptKeyboard(ask);
+  snippetPromptHandoff.take();
+  if (request.drop === true) {
+    // Let the island finish sliding before clicking its field. Cancellation invalidates both
+    // this callback and main's one-shot token. No delayed input after the prompt closes.
+    await snippetPromptWait(SNIPPET_PROMPT_SLIDE_MS);
+    if (snippetAsk !== ask || ask.stage !== 'open') return;
+    const rect = snippetPromptInput.getBoundingClientRect();
+    window.xeni.snippets.promptKeyboard(ask.token, {
+      x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+    }).catch(() => false).then(() => {
+      if (snippetAsk !== ask || ask.stage !== 'open') return;
+      snippetPromptInput.focus({ preventScroll: true });
+      setTimeout(() => {
+        if (snippetAsk !== ask || ask.stage !== 'open') return;
+        const focused = document.hasFocus();
+        setSnippetPromptHint(!focused);
+        console.info('[TEMP-DIAG snippet-focus] renderer', { focused, fieldFocused: document.activeElement === snippetPromptInput });
+      }, SNIPPET_PROMPT_HINT_MS);
+    });
+  }
 }
 
 // Answers main (text, or null to cancel) and closes.
 function answerSnippetPrompt(typed) {
   const ask = snippetAsk;
   if (!ask || ask.stage === 'closing') return;
-  window.xeni.snippets.answer(ask.token, typed);
   closeSnippetPrompt(ask);
+  // Release the keyboard before main starts the paste click, so hand-back cannot steal it.
+  window.xeni.snippets.answer(ask.token, typed);
 }
 
 async function closeSnippetPrompt(ask) {
   if (snippetAsk !== ask || ask.stage === 'closing') return;
   const shown = ask.stage === 'open';
   ask.stage = 'closing';
-  clearTimeout(snippetPromptHintTimer);
-  snippetPromptHintTimer = null;
-  snippetPrompt.classList.remove('needs-click');
-  snippetPromptInput.blur();
-  releaseKeyboard(SNIPPET_PROMPT_HOLDER);
+  snippetPromptHandoff.release(); // the hint goes, the field is blurred, the keyboard goes back
   if (shown && longIsland.prompt === snippetPrompt) setLongIslandPrompt(null);
   if (ask.visited && !stage.classList.contains('dragging')) {
     await snippetPromptWait(SNIPPET_PROMPT_SLIDE_MS); // the slide back first, then home
@@ -154,18 +182,10 @@ snippetPromptInput.addEventListener('keydown', (event) => {
 
 // A click on the prompt (Windows refused the focus, or another app took it): the keyboard again,
 // as the zip prompt does it.
-snippetPrompt.addEventListener('pointerdown', () => {
-  if (!snippetAsk || snippetAsk.stage !== 'open') return;
-  window.xeni.keyboard(true);
-  requestAnimationFrame(() => snippetPromptInput.focus({ preventScroll: true }));
-});
+snippetPrompt.addEventListener('pointerdown', () => snippetPromptHandoff.pointerAsk());
 
 // The window got the focus (granted late, or after a click): the field takes it, the hint goes.
-window.addEventListener('focus', () => {
-  if (!snippetAsk || snippetAsk.stage !== 'open') return;
-  setSnippetPromptHint(false);
-  if (document.activeElement !== snippetPromptInput) snippetPromptInput.focus({ preventScroll: true });
-});
+window.addEventListener('focus', () => snippetPromptHandoff.windowFocus());
 
 // A drag of the mascot cancels it (main ends the visit with the drag).
 new MutationObserver(() => {
