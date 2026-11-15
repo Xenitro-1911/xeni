@@ -7,12 +7,10 @@
 //     the input area highlighted); it goes when the hover ends
 //   - click: copied to the clipboard (main), a check flashes on the dot. With an input area, the
 //     notch prompt asks for it first (snippet-prompt.js) and the filled-in text is copied
-//   - drag a dot out (an HTML drag, as the shelf drags text out): without an input area it
-//     carries the text as text/plain, so apps that take text drops get it; with one it carries
-//     only SNIPPET_DRAG_TYPE (no text, so nothing takes the placeholder). Either way main hears
-//     the start and the end (with whether the target took it) and does the rest: a drop nobody
-//     took, outside Xeni, is delivered at the release point (after the prompt for an input
-//     area); then a check on the mascot. Nothing is ever removed by dragging
+//   - drag a dot out (an HTML drag): it carries only SNIPPET_DRAG_TYPE, never text, for every
+//     snippet. Main hears the start and the end and does the rest, whatever the target did: unless
+//     released over Xeni itself, the text is delivered at the release point (after the prompt for
+//     an input area); then a check on the mascot. Nothing is ever removed by dragging
 //   - "+" or Edit (right-click menu: Edit, Remove): the editor in island 2: Name, Shortcut
 //     (monospace; tabs and line breaks kept, Tab types a tab), "Make input" (the selection
 //     becomes the input area, highlighted; marking again moves it), "Clear input", Save,
@@ -293,8 +291,84 @@ const editorClearInput = snippetButton('snippet-clear-input', 'Clear input');
 const editorCancel = snippetButton('snippet-cancel', 'Cancel');
 const editorSave = snippetButton('snippet-save', 'Save');
 editorRow.append(editorMakeInput, editorClearInput, snipEl('span', 'snippet-row-gap'), editorCancel, editorSave);
+// The editor's one hint / error line (under the buttons). Text wider than the line scrolls like a
+// bus destination sign (below); the text itself is in the inner span, the only thing that moves.
 const editorError = snipEl('div', 'snippet-error');
+const editorErrorText = snipEl('span', 'snippet-error-text');
+editorError.append(editorErrorText);
 snippetEditorEl.append(editorName, editorTextWrap, editorRow, editorError);
+
+// --- The hint line's marquee ------------------------------------------------------------------------------
+// Wider than its box: pause SNIPPET_MARQUEE_PAUSE_MS at the start, scroll left at
+// SNIPPET_MARQUEE_PX_PER_S until the end shows, pause, a short ease back, and again, for as long as
+// the message is shown. Fits: it doesn't move. One infinite animation of translateX, created when
+// a message is set and cancelled when it is cleared, the editor closes or the line is resized; a
+// ResizeObserver watches the line only while a message is shown. Reduced motion: no movement, the
+// line shows its ellipsis (and the full text as a tooltip).
+const SNIPPET_MARQUEE_PAUSE_MS = 1000;
+const SNIPPET_MARQUEE_PX_PER_S = 30;
+const SNIPPET_MARQUEE_RETURN_MS = 300;
+let errorMarquee = null; // the running Animation
+let errorObserver = null;
+let errorWidth = 0; // the line's width when the marquee was last worked out
+
+function stopErrorMarquee() {
+  if (errorMarquee) {
+    errorMarquee.cancel();
+    errorMarquee = null;
+  }
+  editorError.classList.remove('marquee');
+}
+
+function startErrorMarquee() {
+  stopErrorMarquee();
+  errorWidth = editorError.clientWidth;
+  if (!editorErrorText.textContent || errorWidth <= 0 || reducedMotion.matches) return;
+  editorError.classList.add('marquee'); // the text at its natural width, to measure it
+  const distance = editorErrorText.offsetWidth - errorWidth;
+  if (distance <= 1) {
+    editorError.classList.remove('marquee'); // it fits: still
+    return;
+  }
+  const travel = (distance / SNIPPET_MARQUEE_PX_PER_S) * 1000;
+  const total = SNIPPET_MARQUEE_PAUSE_MS * 2 + travel + SNIPPET_MARQUEE_RETURN_MS;
+  const endAt = (SNIPPET_MARQUEE_PAUSE_MS + travel) / total;
+  const leaveAt = (SNIPPET_MARQUEE_PAUSE_MS * 2 + travel) / total;
+  errorMarquee = editorErrorText.animate(
+    [
+      { transform: 'translateX(0)', offset: 0 },
+      { transform: 'translateX(0)', offset: SNIPPET_MARQUEE_PAUSE_MS / total }, // pause, then scroll (linear)
+      { transform: `translateX(${-distance}px)`, offset: endAt },
+      { transform: `translateX(${-distance}px)`, offset: leaveAt, easing: 'ease-in-out' }, // pause, then back
+      { transform: 'translateX(0)', offset: 1 },
+    ],
+    { duration: total, iterations: Infinity },
+  );
+}
+
+// Sets the message ('' clears it) and starts or stops its marquee; nothing runs for an empty line.
+function setEditorError(text) {
+  editorErrorText.textContent = text;
+  editorError.title = reducedMotion.matches ? text : '';
+  if (errorObserver) {
+    errorObserver.disconnect();
+    errorObserver = null;
+  }
+  if (!text) {
+    stopErrorMarquee();
+    return;
+  }
+  startErrorMarquee();
+  // The line changes width with the layout (horizontal or vertical panel): work it out again.
+  errorObserver = new ResizeObserver(() => {
+    if (editorError.clientWidth !== errorWidth) startErrorMarquee();
+  });
+  errorObserver.observe(editorError);
+}
+
+reducedMotion.addEventListener('change', () => {
+  if (editorErrorText.textContent) setEditorError(editorErrorText.textContent);
+});
 island2Content.append(snippetEditorEl);
 
 for (const field of [editorName, editorText]) {
@@ -326,7 +400,7 @@ function onEditorTextChanged() {
   const now = editorText.value;
   snippetEditor.range = snipRules.adjustRange(snippetEditor.range, snippetEditor.lastText, now);
   snippetEditor.lastText = now;
-  editorError.textContent = '';
+  setEditorError('');
   renderEditorText();
 }
 
@@ -344,12 +418,12 @@ editorMakeInput.addEventListener('click', () => {
   const start = editorText.selectionStart;
   const end = editorText.selectionEnd;
   if (!(end > start)) {
-    editorError.textContent = 'Select the part of the text that should be the input';
+    setEditorError('Select the part of the text that should be the input');
     editorText.focus({ preventScroll: true });
     return;
   }
   snippetEditor.range = { start, end };
-  editorError.textContent = '';
+  setEditorError('');
   renderEditorText();
   editorText.focus({ preventScroll: true });
 });
@@ -364,7 +438,7 @@ editorCancel.addEventListener('click', () => closeSnippetEditor());
 editorSave.addEventListener('click', () => saveSnippetEditor());
 
 editorName.addEventListener('input', () => {
-  editorError.textContent = '';
+  setEditorError('');
 });
 
 snippetEditorEl.addEventListener('keydown', (event) => {
@@ -426,7 +500,7 @@ function openSnippetEditor(id) {
   snippetEditor.lastText = editorText.value;
   snippetEditor.range = snippet ? snipRules.cleanRange(snippet.input, snippet.text) : null;
   editorText.scrollTop = 0;
-  editorError.textContent = '';
+  setEditorError('');
   editorSave.textContent = snippet ? 'Save' : 'Add';
   snippetEditorEl.hidden = false;
   renderEditorText();
@@ -441,6 +515,7 @@ function closeSnippetEditor() {
   snippetEditor.id = null;
   snippetEditor.range = null;
   snippetEditor.saving = false;
+  setEditorError(''); // no marquee for a hidden editor
   giveSnippetEditorKeyboardBack();
   snippetEditorEl.hidden = true;
   releasePanelHold(SNIPPET_EDITOR_HOLDER);
@@ -451,17 +526,17 @@ async function saveSnippetEditor() {
   const name = snipRules.cleanName(editorName.value);
   const text = editorText.value;
   if (!name) {
-    editorError.textContent = SNIPPET_FORM_ERRORS.name;
+    setEditorError(SNIPPET_FORM_ERRORS.name);
     shakeMascot();
     return;
   }
   if (!snipRules.isText(text)) {
-    editorError.textContent = SNIPPET_FORM_ERRORS.text;
+    setEditorError(SNIPPET_FORM_ERRORS.text);
     shakeMascot();
     return;
   }
   if (!snippetEditor.id && snippetsList.length >= snipRules.LIMITS.snippets) {
-    editorError.textContent = SNIPPET_FORM_ERRORS.full;
+    setEditorError(SNIPPET_FORM_ERRORS.full);
     shakeMascot();
     return;
   }
@@ -471,7 +546,7 @@ async function saveSnippetEditor() {
   if (!snippetEditor.open || snippetEditor.id !== id) return; // closed or reopened meanwhile
   snippetEditor.saving = false;
   if (!answer || answer.ok !== true) {
-    editorError.textContent = SNIPPET_FORM_ERRORS[answer && answer.reason] || "Couldn't save the snippet";
+    setEditorError(SNIPPET_FORM_ERRORS[answer && answer.reason] || "Couldn't save the snippet");
     shakeMascot();
     return;
   }
@@ -506,12 +581,10 @@ function onSnippetDragStart(event, id) {
   }
   snippetDraggingId = id;
   reportUiState(); // main keeps the window interactive while it is dragged out
+  // Never text: only the private type, for every snippet. Apps that accept a drop and then ignore
+  // it (a terminal, a chat input) can't swallow it; main places the text itself when it ends.
   const transfer = event.dataTransfer;
-  if (snippet.input) {
-    transfer.setData(SNIPPET_DRAG_TYPE, id); // no text: nothing can take the placeholder
-  } else {
-    transfer.setData('text/plain', snippet.text);
-  }
+  transfer.setData(SNIPPET_DRAG_TYPE, id);
   transfer.effectAllowed = 'copy';
   window.xeni.snippets.dragStart(id);
 }
@@ -520,8 +593,8 @@ function onSnippetDragEnd(event, id) {
   if (snippetDraggingId !== id) return;
   snippetDraggingId = null;
   reportUiState();
-  // 'none': nothing took it, so main delivers it at the release point (unless that is Xeni).
-  window.xeni.snippets.dragEnd(id, event.dataTransfer.dropEffect !== 'none');
+  // Whatever the target did: main reads the cursor and places it (or cancels over Xeni itself).
+  window.xeni.snippets.dragEnd(id);
 }
 
 window.xeni.snippets.onDone((result) => {

@@ -284,6 +284,10 @@
   font-weight: 600;
 }
 
+/* The hint / error line (snippets.js setEditorError). At rest the text is a block with an
+   ellipsis. Wider than the line, snippets.js adds .marquee: the text takes its natural width and
+   scrolls by translateX (a Web Animation on the span), clipped by the line. Reduced motion never
+   adds .marquee, so it keeps the ellipsis. */
 .snippet-error {
   flex: 0 0 auto;
   min-height: 13px;
@@ -291,8 +295,21 @@
   font-size: 10.5px;
   line-height: 13px;
   white-space: nowrap;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.snippet-error-text {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.snippet-error.marquee .snippet-error-text {
+  display: inline-block;
+  overflow: visible;
+  text-overflow: clip;
+  will-change: transform; /* only while it scrolls (the class exists only then) */
 }
 
 /* --- The notch input prompt (snippet-prompt.js): the long island turns into a text field, like the

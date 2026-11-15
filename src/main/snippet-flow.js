@@ -2,13 +2,13 @@
 // or by dragging it out (drop). Everything else (the grid, the editor, the prompt) only reports
 // to it and shows what it says.
 //
-//   idle ──dragStart(id)──► dragging ──dragEnd(id, accepted)──┐
-//     ▲                                                       │ accepted by the target (it took the
-//     │                                                       │ plain text itself): done, idle
-//     │                                                       │ released inside Xeni's window: idle
-//     │                                                       │ no input area: deliver at the point
-//     │                                                       ▼ an input area:
-//     │◄──────────────────────────────── asking { token } ◄───┘ the renderer's notch prompt
+//   idle ──dragStart(id)──► dragging ──dragEnd(id)──┐   (the drag carries no text, only the private
+//     ▲                                              │    type: whatever the target does with it,
+//     │                                              │    Xeni places the text itself)
+//     │                                              │ released inside Xeni's window: idle
+//     │                                              │ no input area: deliver at the point
+//     │                                              ▼ an input area:
+//     │◄──────────────────────── asking { token } ◄──┘ the renderer's notch prompt
 //     │                answer(token, typed | null)  (null: Esc / cancelled: idle)
 //     │                                   ▼
 //     └──────────────────────────── delivering ── done { id, purpose, ok, method, cancelled }
@@ -79,9 +79,8 @@ function createSnippetFlow(deps) {
       return true;
     },
 
-    dragEnd(id, accepted) {
+    dragEnd(id) {
       if (state.name !== 'dragging' || state.id !== id) return;
-      if (accepted) return idle();
       const { inside, point } = deps.cursor();
       if (inside) return idle(); // released over Xeni itself: nothing
       const snippet = deps.get(id);

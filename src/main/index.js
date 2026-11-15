@@ -1683,10 +1683,10 @@ ipcMain.on('xeni:snippet-drag-start', (event, id) => {
   snippetFlow.dragStart(id);
 });
 
-// accepted: the target took the drop (its dropEffect wasn't 'none').
-ipcMain.on('xeni:snippet-drag-end', (event, id, accepted) => {
-  if (!fromXeni(event) || !snippets.isId(id) || typeof accepted !== 'boolean') return;
-  snippetFlow.dragEnd(id, accepted);
+// The drag ended (wherever, whatever the target did): the flow reads the cursor and places it.
+ipcMain.on('xeni:snippet-drag-end', (event, id) => {
+  if (!fromXeni(event) || !snippets.isId(id)) return;
+  snippetFlow.dragEnd(id);
   rearmCursorAway();
 });
 
