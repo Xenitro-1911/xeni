@@ -173,8 +173,10 @@ as before. A skin that can't be shown leaves the current one in place.
 
 ## 5. The picker
 
-Settings › Appearance › Mascot style shows a grid of cards, one per loaded skin, with its preview
-and name. The chosen card is outlined in the blue accent, and a click applies it at once.
+Settings › Appearance › Mascot style is a carousel of the loaded skins. Each card shows the preview,
+the name, and the glow and accent colours. Moving through the carousel only previews; a click on
+the centre card (or Enter / Space) applies that skin at once. The applied card is outlined in the
+blue accent and has a check badge. Its controls are in `docs/settings-contract.md` section 6.
 
 ---
 

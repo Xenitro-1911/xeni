@@ -357,50 +357,326 @@
   }
 }
 
-/* --- Appearance: the mascot style cards (categories/appearance.js) ---------------------------------- */
-.settings-skins {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 10px;
+/* --- Appearance: the mascot style carousel (categories/appearance.js) --------------------------------
+   Sized from the room it has: the carousel is a size container, and the cards' width comes from
+   its width and height (cq units), so it fits the panel at any display size. Cards are placed
+   by transform only (appearance.js sets transform and opacity inline; the transition below
+   moves them, ~350 ms). Everything clips; nothing here scrolls. will-change only while a move
+   runs (.moving). Reduced motion: opacity fades only. */
+.skin-picker {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
 }
 
-.settings-skin {
+.skin-carousel {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  container-type: size;
+  border-radius: 16px;
+  outline: 0;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.skin-carousel:focus-visible {
+  box-shadow: inset 0 0 0 2px rgba(77, 163, 255, 0.75);
+}
+
+/* The cards' row: everything but the 40 px foot. */
+.skin-stage {
+  --skin-card-w: clamp(110px, min(26cqw, calc(100cqh - 170px)), 260px);
+  --skin-step: calc(var(--skin-card-w) * 0.78); /* the sides overlap the centre a little */
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 40px;
+  perspective: 1100px;
+  touch-action: none;
+}
+
+.skin-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--skin-card-w);
+  transform-origin: 50% 50%;
+  cursor: default;
+  transition:
+    transform 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skin-card.far {
+  pointer-events: none;
+}
+
+.skin-card.instant,
+.skin-carousel.instant-all .skin-card {
+  transition: none;
+}
+
+.skin-carousel.moving .skin-card,
+.skin-carousel.moving .skin-card-inner {
+  will-change: transform, opacity;
+}
+
+.skin-card-inner {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  margin: 0;
-  padding: 12px 8px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  outline: 0;
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(255, 255, 255, 0.85);
-  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
-  cursor: default;
-  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  padding: 14px 14px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  background: #1d1d1f;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  transition: transform 150ms ease-out, border-color 150ms ease-out;
 }
 
-.settings-skin:hover {
-  background: rgba(255, 255, 255, 0.08);
+.skin-card.center:hover .skin-card-inner {
+  transform: translateY(-3px);
+  border-color: rgba(255, 255, 255, 0.2);
 }
 
-.settings-skin.selected {
-  border-color: rgba(77, 163, 255, 0.85);
-  background: rgba(77, 163, 255, 0.18);
-  box-shadow: inset 0 0 0 1px rgba(77, 163, 255, 0.55);
-  color: #fff;
+.skin-card.applied .skin-card-inner {
+  border-color: rgba(77, 163, 255, 0.9);
+  box-shadow:
+    inset 0 0 0 1px rgba(77, 163, 255, 0.6),
+    0 10px 28px rgba(0, 0, 0, 0.55);
 }
 
-.settings-skin-preview {
-  width: 64px;
-  height: 64px;
+/* The apply pulse (opacity only, appearance.js). */
+.skin-card-glow {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 2px rgba(77, 163, 255, 0.9),
+    0 0 24px 4px rgba(77, 163, 255, 0.55);
+  opacity: 0;
   pointer-events: none;
 }
 
-.settings-skin-name {
+.skin-card-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 14px;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.07), transparent);
+}
+
+.skin-card-img {
+  position: absolute;
+  inset: 8%;
+  width: 84%;
+  height: 84%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+/* No preview (or it failed): a neutral circle with the skin's initial. */
+.skin-card-placeholder {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 54%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.55);
+  font: 600 calc(var(--skin-card-w) * 0.16) 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  transform: translate(-50%, -50%);
+}
+
+.skin-card-art.loaded .skin-card-placeholder {
+  opacity: 0;
+}
+
+.skin-card-name {
   max-width: 100%;
+  color: #fff;
+  font: 600 14px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.skin-card-chips {
+  display: flex;
+  gap: 6px;
+  min-height: 12px;
+}
+
+.skin-chip {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+
+/* "Use this skin" / "Applied": on the centre card only. */
+.skin-card-label {
+  padding: 3px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.75);
+  font: 600 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
+.skin-card.center .skin-card-label {
+  opacity: 1;
+}
+
+.skin-card.applied .skin-card-label {
+  background: rgba(77, 163, 255, 0.28);
+  color: #fff;
+}
+
+/* The applied skin's check badge (it springs in when applied, appearance.js). */
+.skin-card-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #4da3ff;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 150ms ease-out, transform 150ms ease-out;
+}
+
+.skin-card.applied .skin-card-badge {
+  opacity: 1;
+  transform: none;
+}
+
+.skin-card-badge svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* The arrows, beside the cards' row, centred on it. */
+.skin-arrow {
+  position: absolute;
+  top: calc((100% - 40px) / 2);
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: -18px 0 0;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  outline: 0;
+  background: rgba(30, 30, 32, 0.9);
+  color: rgba(255, 255, 255, 0.85);
+  cursor: default;
+  transition: transform 150ms ease-out, opacity 150ms ease-out, background-color 150ms ease-out;
+}
+
+.skin-arrow-prev {
+  left: 10px;
+}
+
+.skin-arrow-next {
+  right: 10px;
+}
+
+.skin-arrow:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: rgba(46, 46, 50, 0.95);
+  color: #fff;
+}
+
+.skin-arrow:disabled {
+  opacity: 0.3;
+}
+
+.skin-carousel.single .skin-arrow {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.skin-arrow svg {
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+/* Dots and "3 / 7" under the cards. */
+.skin-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.skin-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.skin-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  transition: background-color 200ms ease-out;
+}
+
+.skin-dot.current {
+  background: #4da3ff;
+}
+
+.skin-counter {
+  color: rgba(255, 255, 255, 0.5);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Read by screen readers only. */
+.skin-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skin-card {
+    transition: opacity 120ms ease-out;
+  }
+
+  .skin-card-inner,
+  .skin-arrow,
+  .skin-card-badge {
+    transition: opacity 120ms ease-out;
+  }
+
+  .skin-card.center:hover .skin-card-inner,
+  .skin-arrow:hover:not(:disabled) {
+    transform: none;
+  }
 }

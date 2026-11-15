@@ -224,6 +224,63 @@ once; call `set()` with the answer's value if the change was refused.
 | Order | Category | Contents |
 |---|---|---|
 | 10 | General | Start with Windows |
-| 20 | Appearance | Mascot style (the skin picker, `docs/skins-contract.md`) |
+| 20 | Appearance | Mascot style: the skin carousel (section 6) |
 | 30 | Features | "Nothing here yet" |
 | 90 | About | Xeni, the version, "Made by Xenitro" |
+
+---
+
+## 6. Appearance: the mascot style carousel
+
+`categories/appearance.js`, with its pure index and gesture logic in `carousel-math.js`
+(`window.XENI_CAROUSEL_MATH`) and its styles in `settings.css` (`.skin-*`).
+
+**Layout:** one large centre card shows a skin's preview, its name, a glow chip and an accent chip
+(from `skins.list()`), and a label: "Applied" or "Use this skin". The previous and next skins sit
+on either side, smaller (70 %), dimmed (50 %), turned 12° and slightly behind the centre card.
+
+- **3 or more skins** wrap around.
+- **Fewer than 3** stop at the ends, and the unavailable arrow is disabled.
+- **Under the cards:** dots, with the current one in blue, and a counter such as "3 / 7".
+- **Sizing:** everything is sized from container units on the carousel, so it fits the panel at
+  any display size.
+
+**Moving only previews** the skin; it never changes the mascot. Ways to move:
+
+| Control | |
+|---|---|
+| ‹ › buttons | One skin. |
+| Left / Right | While the carousel has the focus. Up / Down (the sidebar) and Esc (close) are the panel's, and they're untouched. |
+| Wheel or two-finger swipe | Over the carousel, on either axis. One skin per gesture (`createSwipe`), and at most one per 200 ms. The events are stopped at the carousel. |
+| Click a side card | Brings it to the centre. |
+| Drag | Mouse, pen or touch. 40 px or more moves one skin. |
+
+**Applying:** a click on the centre card, or Enter / Space while the carousel is focused, calls
+`window.xeni.skins.set(id)`. The mascot changes at once, as it does from anywhere (`skins.js`).
+
+- **Applied card:** it has the blue outline and a check badge.
+- **Opening:** the carousel starts on the applied skin, and follows a change made elsewhere
+  (`api.onChanged`, `mascot.skin`).
+- **Missing skins:** with none, it shows "No skins found".
+- **Broken preview:** a preview that doesn't load gets a placeholder with the skin's initial.
+- **Previews** are the `data:` URLs from main, shown as `<img>`, so the CSP doesn't change.
+
+**Motion:** transform and opacity only.
+
+- **Move:** 350 ms `cubic-bezier(0.22, 1, 0.36, 1)`, CSS transitions.
+- **Centre pop:** the centre card scales up 4 % as it settles.
+- **Apply:** a 400 ms glow pulse, and the badge springs in.
+- **Entrance:** the visible cards fade and slide in, 250 ms each, 40 ms apart.
+- **Hover:** a 150 ms lift.
+- **Reduced motion:** short opacity fades only.
+
+`will-change` is set only while a move runs. Nothing runs at rest: no loops, and no timers except
+the one that ends a move's `will-change`.
+
+**Accessibility:** the carousel is focusable, with a visible focus ring, and focus is always given
+with `preventScroll`. The arrows have `aria-label`s. Each card is `role="button"` with
+`aria-pressed` true for the applied skin. An `aria-live` region announces the shown skin and
+"applied".
+
+**Cleanup:** every listener is on the category's own elements, which go when it is hidden.
+`api.onHide` clears the timer, ends a drag and cancels the animations.
