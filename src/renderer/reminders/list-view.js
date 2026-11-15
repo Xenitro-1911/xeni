@@ -1,13 +1,12 @@
 // Reminders: the list in island 1 (agent A; docs/reminders-contract.md).
-//   - a "Reminders" header (with the selected day, when the calendar has one), and the
-//     reminders as round dots in the shared dot grid (dotgrid.js: the launcher's honeycomb,
+//   - a "Reminders" header, and ALL the reminders (whatever day the calendar has selected; that
+//     day's list is in island 2, day-list.js) as round dots in the shared dot grid (dotgrid.js: the launcher's honeycomb,
 //     zoom and pan): a "+" first, then overdue, pending, undated and done ones. Each dot shows
 //     the first letters of its title; colour by state (model.statusOf): blue pending, red
 //     overdue, green done, grey undated. Hovering a dot shows its title in the header
 //   - click: rem:edit { id } (the "+": { id: null }, a new one). Right-click: a small menu with
 //     Mark done (Mark undone), Snooze 10 min and Delete
-//   - rem:day-selected filters the dots to that day (null: all); rem:edit marks the dot being
-//     edited
+//   - rem:edit marks the dot being edited
 // Data: list() on start, on onChanged, on onDue (an overdue colour) and when the view opens.
 // Loaded after dotgrid.js and launcher.js (createDotGrid, svgIcon), projects.js (PLUS_ICON) and app.js (shakeMascot).
 //
@@ -15,7 +14,7 @@
 
 window.XeniReminders.modules.listView = {
   init(ctx) {
-    const { bus, dates, api } = ctx;
+    const { bus, api } = ctx;
     const model = window.XeniReminders.model;
     const SNOOZE_MINUTES = 10;
 
@@ -46,7 +45,6 @@ window.XeniReminders.modules.listView = {
     addDot.addEventListener('mouseleave', restoreHead);
 
     let items = []; // the last list()
-    let dayFilter = null; // "YYYY-MM-DD" | null
     let editingId = null;
     let menuFor = null; // the reminder whose menu is open
     let refreshToken = 0;
@@ -54,18 +52,12 @@ window.XeniReminders.modules.listView = {
 
     // --- The header ----------------------------------------------------------------------------
 
-    function headText() {
-      if (!dayFilter) return 'Reminders';
-      const day = dates.parseKey(dayFilter);
-      return `Reminders · ${day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
-    }
-
     function showHeadText(text) {
       head.textContent = text;
     }
 
     function restoreHead() {
-      head.textContent = headText();
+      head.textContent = 'Reminders';
     }
 
     // --- Dots -----------------------------------------------------------------------------------
@@ -113,7 +105,6 @@ window.XeniReminders.modules.listView = {
     function render() {
       const now = Date.now();
       const shown = items
-        .filter((r) => !dayFilter || model.dayKeyOf(r) === dayFilter)
         .map((r, index) => ({ r, index, status: model.statusOf(r, now) }))
         .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.index - b.index)
         .map(({ r }) => dotFor(r));
@@ -186,10 +177,6 @@ window.XeniReminders.modules.listView = {
 
     // --- Events ---------------------------------------------------------------------------------
 
-    bus.on('rem:day-selected', ({ date }) => {
-      dayFilter = date;
-      render();
-    });
     bus.on('rem:edit', ({ id }) => {
       editingId = id;
       for (const [dotId, dot] of dots) dot.classList.toggle('editing', dotId === id);

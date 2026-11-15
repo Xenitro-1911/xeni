@@ -1,9 +1,8 @@
 // Reminders in the collapsed notch (agent C; docs/reminders-contract.md).
 //   - circle slide (circle.js 'reminders', last in the circle's wheel cycle): shown while any
-//     reminder is unfinished. The unfinished count, over a ring that fills white to blue by
-//     today's progress: done today / (done today + unfinished due today or overdue); with
-//     nothing due today a faint thin ring. The ring is inside the item's own slide, so it is
-//     clipped to the circle, slides with it and never paints over another item or the dots
+//     reminder is unfinished: their count inside a full, solid light-blue glowing ring. The ring
+//     is inside the item's own slide, so it is clipped to the circle, slides with it and never
+//     paints over another item or the dots
 //   - long island "next" slide (system.js setLongIslandNext; after media and the system line):
 //     "Title · 15:30" for the soonest unfinished reminder due within NEXT_WINDOW_MS (another
 //     day's: "Title · Tue 09:00"); none, no slide. A click opens the panel, the reminders view
@@ -51,55 +50,32 @@ window.XeniReminders.modules.notch = {
 
     // --- The circle slide ------------------------------------------------------------------------
 
-    // Two SVG rings over each other (reminders-notch.css): the faint track, and the arc (one solid
-    // light-blue stroke from 12 o'clock, clockwise, its length set by stroke-dashoffset; its glow
-    // is a drop-shadow on its own SVG, so the track never glows). Then the count.
+    // One full SVG ring (reminders-notch.css: solid #6fd3ff, 3 px, a blue glow) around the count of
+    // unfinished reminders. No arc, no progress: shown at all, it is the whole circle.
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const RING_BOX = 22; // viewBox units = design px (the SVG is 22 px, centred in the 32 px circle)
     const RING_R = 9.5; // with the 3 px stroke the ring's outer edge is 11 px from the centre
-    const RING_LENGTH = 2 * Math.PI * RING_R;
-
-    function ringSvg(className) {
-      const svg = document.createElementNS(SVG_NS, 'svg');
-      svg.setAttribute('class', className);
-      svg.setAttribute('viewBox', `0 0 ${RING_BOX} ${RING_BOX}`);
-      svg.setAttribute('aria-hidden', 'true');
-      const circle = document.createElementNS(SVG_NS, 'circle');
-      circle.setAttribute('cx', String(RING_BOX / 2));
-      circle.setAttribute('cy', String(RING_BOX / 2));
-      circle.setAttribute('r', String(RING_R));
-      circle.setAttribute('fill', 'none');
-      svg.append(circle);
-      return { svg, circle };
-    }
 
     const circleItem = el('div', 'rem-notch-circle');
-    const circleTrack = ringSvg('rem-notch-track');
-    const circleArc = ringSvg('rem-notch-arc');
-    circleArc.circle.setAttribute('transform', `rotate(-90 ${RING_BOX / 2} ${RING_BOX / 2})`);
-    circleArc.circle.setAttribute('stroke-dasharray', RING_LENGTH.toFixed(2));
-    circleArc.circle.style.strokeDashoffset = RING_LENGTH.toFixed(2); // empty until the first value
+    const ring = document.createElementNS(SVG_NS, 'svg');
+    ring.setAttribute('class', 'rem-notch-ring');
+    ring.setAttribute('viewBox', `0 0 ${RING_BOX} ${RING_BOX}`);
+    ring.setAttribute('aria-hidden', 'true');
+    const ringCircle = document.createElementNS(SVG_NS, 'circle');
+    ringCircle.setAttribute('cx', String(RING_BOX / 2));
+    ringCircle.setAttribute('cy', String(RING_BOX / 2));
+    ringCircle.setAttribute('r', String(RING_R));
+    ringCircle.setAttribute('fill', 'none');
+    ring.append(ringCircle);
     const circleCount = el('span', 'rem-notch-count');
-    circleItem.append(circleTrack.svg, circleArc.svg, circleCount);
+    circleItem.append(ring, circleCount);
 
-    function renderCircle(list, now) {
+    function renderCircle(list) {
       const unfinished = list.filter((r) => !r.done);
       if (!unfinished.length) {
         setCircleItem('reminders', null);
         return;
       }
-      const today = dates.toKey(now);
-      const tomorrow = dates.addDays(dates.parseKey(today), 1).getTime();
-      const doneToday = list.filter((r) => r.done && r.doneAt && dates.toKey(r.doneAt) === today).length;
-      const dueToday = unfinished.filter((r) => {
-        const moment = model.momentOf(r);
-        return moment && Date.parse(moment) < tomorrow;
-      }).length;
-      const total = doneToday + dueToday;
-      circleItem.classList.toggle('idle', total === 0);
-      // The arc's length; the change animates (stroke-dashoffset transition, 300 ms).
-      const progress = total ? doneToday / total : 0;
-      circleArc.circle.style.strokeDashoffset = (RING_LENGTH * (1 - progress)).toFixed(2);
       circleCount.textContent = unfinished.length > MAX_COUNT_SHOWN ? `${MAX_COUNT_SHOWN}+` : String(unfinished.length);
       circleCount.classList.toggle('wide', circleCount.textContent.length > 2); // "99+"
       circleItem.setAttribute('aria-label', `${unfinished.length} unfinished reminders`);
@@ -179,7 +155,7 @@ window.XeniReminders.modules.notch = {
       if (token !== refreshToken || !Array.isArray(list)) return;
       const clean = list.filter(model.isReminder);
       const now = Date.now();
-      renderCircle(clean, now);
+      renderCircle(clean);
       renderNext(clean, now);
     }
 

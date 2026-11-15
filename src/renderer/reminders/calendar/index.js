@@ -14,8 +14,9 @@
 //   - folded: while the editor is open (data-rem-editor="open" on .rem-panel) the strip gives
 //     way to a thin header with one date (the edited reminder's day, else the selected day,
 //     else today) and the wheel does nothing there; the month view and pick mode work as above
-// Markers come from list() (local "YYYY-MM-DD" keys of dueAt), on start, onChanged, onDue and
-// when the view opens. The switch between the two views is a ~150 ms fade (styles in
+// Markers: list() is read on start, onChanged, onDue and when the view opens; each render works
+// out the dots for the days it shows only (dates.occurrencesInRange: a repeating reminder on every
+// day it occurs from its stored dueAt on, never before; model.occurrenceStatus). The switch between the two views is a ~150 ms fade (styles in
 // calendar.css); nothing animates otherwise.
 // Loaded after app.js (createSwipe).
 
@@ -108,7 +109,24 @@ window.XeniReminders.modules.calendar = {
       return cell;
     }
 
+    // The dots for the days shown: every occurrence there (a repeating series on each of its
+    // days from its stored dueAt on, dates.occurrencesInRange), up to three states a day.
+    function markersFor(firstDay, dayCount) {
+      const startKey = dates.toKey(firstDay);
+      const endKey = dates.toKey(dates.addDays(firstDay, dayCount - 1));
+      const now = Date.now();
+      const found = new Map();
+      for (const r of items) {
+        for (const occurrence of dates.occurrencesInRange(r, startKey, endKey)) {
+          if (!found.has(occurrence.key)) found.set(occurrence.key, new Set());
+          found.get(occurrence.key).add(model.occurrenceStatus(r, occurrence.at, now));
+        }
+      }
+      return found;
+    }
+
     function renderWeek() {
+      markers = markersFor(weekStart, 7);
       weekDays.replaceChildren(...WEEKDAY_LETTERS.map((letter, index) => dayCell(dates.addDays(weekStart, index), { letter })));
     }
 
@@ -116,6 +134,7 @@ window.XeniReminders.modules.calendar = {
       const first = monthCursor;
       monthTitle.textContent = pick ? `Pick a date · ${first.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}` : first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
       const start = dates.startOfWeek(first);
+      markers = markersFor(start, 42);
       const cells = [];
       for (let index = 0; index < 42; index++) {
         const day = dates.addDays(start, index);
@@ -149,17 +168,8 @@ window.XeniReminders.modules.calendar = {
       const token = ++refreshToken;
       const list = await api.list().catch(() => null);
       if (token !== refreshToken || !Array.isArray(list)) return;
-      const now = Date.now();
-      const next = new Map();
       items = list.filter(model.isReminder);
-      for (const r of items) {
-        const key = model.dayKeyOf(r);
-        if (!key) continue;
-        if (!next.has(key)) next.set(key, new Set());
-        next.get(key).add(model.statusOf(r, now));
-      }
-      markers = next;
-      render();
+      render(); // the dots are worked out for the days shown (markersFor)
     }
 
     // --- Views ------------------------------------------------------------------------------------------

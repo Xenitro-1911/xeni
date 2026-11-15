@@ -16,7 +16,7 @@ Xeni's renderer uses classic scripts (`<script defer>`) and page globals, not ES
 | Owner | Files | Notes |
 |---|---|---|
 | Foundation | `src/main/reminders.js`, the Reminders sections of `src/main/index.js` and `src/preload/index.js`, `src/shared/reminders-dates.js`, `src/renderer/reminders/bus.js`, `src/renderer/reminders/model.js`, `src/renderer/reminders/feature.js`, `src/renderer/reminders/reminders.css`, `FEATURE_COLORS.reminders` in `launcher.js`, this file | Don't edit these. Ask for changes. |
-| **A** | `src/renderer/reminders/list-view.js`, `src/renderer/reminders/editor-view.js`, `src/renderer/reminders/parse.js`, `src/renderer/reminders/list.css`, `tests/reminders-parse.test.js` | |
+| **A** | `src/renderer/reminders/list-view.js`, `src/renderer/reminders/editor-view.js`, `src/renderer/reminders/day-list.js`, `src/renderer/reminders/parse.js`, `src/renderer/reminders/time-mask.js`, `src/renderer/reminders/list.css`, `tests/reminders-parse.test.js`, `tests/reminders-time-dates.test.js` | |
 | **B** | Everything under `src/renderer/reminders/calendar/` (`index.js`, `calendar.css`, any new files) | |
 | **C** | `src/renderer/notch/reminders-notch.js`, `src/renderer/notch/reminders-notch.css`, any new files under `src/renderer/notch/`, plus the edits needed in the existing circle code (`circle.js`) and long-island cycling code (`system.js`'s long island) | Keep edits to the existing files minimal, and don't change other features' behaviour. Section 9 lists the hooks those edits added. |
 
@@ -169,7 +169,7 @@ others still run. An unknown event name or a bad payload throws a `TypeError` at
 
 | Event | Payload | Emitted by | Handled by |
 |---|---|---|---|
-| `rem:day-selected` | `{ date: "YYYY-MM-DD" \| null }` (`null`: no day selected) | B, when a day is picked or cleared | A: filters or scrolls the list. Others may listen. |
+| `rem:day-selected` | `{ date: "YYYY-MM-DD" \| null }` (`null`: no day selected) | B, when a day is picked or cleared | A: shows that day's rows in the editor slot (the day list) and presets the date of a new reminder. The I1 list ignores it and always shows every reminder. Others may listen. |
 | `rem:edit` | `{ id: string \| null }` (`null`: a new reminder) | A (list rows, "new"), `feature.js` (`openFromNotch`), anyone | A's editor opens it. B may highlight its day. |
 | `rem:pick-date` | `{ initial: "YYYY-MM-DD", resolve(dateOrNull) }` | A's editor (use `bus.pickDate(initial)`) | B: shows a picker and calls `resolve` once. Only the first call counts. |
 
@@ -200,7 +200,7 @@ panel and in the vertical left/right docks.
 | `.rem-editor-slot` (below) | A | Takes the rest (`flex: 1`). |
 
 Both slots are `position: relative`, are size containers (named `rem-calendar` and
-`rem-editor`), and clip their overflow. **Nothing in the reminders view scrolls**, the editor slot
+`rem-editor`), and clip their overflow. **Only the day list scrolls** (below); nothing else in the reminders view does, the editor slot
 included. Every `focus()` call passes `preventScroll`. Use `@container rem-editor (max-width:
 ...)` and similar to adapt to the real space, not fixed panel pixels.
 
@@ -282,6 +282,7 @@ The same file is used by main (`require`) and the page (`window.XENI_REM_DATES`,
 | `startOfWeek(dateLike)` | Returns the **Monday**, 00:00 local. |
 | `isSameDay(a, b)` | Each argument may be a `Date`, a timestamp, an ISO string or a date key. |
 | `nextOccurrence(dueAt, repeat, after?)` | Returns the ISO string of the first occurrence strictly after `after` (default: one step after `dueAt`). Returns `null` for `"none"`. |
+| `occurrencesInRange(reminder, startKey, endKey)` | The occurrences of `{ dueAt, repeat }` on the local days `startKey` to `endKey`, both included, as `[{ key, at }]` in order. Undated: none. Not repeating: its `dueAt` if it falls in the range. Repeating: `dueAt` itself, then every step after it, never before it. Daily is every day, weekly the same weekday, monthly the same day of the month (the last day of a shorter month), each at `dueAt`'s local time. A done repeating reminder has already moved to its next date, so it starts from there. Only the range is computed. The calendar's dots and the day list both use it. |
 | `REPEATS` | `["none", "daily", "weekly", "monthly"]` |
 
 ---
@@ -298,6 +299,7 @@ Use these so the list, the calendar and the notch agree on a reminder's state. A
 | `statusOf(r, now?)` | `"done"`, `"overdue"` (moment passed), `"pending"` (moment ahead) or `"undated"`. |
 | `dayKeyOf(r)` | The local `"YYYY-MM-DD"` of `dueAt`, or `null`. This is the day the calendar and the list's day filter use. |
 | `isReminder(r)` | Whether `r` has the shape `list()` promises. Filter `list()` results through it. |
+| `occurrenceStatus(r, at, now?)` | The state of one occurrence. The stored one (`at === dueAt`) has the reminder's own state. A later occurrence of an undone repeating series is `"overdue"` once its moment has passed, otherwise `"pending"`. |
 
 ### Quick-add parser: `parse.js` (A)
 
@@ -307,13 +309,53 @@ loads with the same dual pattern as `reminders-dates.js`. The file's header list
 understands and its rules (past times roll forward, a day without a time is 09:00, a past date
 without a year rolls to next year). Run its tests with `node tests/reminders-parse.test.js`.
 
+### Time field mask: `time-mask.js` (A)
+
+`window.XENI_REM_TIME` in the page, `require(...)` in Node, same dual pattern. The When step's
+time field is digits only and 24-hour, with `inputmode="numeric"` and `maxlength` 5.
+
+- **Colon:** it comes by itself after two hour digits. A typed ":" also works.
+- **Padding:** a first hour digit of 3–9 is padded at once ("5" becomes "05:"), and so is a
+  first minute digit of 6–9.
+- **Clamping:** hours stop at 23, minutes at 59.
+- **Backspace** right after the colon removes the colon and the hour digit before it.
+- **Paste:** "0211", "211", "2:11" and "02:11" all give 02:11.
+- **Completion:** on blur or Enter, "14" becomes 14:00.
+- **Draft:** it only ever holds a complete time.
+
+| Function | |
+|---|---|
+| `mask(text, caret, deleting)` | The masked value and the new caret position while typing. |
+| `complete(value)` | Completes a partial time on blur or Enter. |
+| `paste(text)` | A pasted time as `hh:mm`, or `null`. |
+| `toClock(value)` | `{ hour, minute }` from `hh:mm`, or `null`. |
+
+Tests: `node tests/reminders-time-dates.test.js`, which also covers `occurrencesInRange`.
+
+### Day list: `day-list.js` (A)
+
+`editor-view.js` creates it with `window.XeniReminders.createDayList(ctx)`. It shows in the
+editor slot whenever no reminder is being edited and the calendar has a day selected. With no
+day selected the slot keeps its one-line hint.
+
+- **Rows:** one 28 px row per occurrence that day (from `occurrencesInRange`), sorted by time. Each
+  has a status dot (blue, red or green, from `occurrenceStatus`), the time as `hh:mm`, the title
+  (with an ellipsis), and a repeat icon for a repeating one.
+- **Click:** emits `rem:edit { id }`. For a later occurrence of a series this opens the whole
+  series. There is no Done on a row.
+- **Empty day:** shows "Nothing on Mon 16 Nov".
+- **Scrolling:** this list is the only scroll area in the reminders view. It scrolls vertically,
+  snaps to rows, has a thin dark scrollbar and stops at its ends. A mouse wheel notch moves one
+  row, and a trackpad scrolls natively. The wheel never leaves the editor slot.
+- **Undated reminders** have no day, so they never appear here (grey is only used in the I1 list).
+
 ---
 
 ## 9. Notch hooks (C's edits to existing files)
 
 | Hook | Where | |
 |---|---|---|
-| Circle slide id `'reminders'` | `circle.js` `CIRCLE_ORDER` (last) | Shown with `setCircleItem('reminders', el, 0)`. A `startedAt` of 0 means an update never pushes a timer or the shelf count aside. |
+| Circle slide id `'reminders'` | `circle.js` `CIRCLE_ORDER` (last) | Shown with `setCircleItem('reminders', el, 0)` while any reminder is unfinished. A `startedAt` of 0 means an update never pushes a timer or the shelf count aside. It shows the unfinished count inside a full, solid `#6fd3ff` 3 px ring with a 5 px, 80 % glow of the same blue. There is no progress arc and no track. The ring and glow fit inside the 32 px circle. |
 | `setLongIslandNext(el \| null)` | `system.js` | The long island's third slide, after media and the system line, in the same wheel cycle and position dots. `null` removes it; if it was shown, the system line slides back. While it is shown, the slot has `show-system` (so media's gestures and wave stay off) and `show-next`. |
 | `cycle-on` class | `system.js`, on the slot and the pill | Two or more slides exist. `reminders-notch.css` gives the slot the wheel and lifts the pill, as `media-on` does. |
 | `xeni:island-free` (DOM event on `document`) | `zip.js` | Fired when a zip flow ends or is reset. Alerts held back for the zip prompt wait 450 ms after it, then show. |

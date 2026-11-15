@@ -4,16 +4,13 @@
    animation per alert. */
 
 /* --- Circle slide -------------------------------------------------------------------------------
-   The count inside a ring that fills by today's progress: two SVG rings over each other
-   (reminders-notch.js), 22 px, centred in the 32 px circle.
-     track  a faint dim ring all the way round, no glow
-     arc    one solid light blue stroke (#6fd3ff, 3 px) from 12 o'clock, clockwise; its length is
-            stroke-dashoffset, and only that animates (300 ms) when the value changes
-     glow   a drop-shadow on the arc's own SVG: the same blue, 5 px blur, 80%
-   Fit: the ring's outer edge is 11 px from the centre (r 9.5 + half the stroke) and the glow's
-   5 px end at 16 px, the circle's edge, so nothing clips and the circle keeps its size. It all
-   lives in the item's own slide (circle.js), never over another item or the dots. Nothing moves
-   at rest. .idle (nothing due today): the thin faint track only, no arc, no glow. */
+   The count of unfinished reminders inside one full ring (reminders-notch.js), 22 px, centred in
+   the 32 px circle: a solid light blue stroke, written out here (#6fd3ff; no token, no
+   currentColor, no dash pattern, nothing animating), with a glow of the same blue (a 5 px, 80 %
+   drop-shadow on the SVG). Fit: the ring's outer edge is 11 px from the centre (r 9.5 + half
+   the 3 px stroke) and the glow ends at 16 px, the circle's edge, so nothing clips and the
+   circle keeps its size. It lives in the item's own slide (circle.js), never over another item
+   or the dots; only rem-notch-* rules touch it. */
 .rem-notch-circle {
   position: absolute;
   inset: 0;
@@ -22,8 +19,7 @@
   justify-content: center;
 }
 
-.rem-notch-track,
-.rem-notch-arc {
+.rem-notch-ring {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -31,32 +27,16 @@
   height: 22px;
   margin: -11px 0 0 -11px;
   overflow: visible;
+  opacity: 1;
+  filter: drop-shadow(0 0 5px rgba(111, 211, 255, 0.8));
   pointer-events: none;
 }
 
-.rem-notch-track circle {
-  stroke: rgba(255, 255, 255, 0.13);
-  stroke-width: 3px;
-}
-
-.rem-notch-arc {
-  filter: drop-shadow(0 0 5px rgba(111, 211, 255, 0.8));
-}
-
-.rem-notch-arc circle {
+.rem-notch-ring circle {
+  fill: none;
   stroke: #6fd3ff;
   stroke-width: 3px;
-  stroke-linecap: butt;
-  transition: stroke-dashoffset 300ms ease-out;
-}
-
-.rem-notch-circle.idle .rem-notch-track circle {
-  stroke: rgba(255, 255, 255, 0.16);
-  stroke-width: 1px;
-}
-
-.rem-notch-circle.idle .rem-notch-arc {
-  display: none;
+  stroke-opacity: 1;
 }
 
 .rem-notch-count {
@@ -70,12 +50,6 @@
 /* "99+" inside the ring. */
 .rem-notch-count.wide {
   font-size: 8px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rem-notch-arc circle {
-    transition: none;
-  }
 }
 
 /* --- The long island: cycling and the next-reminder slide --------------------------------------

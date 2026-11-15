@@ -5,6 +5,8 @@
 //   window.XeniReminders.model.statusOf(r, now?)  'done' | 'overdue' | 'pending' | 'undated'
 //   window.XeniReminders.model.dayKeyOf(r)        the local "YYYY-MM-DD" of dueAt, or null
 //   window.XeniReminders.model.isReminder(r)      the shape list() promises (defensive)
+//   window.XeniReminders.model.occurrenceStatus(r, at, now?)  the state of one occurrence
+//                                                 (dates.occurrencesInRange) of r
 // Loaded right after bus.js.
 
 (function () {
@@ -42,5 +44,14 @@
     return r.dueAt ? dates.toKey(r.dueAt) : null;
   }
 
-  root.model = Object.freeze({ isReminder, momentOf, statusOf, dayKeyOf });
+  // The state of one occurrence (dates.occurrencesInRange: { key, at }). The stored one (at ===
+  // dueAt) is the reminder's own state; a later one of a repeating series is overdue once its
+  // moment has passed while the series is still undone, else pending.
+  function occurrenceStatus(r, at, now = Date.now()) {
+    if (at === r.dueAt) return statusOf(r, now);
+    if (r.done) return 'done';
+    return Date.parse(at) <= now ? 'overdue' : 'pending';
+  }
+
+  root.model = Object.freeze({ isReminder, momentOf, statusOf, dayKeyOf, occurrenceStatus });
 })();

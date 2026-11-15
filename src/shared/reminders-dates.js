@@ -120,5 +120,38 @@
     return null;
   }
 
-  return Object.freeze({ REPEATS, toKey, parseKey, isKey, addDays, addMonths, startOfWeek, isSameDay, nextOccurrence });
+  // The occurrences of a reminder ({ dueAt, repeat }) on the local days from startKey to endKey,
+  // both included: [{ key: "YYYY-MM-DD", at: ISO }] in order. Undated: none. Not repeating: its
+  // dueAt, if it falls on those days. Repeating: dueAt itself, then every step after it, never
+  // before it (a series starts at its stored dueAt): daily every day, weekly the same weekday,
+  // monthly the same day of the month (the last day of a shorter month), each at dueAt's local
+  // wall-clock time. Only the range is computed (a direct jump close to its start first).
+  const MAX_RANGE_STEPS = 400; // a 42-day month view needs at most 44 daily steps
+
+  function occurrencesInRange(reminder, startKey, endKey) {
+    const first = parseKey(startKey);
+    const last = parseKey(endKey);
+    if (!reminder || typeof reminder !== 'object' || !first || !last || last.getTime() < first.getTime()) return [];
+    const base = typeof reminder.dueAt === 'string' ? toDate(reminder.dueAt) : null;
+    if (!base) return [];
+    const from = first.getTime();
+    const end = addDays(last, 1).getTime(); // the start of the day after the range
+    const out = [];
+    const take = (date) => out.push({ key: toKey(date), at: date.toISOString() });
+    const repeat = REPEATS.includes(reminder.repeat) ? reminder.repeat : 'none';
+    if (repeat === 'none') {
+      if (base.getTime() >= from && base.getTime() < end) take(base);
+      return out;
+    }
+    const period = repeat === 'daily' ? DAY_MS : repeat === 'weekly' ? 7 * DAY_MS : 31 * DAY_MS;
+    let k = Math.max(0, Math.floor((from - base.getTime()) / period) - 1);
+    for (let steps = 0; steps < MAX_RANGE_STEPS; steps++, k++) {
+      const date = stepOf(base, repeat, k);
+      if (!date || date.getTime() >= end) break;
+      if (date.getTime() >= from) take(date);
+    }
+    return out;
+  }
+
+  return Object.freeze({ REPEATS, toKey, parseKey, isKey, addDays, addMonths, startOfWeek, isSameDay, nextOccurrence, occurrencesInRange });
 });

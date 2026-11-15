@@ -8,6 +8,8 @@
 //   3 Repeat  once, daily, weekly, monthly (a repeat needs a date)
 //   4 Finish  a summary and Save; for an existing reminder also Mark done and Delete (a second
 //             press within DELETE_CONFIRM_MS)
+// Closed, the slot shows the calendar's selected day as rows (day-list.js), or with no day
+// selected one line, "Select a reminder or tap +".
 // Below the steps, always, a nav row: Back, the position dots (the notch slides' dots), Next
 // (Save on the last step) and × (cancel). All steps share one draft, so going back loses
 // nothing. The steps slide sideways (styles: list.css); the ones not shown are inert.
@@ -36,6 +38,7 @@ window.XeniReminders.modules.editorView = {
     const { bus, dates, api } = ctx;
     const model = window.XeniReminders.model;
     const { parse } = window.XENI_REM_PARSE;
+    const timeMask = window.XENI_REM_TIME;
     const panel = ctx.slots.panel;
     const FOCUS_HINT_MS = 300;
     const DELETE_CONFIRM_MS = 3000;
@@ -93,7 +96,8 @@ window.XeniReminders.modules.editorView = {
     const whenStep = el('div', 'rem-step rem-step-when');
     const whenRow = el('div', 'rem-row');
     const dateChip = button('rem-chip rem-date', 'Date', 'Pick a date');
-    const timeField = input('rem-time', 'hh:mm', 8);
+    const timeField = input('rem-time', 'hh:mm', 5);
+    timeField.inputMode = 'numeric';
     const noDateChip = button('rem-chip rem-nodate', 'No date');
     whenRow.append(dateChip, timeField, noDateChip);
     const relRow = el('div', 'rem-row');
@@ -145,7 +149,9 @@ window.XeniReminders.modules.editorView = {
     nav.append(backButton, navMid, nextButton, closeButton);
 
     editor.append(viewport, nav);
-    ctx.root.append(empty, editor);
+    // The selected day's list (day-list.js): shown in the slot while no reminder is edited.
+    const dayList = window.XeniReminders.createDayList(ctx);
+    ctx.root.append(empty, dayList.el, editor);
 
     // --- State -------------------------------------------------------------------------------------
 
@@ -165,22 +171,6 @@ window.XeniReminders.modules.editorView = {
 
     const two = (n) => String(n).padStart(2, '0');
     const clockText = (time) => (time ? `${two(time.hour)}:${two(time.minute)}` : '');
-
-    // "17:00", "9", "9:30", "5pm", "5.30 pm" -> { hour, minute }, or null.
-    function parseClock(text) {
-      const match = /^\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*$/i.exec(text);
-      if (!match) return null;
-      let hour = Number(match[1]);
-      const minute = match[2] ? Number(match[2]) : 0;
-      if (minute > 59) return null;
-      if (match[3]) {
-        if (hour < 1 || hour > 12) return null;
-        hour = (hour % 12) + (match[3][0].toLowerCase() === 'p' ? 12 : 0);
-      } else if (hour > 23) {
-        return null;
-      }
-      return { hour, minute };
-    }
 
     function newDraft() {
       return { date: presetDay, time: null, rel: null, repeat: 'none', whenManual: false, repeatManual: false, titleTouched: false };
@@ -316,7 +306,10 @@ window.XeniReminders.modules.editorView = {
 
     function render() {
       const open = editing !== null;
-      empty.hidden = open;
+      // Closed: the selected day's reminders, or with no day selected the one-line hint.
+      const showDay = !open && presetDay !== null;
+      empty.hidden = open || showDay;
+      dayList.setVisible(showDay);
       editor.hidden = !open;
       if (open) panel.dataset.remEditor = 'open';
       else delete panel.dataset.remEditor;
@@ -536,13 +529,62 @@ window.XeniReminders.modules.editorView = {
       renderSteps();
     }
 
-    timeField.addEventListener('input', () => {
+    // The time field: digits only, 24 h, the colon by itself (time-mask.js). The draft takes the
+    // time once it is complete ("hh:mm"), or when the field is emptied; a partial one ("14") is
+    // completed ("14:00") when the field is left (blur: also on Enter or a step change).
+    function takeTime(value) {
+      if (value === '') {
+        if (draft.time) setWhen({ time: null, rel: null });
+        return;
+      }
+      const clock = timeMask.toClock(value);
+      if (clock) setWhen({ time: clock, rel: null });
+    }
+
+    timeField.addEventListener('input', (event) => {
       if (!editing) return;
-      const text = timeField.value.trim();
-      const time = text ? parseClock(text) : null;
-      timeField.classList.toggle('invalid', Boolean(text) && !time);
-      if (text && !time) return;
-      setWhen({ time, rel: null });
+      const deleting = typeof event.inputType === 'string' && event.inputType.startsWith('delete');
+      const { value, caret } = timeMask.mask(timeField.value, timeField.selectionStart, deleting);
+      if (value !== timeField.value) {
+        timeField.value = value;
+        timeField.setSelectionRange(caret, caret);
+      }
+      takeTime(value);
+    });
+
+    // Backspace right after the colon takes the colon and the hour digit before it together (the
+    // mask would put a lone colon straight back).
+    timeField.addEventListener('keydown', (event) => {
+      if (event.key !== 'Backspace' || !editing) return;
+      const at = timeField.selectionStart;
+      if (at !== timeField.selectionEnd || at < 2 || timeField.value[at - 1] !== ':') return;
+      event.preventDefault();
+      const raw = timeField.value.slice(0, at - 2) + timeField.value.slice(at);
+      const { value, caret } = timeMask.mask(raw, at - 2, true);
+      timeField.value = value;
+      timeField.setSelectionRange(caret, caret);
+      takeTime(value);
+    });
+
+    timeField.addEventListener('paste', (event) => {
+      if (!editing) return;
+      event.preventDefault();
+      const pasted = timeMask.paste(event.clipboardData ? event.clipboardData.getData('text') : '');
+      if (!pasted) return;
+      timeField.value = pasted;
+      timeField.setSelectionRange(pasted.length, pasted.length);
+      takeTime(pasted);
+    });
+
+    timeField.addEventListener('blur', () => {
+      if (!editing) return;
+      const completed = timeMask.complete(timeField.value);
+      if (completed === null) {
+        timeField.value = clockText(draft.time); // back to the last good time
+        return;
+      }
+      timeField.value = completed;
+      takeTime(completed);
     });
 
     customField.addEventListener('input', () => {
@@ -611,10 +653,12 @@ window.XeniReminders.modules.editorView = {
     });
     bus.on('rem:day-selected', ({ date }) => {
       presetDay = date;
+      dayList.setDay(date);
       if (editing && editing.id === null && !draft.whenManual) {
         syncFromQuickAdd();
         renderSteps();
       }
+      if (!editing) render(); // the day list or the hint
     });
     ctx.onViewChange((isOpen) => {
       if (!isOpen && editing) close();

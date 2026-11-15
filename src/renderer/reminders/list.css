@@ -396,3 +396,118 @@
     transition: none;
   }
 }
+
+/* --- The day list (day-list.js): the selected day's reminders, in the editor slot ----------------
+   Rows of 28 px: about three fit in the horizontal panel's slot (201 x 86) and five in the
+   vertical docks' (132 x 155). This list is the only scroll area in the reminders view: vertical,
+   snapping to rows, a thin dark scrollbar, stopping at its ends. */
+.rem-daylist {
+  position: absolute;
+  inset: 0;
+}
+
+.rem-daylist[hidden],
+.rem-daylist-rows[hidden],
+.rem-daylist-empty[hidden] {
+  display: none;
+}
+
+.rem-daylist-rows {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.rem-dayrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px 0 6px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 7px;
+  outline: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  text-align: left;
+  cursor: default;
+  scroll-snap-align: start;
+  transition: background-color 120ms ease-out;
+}
+
+.rem-dayrow:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.rem-dayrow-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rem-undated);
+}
+
+.rem-dayrow[data-status="pending"] .rem-dayrow-dot {
+  background: var(--rem-pending);
+}
+
+.rem-dayrow[data-status="overdue"] .rem-dayrow-dot {
+  background: var(--rem-overdue);
+}
+
+.rem-dayrow[data-status="done"] .rem-dayrow-dot {
+  background: var(--rem-done);
+}
+
+.rem-dayrow[data-status="done"] .rem-dayrow-title {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.rem-dayrow-time {
+  flex: 0 0 auto;
+  color: rgba(169, 199, 208, 0.95);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rem-dayrow-title {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rem-dayrow-repeat {
+  flex: 0 0 auto;
+  display: flex;
+  width: 11px;
+  height: 11px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.rem-dayrow-repeat svg {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.rem-daylist-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 10.5px;
+  text-align: center;
+}
