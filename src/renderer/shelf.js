@@ -46,6 +46,63 @@ let shelfPreviewTimer = null;
 // preview into island 2's content container.
 const shelfGrid = createDotGrid('shelf-grid');
 
+// The layer: the grid, and a small "Clear" button in the top-right corner (the back button is at
+// the top-left), shown only while the shelf holds something. The first press arms it ("Clear
+// all?", SHELF_CLEAR_CONFIRM_MS); a second press within that time clears the shelf, otherwise it
+// reverts. Esc, leaving the layer or the shelf becoming empty cancels the confirm. Nothing runs
+// while the layer is closed or the button is not armed (the timer and the Esc listener exist only
+// while armed).
+const SHELF_CLEAR_CONFIRM_MS = 3000;
+const shelfContent = document.createElement('div');
+shelfContent.className = 'shelf-content';
+const shelfClearButton = document.createElement('button');
+shelfClearButton.type = 'button';
+shelfClearButton.className = 'shelf-clear';
+shelfClearButton.tabIndex = -1; // never takes the keyboard
+shelfClearButton.textContent = 'Clear';
+shelfClearButton.hidden = true;
+shelfClearButton.addEventListener('mousedown', (event) => event.preventDefault());
+shelfContent.append(shelfGrid.el, shelfClearButton);
+
+function onShelfClearEsc(event) {
+  if (event.key === 'Escape') shelfClearGate.cancel(); // not swallowed: a menu on top still closes
+}
+
+const shelfClearGate = window.XENI_CONFIRM_GATE.createConfirmGate({
+  ms: SHELF_CLEAR_CONFIRM_MS,
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id),
+  onChange: (armed) => {
+    shelfClearButton.textContent = armed ? 'Clear all?' : 'Clear';
+    shelfClearButton.classList.toggle('armed', armed);
+    document.removeEventListener('keydown', onShelfClearEsc);
+    if (armed) document.addEventListener('keydown', onShelfClearEsc);
+  },
+});
+
+// Everything on the shelf goes (main: shelf.clear, its own copies only, originals untouched). A
+// drag-out or hover in progress is over; the count, the tint and the preview follow from main's
+// empty list (window.xeni.onShelf below).
+function clearShelf() {
+  shelfDraggingOutId = null;
+  hideShelfPreview();
+  window.xeni.shelfClear();
+  reportUiState();
+}
+
+shelfClearButton.addEventListener('click', () => {
+  if (!shelfItems.length) {
+    shelfClearGate.cancel();
+    return;
+  }
+  if (shelfClearGate.press() === 'confirmed') clearShelf();
+});
+
+function updateShelfClearButton() {
+  shelfClearButton.hidden = shelfItems.length === 0;
+  if (!shelfItems.length) shelfClearGate.cancel();
+}
+
 const shelfPreview = document.createElement('div');
 shelfPreview.className = 'shelf-preview';
 shelfPreview.hidden = true;
@@ -96,6 +153,7 @@ window.xeni.onShelf((items) => {
     if (!out || (out.kind !== 'text' && out.kind !== 'link')) shelfDraggingOutId = null;
   }
   reportUiState();
+  updateShelfClearButton();
   // Right after a drop the item is still flying in or being chewed: the count and the tint
   // follow once, when it is swallowed (app.js calls shelfSwallowed).
   if (mascotSwallowing()) {
@@ -483,7 +541,10 @@ registerFeature({
   color: FEATURE_COLORS.shelf,
   badge: () => shelfItems.length || null,
   detail: () => (shelfItems.length ? `${shelfItems.length} item${shelfItems.length === 1 ? '' : 's'}` : 'Empty'),
-  content: shelfGrid.el,
+  content: shelfContent,
   onOpen: shelfLayerShown,
-  onClose: hideShelfPreview,
+  onClose: () => {
+    hideShelfPreview();
+    shelfClearGate.cancel(); // leaving the view cancels a pending confirm
+  },
 });

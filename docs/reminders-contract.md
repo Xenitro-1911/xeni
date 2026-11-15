@@ -264,6 +264,7 @@ still start. A parser is a helper for A's own modules; it has no `init` of its o
 | `openReminders(id \| null)` | Opens the panel (if Xeni allows it), both views, and the editor for `id`. Returns `true` if the panel is open. C should normally call `api.openFromNotch(id)` instead, which ends up here. |
 | `keyboardField(input)` | Makes a text field take the keyboard when pressed. This is needed because Xeni's window never takes focus on a click. Use it for every text field. |
 | `holdPanel(holder, on)` | Keeps the panel open while `on` (for example while the editor has unsaved text or a picker is open). Always release it again. |
+| `countdown.show(reminder)` / `countdown.hide()` | The hover "time left" line in island 2 (section 8). Call `show` from a `mouseenter` on a reminder and `hide` from its `mouseleave`. |
 
 ---
 
@@ -288,6 +289,32 @@ The same file is used by main (`require`) and the page (`window.XENI_REM_DATES`,
 ---
 
 ## 8. Shared helpers
+
+### Hover countdown: `reminders-countdown.js` (foundation) and `ctx.countdown`
+
+While a reminder is hovered (an I1 dot, or a day row in I2), one line under the calendar bar shows
+the time left. The panel always reserves 12 px for it (net 8 px, since it pulls the panel's gap in
+by 4), so nothing jumps; it fades with opacity only. While the editor or the month view has the
+island (`data-rem-editor="open"` or `data-rem-calendar="month"`), the line takes no room and shows
+nothing.
+
+- **Tick:** `feature.js` redraws it once a second **only while a reminder is hovered**
+  (`setInterval` started by `show`, cleared by `hide`). It also reads the reminder again when
+  `onChanged` fires.
+- **Rules** (`src/shared/reminders-countdown.js`, pure, tested):
+  - **Due moment:** the scheduler's own, `snoozedUntil` else `dueAt` for an undone reminder.
+  - **Repeating reminder:** one whose moment has passed counts to its next occurrence, with the
+    same `nextOccurrence` call that "Mark done" uses.
+  - **Finished reminder:** shows nothing.
+  - **No time:** "No time set".
+
+| Time left | Text |
+|---|---|
+| Days | `in 2d 3h` |
+| Hours | `in 2h 15m` |
+| Minutes | `in 14 min` |
+| Under a minute | `in 40s`, counting down every second |
+| Past | `overdue 10 min`, in the same units; `due now` in the first second |
 
 ### State helpers: `window.XeniReminders.model` (`model.js`, foundation)
 
@@ -363,6 +390,23 @@ day selected the slot keeps its one-line hint.
 | Other prompts in zip's self-check | `zip.js` `zipSlides`, `zipCheckVisuals` | The next slide moves with zip's slide animation, and zip's visual check accepts another prompt (a reminder alert) or the next slide as "what shows now". |
 
 **Alerts** are long-island prompts (`setLongIslandPrompt`), one at a time from a queue. They never
-ask for the keyboard. They wait while the zip prompt holds the island, while the panel is open,
-during a drag, or during the notch intro. If one of those starts mid-alert, the alert goes back to
-the front of the queue.
+ask for the keyboard, so they never take it from the app in use. They wait while the zip prompt holds
+the island, while the panel is open, during a drag, or during the notch intro. If one of those
+starts mid-alert, the alert is silenced and goes back to the front of the queue; it comes back
+quietly.
+
+- **Time and sound:** an alert stays `ALERT_MS` (20 s), with an alarm of generated tones (Web
+  Audio, no sound file) for the same time. The alarm is a rising A5 – E6 – A6 figure repeated
+  every 1.25 s. The app's own level is at its maximum (master gain 1, notes at 0.84 of full
+  scale, a limiter after them); the Windows volume and other apps are untouched. The timer and
+  pomodoro beeps (`timers.js`) are unchanged.
+- **Grouping:** reminders firing within 1.5 s of each other (or of the alert being shown) are one
+  combined alert with one alarm: one line naming them, no buttons, and a click opens the reminders
+  view. The bookkeeping is the pure `notch/reminder-alert-core.js` (tested).
+- **Ending:** an alert, and its alarm with it, ends when:
+  - it is clicked (one reminder: its editor opens);
+  - Done or Snooze is pressed;
+  - Esc is pressed while it shows, which is only heard when Xeni already has the keyboard for
+    something else, because the alert never asks for it;
+  - the reminder is marked done or deleted elsewhere;
+  - its 20 s run out.

@@ -8,6 +8,7 @@
 //                  (dropped bytes, a data: URL, or an http(s) URL downloaded once)
 //   zip            (a 'file' item) a zip made in zip mode (zip.js), moved into its own folder in
 //                  the shelf folder under the name chosen for it
+// "Clear" (the shelf layer's button) empties the list and that folder, nothing else.
 //
 // Copies live only in <temp>/xeni-shelf, which is emptied on startup and on quit (and only
 // then: a copy dragged out stays until then, for drop targets that read it later), so the
@@ -489,6 +490,19 @@ function remove(id) {
   onChange();
 }
 
+// Clear: every item leaves the shelf, and the shelf's own copies go with them (text and links
+// were only ever in memory; images and zips made in zip mode are files in the shelf's temp folder,
+// which is emptied: clearTempDir only ever touches that folder, checks it with lstat and never
+// follows a link). Files and folders are held by reference, so their originals are never opened,
+// let alone deleted. Returns whether there was anything to clear.
+function clear() {
+  if (!items.length) return false;
+  items = [];
+  clearTempDir();
+  onChange();
+  return true;
+}
+
 // A finished zip (zip.js) joins the shelf as a normal file item: moved into a folder of its own
 // in the shelf folder, so it keeps exactly its name there (dragged out, the file is called that).
 // If an item on the shelf already has that name: "name (2).zip", "name (3).zip", ...
@@ -553,6 +567,7 @@ module.exports = {
   add,
   check,
   remove,
+  clear,
   adoptFile,
   get,
   list,

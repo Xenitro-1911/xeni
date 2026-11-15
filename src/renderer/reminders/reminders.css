@@ -58,6 +58,35 @@
   container-name: rem-editor;
 }
 
+/* The hover countdown (feature.js): one line under the calendar bar, its space always reserved so
+   nothing jumps when it appears (12 px, the panel's 6 px gap pulled in by 4). It fades with
+   opacity only. The editor and the month view need the room: it takes none then. */
+.rem-countdown {
+  flex: 0 0 12px;
+  height: 12px;
+  margin-top: -4px;
+  color: rgba(169, 199, 208, 0.95);
+  font-size: 10px;
+  line-height: 12px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+
+.rem-countdown.on {
+  opacity: 1;
+}
+
+.rem-panel[data-rem-editor="open"] .rem-countdown,
+.rem-panel[data-rem-calendar="month"] .rem-countdown {
+  display: none;
+}
+
 /* The editor is open (data-rem-editor="open", editor-view.js): the calendar folds to a thin
    header (calendar.css shows only the date there) and the editor takes the rest. The fold and
    its way back are a short height transition; nothing else moves. */
@@ -91,6 +120,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rem-calendar-slot {
+    transition: none;
+  }
+
+  .rem-countdown {
     transition: none;
   }
 }

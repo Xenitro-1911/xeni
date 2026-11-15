@@ -36,8 +36,9 @@
   const panel = el('div', 'rem-panel');
   panel.hidden = true;
   const calendarSlot = el('div', 'rem-calendar-slot');
+  const countdownLine = el('div', 'rem-countdown'); // the time left of the hovered reminder
   const editorSlot = el('div', 'rem-editor-slot');
-  panel.append(calendarSlot, editorSlot);
+  panel.append(calendarSlot, countdownLine, editorSlot);
   document.querySelector('.island-2 .island-content').append(panel);
 
   let viewOpen = false;
@@ -101,6 +102,81 @@
     return true;
   }
 
+  // --- The hover countdown --------------------------------------------------------------------------
+  // One line under the calendar bar (its space is always reserved, so nothing jumps; reminders.css
+  // hides it, and takes its space back, while the editor or the month view has the island). A
+  // module shows it with ctx.countdown.show(reminder) when a reminder is hovered (the I1 dots, the
+  // day rows) and hides it with hide() when the hover ends. While a reminder is hovered it is
+  // redrawn once a second (setInterval, started by show and cleared by hide: no timer otherwise)
+  // from the shared rules (src/shared/reminders-countdown.js: the scheduler's own due moment),
+  // and the reminder is read again when main says the list changed. A finished reminder shows
+  // nothing. The line fades in and out (opacity).
+  const countdownRules = window.XENI_REM_COUNTDOWN;
+  const COUNTDOWN_TICK_MS = 1000;
+  let hovered = null; // the hovered reminder (a copy of what list() gave)
+  let countdownTimer = null;
+  let countdownObserver = null;
+  let countdownText = '';
+
+  // The line has no room (the editor or the month view has the island): nothing is shown or run.
+  const countdownBlocked = () => panel.dataset.remEditor === 'open' || panel.dataset.remCalendar === 'month';
+
+  function drawCountdown() {
+    const text = hovered && !countdownBlocked() ? countdownRules.countdownText(hovered, Date.now()) : null;
+    if (text === null) {
+      countdownLine.classList.remove('on'); // fades out; the old text stays until it has
+      return;
+    }
+    if (text !== countdownText) {
+      countdownText = text;
+      countdownLine.textContent = text;
+    }
+    countdownLine.classList.add('on');
+  }
+
+  function stopCountdown() {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+    if (countdownObserver) countdownObserver.disconnect();
+    countdownObserver = null;
+  }
+
+  function hideCountdown() {
+    hovered = null;
+    stopCountdown();
+    drawCountdown();
+  }
+
+  function showCountdown(reminder) {
+    if (!reminder || typeof reminder !== 'object' || typeof reminder.id !== 'string') return;
+    stopCountdown();
+    hovered = { ...reminder };
+    if (countdownBlocked()) {
+      hovered = null;
+      drawCountdown();
+      return;
+    }
+    drawCountdown();
+    countdownTimer = setInterval(drawCountdown, COUNTDOWN_TICK_MS);
+    // The editor or the month view opening while hovered (a click): the line goes and the tick stops.
+    countdownObserver = new MutationObserver(() => {
+      if (countdownBlocked()) hideCountdown();
+    });
+    countdownObserver.observe(panel, { attributes: true, attributeFilter: ['data-rem-editor', 'data-rem-calendar'] });
+  }
+
+  // A change in the list (snooze, done, an edit) while hovered: the reminder is read again.
+  async function refreshHovered() {
+    if (!hovered) return;
+    const id = hovered.id;
+    const list = await api.list().catch(() => null);
+    if (!hovered || hovered.id !== id || !Array.isArray(list)) return;
+    const found = list.find((r) => r.id === id);
+    if (found) hovered = { ...found };
+    else hideCountdown();
+    drawCountdown();
+  }
+
   async function refreshCount() {
     const items = await api.list().catch(() => null);
     if (Array.isArray(items)) upcoming = items.filter((r) => !r.done).length;
@@ -126,6 +202,7 @@
     slots: Object.freeze({ list: listView, calendar: calendarSlot, editor: editorSlot, panel }),
     isViewOpen: () => viewOpen,
     onViewChange,
+    countdown: Object.freeze({ show: showCountdown, hide: hideCountdown }),
     openReminders,
     keyboardField,
     holdPanel,
@@ -147,5 +224,9 @@
     openReminders(id);
   });
   api.onChanged(refreshCount);
+  api.onChanged(refreshHovered);
+  onViewChange((open) => {
+    if (!open) hideCountdown();
+  });
   refreshCount();
 })();

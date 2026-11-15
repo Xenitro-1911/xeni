@@ -1396,6 +1396,48 @@ html, body {
   z-index: 1;
 }
 
+/* The shelf layer (shelf.js): the grid, and "Clear" at the top-right (the back button is top-left). */
+.shelf-content {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.shelf-clear {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 1;
+  height: 22px;
+  margin: 0;
+  padding: 0 9px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 11px;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.7);
+  font: 600 10.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.shelf-clear[hidden] {
+  display: none;
+}
+
+.shelf-clear:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+/* Armed: the second press clears. */
+.shelf-clear.armed {
+  background: rgba(229, 83, 75, 0.85);
+  color: #fff;
+}
+
 .shelf-preview,
 .feature-preview {
   position: absolute;

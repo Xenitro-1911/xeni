@@ -28,13 +28,13 @@
       <stop offset="0" stop-color="#43495E"/><stop offset="0.35" stop-color="#292E3F"/><stop offset="0.75" stop-color="#1E2230"/><stop offset="1" stop-color="#121621"/>
     </linearGradient>
     <linearGradient id="iris-g" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#465A78"/><stop offset="0.6" stop-color="#8195B0"/><stop offset="1" stop-color="#C5D7E8"/>
+      <stop offset="0" stop-color="#455B79"/><stop offset="0.6" stop-color="#8296B3"/><stop offset="1" stop-color="#D1E0F1"/>
     </linearGradient>
-    <path id="p-hair-back" d="M9 43 C8 31 17 24 35 24 C53 23 63 31 64 43 C64 52 67 60 70 64 C66 65 63 63 61 59 C62 65 64 68 66 69 C60 70 56 67 54 63 Q52 69 46 70 L24 69 C18 70 15 67 13 64 Q11 69 6 68 C9 64 10 60 10 56 Q7 61 2 62 C8 56 9 49 9 43 Z"/>
-    <path id="p-hair-front" d="M13 40 C10 31 20 24 34 24 C48 22.5 59 29 60 38 L56 41 C55 34 52 31 45 28 C34 26 24 29 21 37 L18 43 Z"/>
-    <path id="p-ear-l" d="M30 29 C27 23 22 16 21.8 8 C21.6 4 22.2 1.3 24.6 1.2 C27.3 1.1 28.4 4.8 29.3 8.5 C31.1 16 32.5 22 35 28.5 Z"/>
-    <path id="p-ear-r" d="M39 28 C40.1 22 40.7 16 42.1 10.8 C43 7.8 49.5 3.3 56.8 1.5 C59.5 0.8 62.5 1.2 63 2.7 C63.4 4 59.2 5.2 56 6.2 L47.4 9.6 C45.8 14.8 45.1 22.5 44.2 28.7 Z"/>
-    <path id="p-face" d="M17 40 C17 31 25 28 37 28 C49 28 58 31 58 40 C58.5 49 52 54.5 37 54.5 C22 54.5 16.5 49 17 40 Z"/>
+    <path id="p-hair-back" d="M14 39 C12 27 22 20 36 20 C51 19 61 28 60 40 C59 49 62 58 67 64 Q60 65 56 59 C56 64 59 68 62 70 Q53 69 50 63 L24 64 Q19 69 12 68 C17 63 18 57 16 51 Q13 58 7 61 C13 53 13 45 14 39 Z"/>
+    <path id="p-hair-front" d="M15 38 C12 27 22 20 36 20 C50 19 60 27 59 38 L55 42 C53 32 47 25 37 25 C26 25 21 32 19 42 Z"/>
+    <path id="p-ear-l" d="M29 25 C24 20 20.5 13 20.9 6.5 C21 2.5 23.7 0.9 26 2.6 C29.2 5 29 10.7 30.2 15.1 L34 24 Z"/>
+    <path id="p-ear-r" d="M39 24 C39.5 18 40 13 43 9 C47 5 54 1.6 59.1 1.5 C63 1.5 64.6 3.4 62.9 5.2 C60.3 7.4 54.3 7.2 49 10.5 C46.7 14.6 46.3 19.5 45 25 Z"/>
+    <path id="p-face" d="M20 36 C20 28 27 25 37 25 C47 25 54 29 54 36 C54 43 48 48.3 37 48.3 C26 48.3 20 43 20 36 Z"/>
     <linearGradient id="tint-body" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#E6F3FF"/><stop offset="0.55" stop-color="#C4E8FF"/><stop offset="1" stop-color="#78B9F4"/>
     </linearGradient>
@@ -51,143 +51,119 @@
       <stop offset="0.7" stop-color="#C987A9" stop-opacity="0.55"/><stop offset="1" stop-color="#C987A9" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <!-- Rear hair and ears precede the body anchor, keeping the generated wands in front. -->
-  <g id="long-hair-back" stroke="#1B2230" stroke-width="0.8" stroke-linejoin="round">
-    <use href="#p-hair-back" fill="url(#hair-back-g)"/>
-    <path d="M15 36 C11 46 16 58 6 68 C13 67 19 58 18 47 Z" fill="url(#hair-lock-g)"/>
-    <path d="M12 48 C10 55 7 59 2 62 Q10 61 14 55 L17 44 Z" fill="#394457"/>
-    <path d="M23 43 C20 52 25 61 17 68 C24 68 29 64 28 56 Z" fill="url(#hair-lock-g)"/>
-    <path d="M55 35 C63 44 56 60 66 69 C58 68 54 62 53 52 Z" fill="url(#hair-lock-g)"/>
-    <path d="M61 43 C61 53 64 61 70 64 C64 64 59 59 58 51 Z" fill="#56647B"/>
-    <path d="M49 45 C48 55 57 64 46 70 C55 70 59 64 55 55 Z" fill="url(#hair-lock-g)"/>
+  <!-- Broad rear locks sit behind the body and the generated privacy wands. -->
+  <g id="long-hair-back" fill="url(#hair-back-g)" stroke="#1B2230" stroke-width="0.75" stroke-linejoin="round">
+    <use href="#p-hair-back"/>
+    <path d="M18 36 C12 46 20 57 12 68 C22 64 24 56 21 47 Z" fill="url(#hair-lock-g)"/>
+    <path d="M54 35 C62 43 54 56 62 70 C52 66 50 57 53 47 Z" fill="url(#hair-lock-g)"/>
+    <path d="M16 46 C14 53 11 58 7 61 Q16 59 20 52 Z" fill="#394457"/>
+    <path d="M58 44 C60 52 61 58 67 64 Q58 62 55 54 Z" fill="#56647B"/>
   </g>
-  <g fill="none" stroke="#A6B1C4" stroke-width="0.45" stroke-linecap="round" opacity="0.6">
-    <path d="M14 42 C12 52 15 58 9 65"/><path d="M56 41 C60 52 55 59 62 66"/>
-    <path d="M62 52 Q64 59 67 61"/><path d="M22 57 Q22 63 20 65"/>
-  </g>
-  <g id="bunny-ears" stroke="#171A25" stroke-width="0.85" stroke-linejoin="round">
+  <g id="bunny-ears" stroke="#171A25" stroke-width="0.8" stroke-linejoin="round">
     <use href="#p-ear-l" fill="url(#ear-g)"/>
-    <path d="M31 26 C27.9 20 24.3 14 24 8 C23.9 5.5 24.2 3.7 25 3.9 C26.1 4 27.2 7.5 28 11 L32.6 26.6 Z" fill="url(#ear-inner-g)" stroke="none"/>
+    <path d="M30.3 23 C26 18 23 12.5 23 7 C23 4.2 24.5 3 25.6 5 C27.3 8.5 27.2 14.2 28.8 18 Z" fill="url(#ear-inner-g)" stroke="none"/>
     <use href="#p-ear-r" fill="url(#ear-g)"/>
-    <path d="M41.2 26 L43.7 11.9 C44.4 10.1 51 6.6 59.3 3.7 C54 5.4 49 7 45.5 9.2 C44.3 14.8 43.4 21.1 43 26.5 Z" fill="url(#ear-inner-g)" stroke="none"/>
-    <path d="M23 10 Q22 4.1 24.3 2.4 M43.2 10 Q48 5.3 55.5 3" fill="none" stroke="#72788E" stroke-width="0.6" stroke-linecap="round"/>
+    <path d="M41.2 23 C42 16 42.5 12.3 45.1 10 C50 6.6 55.4 4.1 60.8 4.3 C57.8 6 52.5 6.5 47.3 9.5 C44.4 14.7 44.3 19.6 43.4 23.7 Z" fill="url(#ear-inner-g)" stroke="none"/>
+    <path d="M22.3 9 Q21.6 3.6 24.2 3 M43.6 10 Q49.1 5 55.9 3.5" fill="none" stroke="#72788E" stroke-width="0.65" stroke-linecap="round"/>
   </g>
+  <!-- Classic's 62 x 60, rx 22 body, uniformly fitted to leave room for headband ears. -->
+  <rect id="body-tint" x="6" y="8" width="62" height="60" rx="22" transform="translate(8.14 14.3) scale(0.78)" fill="url(#mascot-shade)"/>
+  <rect x="6" y="8" width="62" height="60" rx="22" transform="translate(8.14 14.3) scale(0.78)" fill="none" stroke="#34394A" stroke-width="0.9"/>
+  <path id="face-tint" d="M20 36 C20 28 27 25 37 25 C47 25 54 29 54 36 C54 43 48 48.3 37 48.3 C26 48.3 20 43 20 36 Z" fill="url(#face-shade)"/>
+  <!-- The renderer places and clips these overlays immediately after each base target. -->
+  <g class="shelf-tint"><rect x="6" y="8" width="62" height="60" rx="10" fill="url(#tint-body)"/><ellipse cx="35" cy="32" rx="16" ry="7" fill="url(#tint-gloss)"/></g>
+  <g class="zip-tint"><rect x="6" y="8" width="62" height="60" rx="10" fill="url(#zip-body)"/><ellipse cx="35" cy="32" rx="16" ry="7" fill="url(#tint-gloss)"/></g>
   <g id="rabbit-tail">
-    <path d="M63 59.7 C62.5 58.2 64 57.1 65.2 57.9 C66 56.5 67.9 57 68.1 58.2 C69.8 57.9 70.6 59.3 69.8 60.5 C71 61.5 70.2 63.1 68.9 63.2 C68.6 64.8 66.8 65.1 66 64 C64.7 65 63.2 63.9 63.4 62.7 C61.9 62.6 61.8 60.5 63 59.7 Z" fill="url(#tail-g)" stroke="#B8C1D1" stroke-width="0.55"/>
-    <path d="M65 59.3 Q66.5 58 68 59.4" fill="none" stroke="#F9FCFF" stroke-width="1.1" stroke-linecap="round"/>
+    <path d="M56 59.5 C56 58.2 57.6 57.7 58.3 58.7 C59.5 58 60.8 59 60.4 60.3 C61.7 61 61.1 62.7 60 62.8 C59.9 64.2 58.2 64.7 57.5 63.6 C56.2 64.2 55.1 63 55.8 61.8 C54.6 60.9 55 59.8 56 59.5 Z" fill="url(#tail-g)" stroke="#B8C1D1" stroke-width="0.45"/>
   </g>
-  <g fill="#E8EBF4" stroke="#34394A" stroke-width="0.8">
-    <ellipse cx="27" cy="66.5" rx="5.4" ry="3.2"/><ellipse cx="47" cy="66.5" rx="5.4" ry="3.2"/>
+  <g id="feet" fill="#FCFBFF" stroke="#34394A" stroke-width="0.7">
+    <ellipse cx="27" cy="68" rx="4.4" ry="2.2"/><ellipse cx="47" cy="68" rx="4.4" ry="2.2"/>
   </g>
-  <!-- Keep this as the first root rect: privacy.js inserts the animated hands before it. -->
-  <rect id="body-tint" x="6" y="38" width="62" height="28" rx="14" fill="url(#mascot-shade)"/>
-  <!-- Separate outline stays above its tint and beneath the overlapping face plate. -->
-  <rect x="6" y="38" width="62" height="28" rx="14" fill="none" stroke="#34394A" stroke-width="1.1"/>
-  <path id="face-tint" d="M17 40 C17 31 25 28 37 28 C49 28 58 31 58 40 C58.5 49 52 54.5 37 54.5 C22 54.5 16.5 49 17 40 Z" fill="url(#face-shade)"/>
-  <!-- Only base fill overlays. The renderer clips and places these after each tint target. -->
-  <g class="shelf-tint">
-    <rect x="6" y="28" width="62" height="38" rx="14" fill="url(#tint-body)"/>
-    <ellipse cx="36" cy="38" rx="17" ry="7" fill="url(#tint-gloss)"/>
+  <!-- A visible lower torso, with shoulders, collar and a gently tapered bodice. -->
+  <g id="bunny-outfit" stroke="#121722" stroke-width="0.75" stroke-linejoin="round">
+    <path d="M21 52 Q27 50.2 32 52 L37 54.2 L42 52 Q47 50.2 53 52 C52 56 49.8 60 51.2 65.7 Q37 69 22.8 65.7 C24.2 60 22 56 21 52 Z" fill="url(#outfit-g)"/>
+    <path d="M24 53.5 Q28 52.5 31 54 L29.3 63 Q26.8 63 25 61 Z M43 54 Q47 52.5 50 53.5 L48 61 Q46 63 44.7 63 Z" fill="#41485D" stroke="none" opacity="0.65"/>
+    <path d="M37 55.2 V65.8 M26 64 Q30 65 32 64.5 M42 64.5 Q46 65 48 63.8" fill="none" stroke="#56647B" stroke-width="0.45"/>
   </g>
-  <g class="zip-tint">
-    <rect x="6" y="28" width="62" height="38" rx="14" fill="url(#zip-body)"/>
-    <ellipse cx="36" cy="38" rx="17" ry="7" fill="url(#tint-gloss)"/>
+  <g id="shirt-collar" stroke="#34394A" stroke-width="0.5" stroke-linejoin="round">
+    <path d="M30.5 48.8 Q37 50.1 43.5 48.8 L43 51.4 Q37 52.2 31 51.4 Z" fill="#202431"/>
+    <path d="M30.5 49.6 L35.6 50.5 L33 53 L29.6 51.6 Z M38.4 50.5 L43.5 49.6 L44.4 51.6 L41 53 Z" fill="#F7F9FF"/>
   </g>
-  <g id="long-hair-sides" fill="url(#hair-lock-g)" stroke="#252B3B" stroke-width="0.75" stroke-linejoin="round">
-    <path d="M16 33 C10 38 10.5 45 11 50 C12 57 9 62 4 66 C11 66 16 61 17 56 Q17.5 62 14 67 C21 65 23 59 20 51 Q16 43 20 36 Z"/>
-    <path d="M58 33 C64 38 62 45 63 51 C63.5 57 65.5 62 69 65 C63 64 59 60 58 55 Q57 63 62 69 C55 68 51 61 53 54 C55 47 58 42 55 36 Z"/>
-    <path d="M14 40 C11 49 16 57 9 63 M60 41 C58.5 50 61 58 65 62" fill="none" stroke="#A6B1C4" stroke-width="0.5" opacity="0.65"/>
-    <path d="M17 53 Q20 60 17 64 M56 54 Q54 60 57 64" fill="none" stroke="#79869C" stroke-width="0.9" stroke-linecap="round"/>
+  <g id="bow-tie" fill="#202431" stroke="#121722" stroke-width="0.5" stroke-linejoin="round">
+    <path d="M36 51 L32 49.7 Q31 51.6 32 53.2 L36 52 Z M38 51 L42 49.7 Q43 51.6 42 53.2 L38 52 Z"/>
+    <rect x="35.8" y="50.6" width="2.4" height="2" rx="0.6"/>
+    <path d="M32.9 50.8 L35.2 51.4 M38.8 51.4 L41.1 50.8" fill="none" stroke="#56647B" stroke-width="0.45"/>
   </g>
-  <g id="bunny-outfit" stroke="#121621" stroke-width="0.75" stroke-linejoin="round">
-    <path d="M18 55.6 Q26 53.8 32 56.3 L37 59 L42 56.3 Q48 53.8 56 55.6 L55 61 Q53 66 46 66 L28 66 Q21 66 19 61 Z" fill="url(#outfit-g)"/>
-    <path d="M21 57 Q27 56 32 58 L29 63 Q24 62 21 59 Z M43 58 Q48 56 53 57 L50 61 Q47 63 44 63 Z" fill="#43495E" opacity="0.45" stroke="none"/>
-    <path d="M37 59 V65 M26 63 Q29 64 32 63 M42 63 Q46 64 49 62" fill="none" stroke="#566076" stroke-width="0.45" opacity="0.65"/>
+  <g id="long-hair-sides" fill="url(#hair-lock-g)" stroke="#252B3B" stroke-width="0.7" stroke-linejoin="round">
+    <path d="M18 34 C12 42 19 50 17 58 Q16 63 11 66 C21 65 25 57 21 48 Q17 42 21 35 Z"/>
+    <path d="M56 34 C62 42 56 49 58 57 Q60 64 65 67 C55 65 51 59 53 50 Q57 41 53 35 Z"/>
+    <path d="M22 41 C18 48 27 53 24 60 Q23 64 20 66 C28 63 29 57 25 51 Q21 46 23 42 Z" fill="#394457"/>
+    <path d="M52 42 C56 50 48 57 52 64 Q54 68 57 69 C49 67 47 61 49 55 Q53 47 51 43 Z" fill="#394457"/>
+    <path d="M16.5 41 C15 49 22 55 16 62 M58 41 C60 50 54 56 60 63" fill="none" stroke="#8998B0" stroke-width="0.6" opacity="0.7"/>
+    <path d="M23 50 Q28 58 24 62 M51 54 Q48 61 53 65" fill="none" stroke="#A6B1C4" stroke-width="0.35" opacity="0.6"/>
   </g>
-  <g id="shirt-collar" fill="#F9FAFF" stroke="#34394A" stroke-width="0.65" stroke-linejoin="round">
-    <path d="M28 53.3 Q32 54.5 37 54.5 L33 58.6 Z"/>
-    <path d="M37 54.5 Q42 54.5 46 53.3 L41 58.6 Z"/>
-    <path d="M29.5 54.3 L33 57.4 L35.7 55 M38.3 55 L41 57.4 L44.5 54.3" fill="none" stroke="#DCE0EA" stroke-width="0.7"/>
+  <use href="#p-hair-front" fill="url(#hair-front-g)" stroke="#252B3B" stroke-width="0.75"/>
+  <path d="M23 25 C29 19.6 44 19.4 52 26" fill="none" stroke="#171A25" stroke-width="1.9" stroke-linecap="round"/>
+  <g id="sweeping-bangs" fill="url(#hair-front-g)" stroke="#252B3B" stroke-width="0.6" stroke-linejoin="round">
+    <path d="M34 22 C24 23 18 29 17.5 35 Q17 40 21.5 43 Q19 37 23 32 C26 27 29 24 34 22 Z"/>
+    <path d="M31.8 23.6 C25 27 23.7 33 25 37.5 Q28 35 28.5 31 Q28 36 31 38 C29.5 33 30 27.8 34 23 Z"/>
+    <path d="M34 22.5 C31 27 32 33.5 36.8 37.5 Q34 32.5 35.4 28 C36.3 33.6 39.7 36.1 42.2 36.5 C37.8 32.5 38.8 25 36.5 22 Z"/>
+    <path d="M36 22 C41 22 45 27.5 47.7 31.5 Q50 33.5 53 33 C49.9 37.3 44.9 34.5 42 31 C39 27.5 39.5 24.5 36 22 Z"/>
+    <path d="M40.2 22.4 C49 22 57 29 56 37 Q55.7 40 53 42 Q55 36.5 51.7 32 C48 27 45 25 40.2 22.4 Z"/>
+    <path d="M53 29 C59 33 59 39.5 55 44.4 Q56.9 44.4 58 43 C57 47 54.2 48.6 51 49 C54 44 53.3 40.2 54.2 36.4 Z"/>
+    <path d="M20 38 C17 44 21 48.5 24 50 C25 54 22.7 56.9 20.2 58.5 C27 57.1 28 52.3 24.1 47.7 Q20.3 43 22 39 Z"/>
   </g>
-  <g id="bow-tie" fill="#242837" stroke="#121621" stroke-width="0.55" stroke-linejoin="round">
-    <path d="M36 55.8 L32.4 54.3 Q31.4 56.2 32.4 58.1 L36 56.8 Z"/>
-    <path d="M38 55.8 L41.6 54.3 Q42.6 56.2 41.6 58.1 L38 56.8 Z"/>
-    <rect x="35.7" y="55.2" width="2.6" height="2.2" rx="0.65"/>
-    <path d="M33 55.3 L35 56 M39 56 L41 55.3" fill="none" stroke="#4D5266" stroke-width="0.55"/>
+  <g fill="#8998B0" opacity="0.55">
+    <path d="M23 28.7 Q27 24.2 31.5 23.8 Q26.5 27 24 31.3 L24.5 28.8 L22 32 Z"/>
+    <path d="M37.5 23.8 C41 24 42.6 27.2 44.5 29.9 Q40 28.9 37.5 23.8 Z"/>
+    <path d="M45 24 Q51 26 53.5 30.8 L51 29.5 Q48.5 26.4 45 24 Z"/>
   </g>
-  <!-- Rounded crown, headband, then eight overlapping front locks. -->
-  <use href="#p-hair-front" fill="url(#hair-front-g)" stroke="#1B2230" stroke-width="0.8" stroke-linejoin="round"/>
-  <path d="M19 31 C23 23.5 44 22.1 53 29" fill="none" stroke="#171A25" stroke-width="2.3" stroke-linecap="round"/>
-  <path d="M21 29 C29 23.7 42 24 49 26.6" fill="none" stroke="#555B70" stroke-width="0.45"/>
-  <g id="sweeping-bangs" fill="url(#hair-front-g)" stroke="#252B3B" stroke-width="0.65" stroke-linejoin="round">
-    <path d="M33 26 C25 25.7 19 29.4 16.6 35.7 C15.2 39.6 16.5 44.5 20.7 46 Q18 41 21.3 36 C23.5 32.8 28 28.3 33 26 Z"/>
-    <path d="M29.8 28 C24.5 33 25 37.2 23.8 40.3 Q27.4 38.8 28.2 35.2 Q27.9 39.7 31 40.2 C28.5 35.2 30 31.5 33 27 Z"/>
-    <path d="M32.8 26.8 C30 31 32 36.8 36.6 39.6 Q34.1 35.2 34.7 31.1 C35.8 35.7 39 37.9 43 38.3 C37.1 34.9 37 29.5 36 26.4 Z"/>
-    <path d="M35 26 C38 31 39 34.1 46 36.2 C49 37 51 36.4 52.2 35.2 C44.5 34.7 44.6 28.1 38.2 25.7 Z"/>
-    <path d="M38.1 25.6 C46 25.1 53.4 29 56.2 34.4 Q57.4 38.4 54.3 40 C54.9 34.3 49.3 30 43.8 29.1 Q49.9 33.1 50.8 35.7 C45.8 34.8 43 30.4 38.1 25.6 Z"/>
-    <path d="M53.5 30.9 C60 34.4 61.4 41.1 56.1 46.5 Q60 45.9 61 43 C61 48.2 58.1 51.2 54 52.1 C56.6 48.7 55.7 44.1 56.2 40.1 Q57 35 53.5 30.9 Z"/>
-    <path d="M18 38 C15.2 43.9 17 50.3 21.5 53.4 Q23.6 58.7 17.6 64.8 C24.9 62.7 26 57.7 23.3 51.5 Q18.6 45.9 20.2 41 Z"/>
-    <path d="M54.4 42 C55.1 48.4 51.3 52.3 53 59.2 Q53.5 63.5 58.8 67.6 C52 66.9 48.5 62.9 49.6 57.9 C50.7 51.5 54 47.9 54.4 42 Z"/>
+  <g fill="none" stroke="#A6B1C4" stroke-width="0.4" stroke-linecap="round" opacity="0.65">
+    <path d="M21 31 Q23 26 28 24 M33.6 25 Q33 29.6 34.6 32 M47.4 26 Q53 29.3 54.3 33 M21.5 45.5 Q24.5 49 24.8 52"/>
   </g>
-  <g fill="#79869C" opacity="0.7">
-    <path d="M22 31.7 Q26 27.2 30.8 27.6 C27.4 29 25 31.8 23.3 34.5 L23.8 31.7 L21.3 34.5 Z"/>
-    <path d="M36.5 27.1 C39.9 27.1 42.2 30.1 44 31.7 L41.8 30.9 L42.6 32.4 C39 30.7 38 28.1 36.5 27.1 Z"/>
-    <path d="M43 27.2 C48 27.6 51.7 30.4 53.4 32.5 L50.6 31.4 L50.9 32.4 Q47.7 29.3 43 27.2 Z"/>
-    <path d="M17.6 43 Q18 48 21.8 52.9 Q24 57.5 20.7 61.5 C22.1 57.4 21.9 55.4 19.7 52.5 Q16.6 48.2 17.6 43 Z"/>
-    <path d="M53.2 49 Q50.9 57.7 53.6 62.4 C49.8 58.8 51.1 54.3 53.2 49 Z"/>
+  <g id="silver-hairpins" fill="none" stroke="#C7CFDD" stroke-width="0.7" stroke-linecap="round">
+    <path d="M48.8 36.7 L52.5 33.5 M50.3 39 L53.5 36.2"/>
   </g>
-  <g fill="none" stroke="#A6B1C4" stroke-width="0.4" stroke-linecap="round" opacity="0.7">
-    <path d="M20.8 33.5 Q22.6 29.8 26.8 28.4"/><path d="M32.6 28 Q32 31.4 33.1 33.7"/>
-    <path d="M45 28 Q49.9 29.6 52 32"/><path d="M55.9 34.5 Q58.1 37.1 57.3 40.3"/>
-    <path d="M21.6 55.6 Q22.3 58.2 20.7 60.8"/>
+  <!-- Costume nubs attach at the lower body sides; live wand pivots remain at (4,48)/(68,48). -->
+  <g id="arm-left" stroke="#34394A" stroke-width="0.65">
+    <path d="M14 51 Q10 50 10 54.5 Q10.4 58 13 57.7 L17 55 Z" fill="#FCFBFF"/>
+    <path d="M10.2 51.8 Q13 52.4 15 50.8 L16 53.4 Q13.8 55 10.1 54.3 Z" fill="#F7F9FF"/>
+    <circle cx="12.4" cy="53" r="0.48" fill="#C7A66A" stroke="none"/>
   </g>
-  <g id="silver-hairpins" fill="none" stroke-linecap="round">
-    <path d="M50.9 38.2 L54.3 35.3 M52.5 40.5 L55.6 37.7" stroke="#8994A8" stroke-width="1.3"/>
-    <path d="M50.9 38 L54.2 35.2 M52.5 40.3 L55.5 37.6" stroke="#C7CFDD" stroke-width="0.75"/>
+  <g id="arm-right" stroke="#34394A" stroke-width="0.65">
+    <path d="M60 51 Q64 50 64 54.5 Q63.6 58 61 57.7 L57 55 Z" fill="#FCFBFF"/>
+    <path d="M63.8 51.8 Q61 52.4 59 50.8 L58 53.4 Q60.2 55 63.9 54.3 Z" fill="#F7F9FF"/>
+    <circle cx="61.6" cy="53" r="0.48" fill="#C7A66A" stroke="none"/>
   </g>
-  <!-- The original arm nubs are retained; each cuff shares its arm's group. -->
-  <g id="arm-left" stroke="#34394A" stroke-width="0.8">
-    <path d="M7.4 55 a3.3 3.8 0 1 0 6.6 0 a3.3 3.8 0 1 0 -6.6 0 Z" fill="#FCFBFF"/>
-    <g transform="rotate(-12 10.7 54)">
-      <rect x="7.2" y="51.6" width="7" height="3.5" rx="0.9" fill="#F8FAFF"/>
-      <path d="M8 54.5 H13.4" stroke="#D7DDE9" stroke-width="0.65"/>
-      <circle cx="11.8" cy="53.1" r="0.65" fill="#C7A66A" stroke="none"/>
-    </g>
+  <g id="coffee-mug" stroke="#121722" stroke-width="0.55">
+    <path d="M40 59.6 C44 58.8 44 63.1 40 62.9" fill="none" stroke="#8998B0" stroke-width="1"/>
+    <path d="M33.5 59.4 L34 63.7 Q37 65 40 63.7 L40.5 59.4 Z" fill="#292E3F"/>
+    <ellipse cx="37" cy="59.4" rx="3.5" ry="1.1" fill="#56647B" stroke="#A6B1C4" stroke-width="0.45"/>
+    <ellipse cx="37" cy="59.4" rx="2.7" ry="0.65" fill="#1E2230" stroke="none"/>
+    <path d="M35 61 V63" stroke="#79869C" stroke-linecap="round"/>
   </g>
-  <g id="arm-right" stroke="#34394A" stroke-width="0.8">
-    <path d="M60 55 a3.3 3.8 0 1 0 6.6 0 a3.3 3.8 0 1 0 -6.6 0 Z" fill="#FCFBFF"/>
-    <g transform="rotate(12 63.3 54)">
-      <rect x="59.8" y="51.6" width="7" height="3.5" rx="0.9" fill="#F8FAFF"/>
-      <path d="M60.6 54.5 H66" stroke="#D7DDE9" stroke-width="0.65"/>
-      <circle cx="62.2" cy="53.1" r="0.65" fill="#C7A66A" stroke="none"/>
-    </g>
-  </g>
-  <g id="coffee-mug" stroke="#121621" stroke-width="0.6">
-    <path d="M40.2 60.7 C44 59.8 44 64 40.2 63.6" fill="none" stroke="#79869C" stroke-width="1.1"/>
-    <path d="M33.8 60.3 L34.2 64.2 Q37 65.7 39.8 64.2 L40.2 60.3 Z" fill="#292E3F"/>
-    <ellipse cx="37" cy="60.3" rx="3.2" ry="1" fill="#56647B" stroke="#A6B1C4" stroke-width="0.45"/>
-    <ellipse cx="37" cy="60.3" rx="2.4" ry="0.55" fill="#1E2230" stroke="none"/>
-    <path d="M35 61.7 V63.5" stroke="#79869C" stroke-linecap="round"/>
-  </g>
-  <!-- All iris, pupil, lid and reflection details blink together. -->
+  <!-- Each complete eye blinks as one unit; the parent retains glance/follow. -->
   <g class="eyes" id="eyes">
     <g class="eye">
-      <ellipse cx="28.5" cy="43.5" rx="3.6" ry="4" fill="url(#iris-g)" stroke="#2E3549" stroke-width="0.7"/>
-      <ellipse cx="28.6" cy="43.4" rx="1.3" ry="2.65" fill="#2E3549"/>
-      <path d="M26.4 45.2 Q28.5 47 30.6 45.1" fill="none" stroke="#C5D7E8" stroke-width="0.65" stroke-linecap="round"/>
-      <ellipse cx="27.2" cy="41.8" rx="0.85" ry="1.1" fill="#FFFFFF"/>
-      <circle cx="30" cy="44.6" r="0.5" fill="#FFFFFF"/>
-      <path d="M24.3 40.1 L25.3 41 Q28.2 38.5 31.8 41" fill="none" stroke="#2E3549" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M25 40.4 C27 37.6 31.9 37.6 34 40.3 C32.6 43.8 27.7 44.5 25 40.4 Z" fill="#FCFBFF"/>
+      <path d="M27.2 39 Q29.6 37.9 31.8 39 L31.7 41.9 Q29.5 44.5 27.3 42 Z" fill="url(#iris-g)"/>
+      <ellipse cx="29.6" cy="40.8" rx="1.05" ry="1.9" fill="#455B79"/>
+      <ellipse cx="28.4" cy="39.5" rx="0.6" ry="0.8" fill="#FFFFFF"/>
+      <circle cx="31" cy="41.9" r="0.35" fill="#D1E0F1"/>
+      <path d="M24.3 39.1 L25 40.4 C27.2 37.6 31.9 37.6 34 40.3" fill="none" stroke="#252C3D" stroke-width="0.9" stroke-linecap="round"/>
+      <path d="M26.6 42.6 Q29.8 44.4 32.7 42.2" fill="none" stroke="#455B79" stroke-width="0.35"/>
     </g>
     <g class="eye">
-      <ellipse cx="45.5" cy="43.4" rx="3.5" ry="3.9" fill="url(#iris-g)" stroke="#2E3549" stroke-width="0.7"/>
-      <ellipse cx="45.4" cy="43.3" rx="1.25" ry="2.55" fill="#2E3549"/>
-      <path d="M43.4 45 Q45.5 46.8 47.5 45" fill="none" stroke="#C5D7E8" stroke-width="0.65" stroke-linecap="round"/>
-      <ellipse cx="44.1" cy="41.7" rx="0.85" ry="1.05" fill="#FFFFFF"/>
-      <circle cx="47" cy="44.5" r="0.5" fill="#FFFFFF"/>
-      <path d="M42.2 40.9 Q45.6 38.5 48.7 40.8 L49.7 39.8" fill="none" stroke="#2E3549" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M40 40.3 C42.1 37.5 46.9 37.5 49 40.2 C46.3 44.3 41.4 43.7 40 40.3 Z" fill="#FCFBFF"/>
+      <path d="M42.2 39 Q44.4 37.8 46.8 38.9 L46.7 41.9 Q44.5 44.4 42.3 41.8 Z" fill="url(#iris-g)"/>
+      <ellipse cx="44.4" cy="40.7" rx="1.05" ry="1.85" fill="#455B79"/>
+      <ellipse cx="43.2" cy="39.4" rx="0.6" ry="0.8" fill="#FFFFFF"/>
+      <circle cx="45.8" cy="41.8" r="0.35" fill="#D1E0F1"/>
+      <path d="M40 40.3 C42.1 37.5 46.9 37.5 49 40.2 L49.7 38.9" fill="none" stroke="#252C3D" stroke-width="0.9" stroke-linecap="round"/>
+      <path d="M41.3 42.1 Q44.2 44.3 47.4 42.4" fill="none" stroke="#455B79" stroke-width="0.35"/>
     </g>
   </g>
+  <path d="M35.8 46.2 Q37 46.8 38.2 46.2" fill="none" stroke="#697187" stroke-width="0.45" stroke-linecap="round"/>
   <ellipse class="yawn-mouth" cx="37" cy="51.5" rx="2.8" ry="3.4" fill="#292638"/>
   <g class="drop-mouth">
     <ellipse cx="37" cy="51.5" rx="5.8" ry="5.8" fill="#51465F"/>
@@ -196,7 +172,7 @@
   </g>
   <circle cx="13" cy="14" r="9" fill="#000"/>
   <circle class="status-light" cx="13" cy="14" r="7"/>
-  <g class="status-glyph"></g>
+  <g class="status-glyph"/>
   <g class="lock-badge">
     <circle cx="61" cy="14" r="9" fill="#000"/>
     <circle cx="61" cy="14" r="7" fill="#2a2a2e"/>

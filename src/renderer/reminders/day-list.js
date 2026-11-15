@@ -51,6 +51,8 @@ window.XeniReminders.createDayList = function createDayList(ctx) {
     node.dataset.id = r.id;
     node.dataset.status = status;
     node.addEventListener('mousedown', (event) => event.preventDefault());
+    node.addEventListener('mouseenter', () => ctx.countdown.show(r)); // the time left, under the calendar bar
+    node.addEventListener('mouseleave', () => ctx.countdown.hide());
     node.append(el('span', 'rem-dayrow-dot'), el('span', 'rem-dayrow-time', `${two(at.getHours())}:${two(at.getMinutes())}`), el('span', 'rem-dayrow-title', r.title));
     if (r.repeat !== 'none') {
       const icon = el('span', 'rem-dayrow-repeat');
@@ -69,6 +71,7 @@ window.XeniReminders.createDayList = function createDayList(ctx) {
       for (const occurrence of dates.occurrencesInRange(r, day, day)) rows.push(row(r, occurrence, now));
     }
     rows.sort((a, b) => a.at - b.at);
+    ctx.countdown.hide(); // the row under the cursor may be gone
     scroller.replaceChildren(...rows.map((item) => item.node));
     scroller.hidden = !rows.length;
     empty.hidden = rows.length > 0;

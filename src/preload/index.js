@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('xeni', {
     }
   },
   shelfAdd: (items) => ipcRenderer.send('xeni:shelf-add', items),
+  shelfClear: () => ipcRenderer.send('xeni:shelf-clear'),
   shelfCheck: (id) => ipcRenderer.send('xeni:shelf-check', id === undefined || id === null ? null : String(id)),
   shelfStartDrag: (id) => ipcRenderer.send('xeni:shelf-start-drag', String(id)),
   shelfDragEnd: (id) => ipcRenderer.send('xeni:shelf-drag-end', String(id)),

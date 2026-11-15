@@ -7,24 +7,31 @@
 //     "Title · 15:30" for the soonest unfinished reminder due within NEXT_WINDOW_MS (another
 //     day's: "Title · Tue 09:00"); none, no slide. A click opens the panel, the reminders view
 //     and that reminder's editor (openFromNotch); the media halves never see it (show-system)
-//   - alerts: onDue (one per reminder) and onMissed ("N missed reminders") wait in a queue and
-//     show one at a time as a long island prompt (system.js setLongIslandPrompt): a springy
-//     grow of the island (one CSS animation), the title and Done / Snooze 10 min (a missed
-//     message opens the reminders view when clicked), and a short soft chime (three rising
-//     triangle notes, unlike the timer's two sine notes). Each goes after ALERT_MS, leaving the
-//     reminder as it is. They never ask for the keyboard; their buttons take clicks through the
-//     prompt's pointer rules (main's click-through follows the real cursor over the pill).
+//   - alerts: onDue and onMissed ("N missed reminders") wait in a queue and show one at a time as a
+//     long island prompt (system.js setLongIslandPrompt): a springy grow of the island (one CSS
+//     animation), the title and Done / Snooze 10 min, and a loud ALARM (generated tones, below)
+//     that lasts as long as the alert, ALERT_MS = 20 s. Reminders firing together (within
+//     ALERT_GROUP_MS) are ONE combined alert with ONE alarm (their titles in one line, no buttons;
+//     a click opens the reminders view); the bookkeeping, and every way an alert ends, is the pure
+//     reminder-alert-core.js (tested). An alert ends, and its alarm with it, on a click on it
+//     (one reminder: its editor opens; combined or missed: the reminders view), Done, Snooze, Esc
+//     while it shows (only heard when Xeni already has the keyboard: the alert never asks for it,
+//     so it never takes it from the app in use), the reminder being marked done elsewhere, or its
+//     20 s; the reminder is left as it is. Their buttons take clicks through the prompt's pointer
+//     rules (main's click-through follows the real cursor over the pill).
 //     Held while the zip prompt has the island (until zip.js's xeni:island-free), while the panel
-//     is open, while Xeni is moved or its notch is still settling, and paused (back to the front
-//     of the queue) if one of those starts mid-alert. Docked as the small circle, Xeni visits the
-//     notch for them as the zip prompt does (zipVisitNotch, whenNotchShown) and goes back once
-//     the queue is empty and the panel is closed (zipLeaveNotch); a drag ends the visit (main)
-// Loaded after circle.js, system.js, zip.js and app.js (setCircleItem, setLongIslandNext,
+//     is open, while Xeni is moved or its notch is still settling, and paused (silenced, back to
+//     the front of the queue, shown again quietly) if one of those starts mid-alert. Docked as the
+//     small circle, Xeni visits the notch for them as the zip prompt does (zipVisitNotch,
+//     whenNotchShown) and goes back once the queue is empty and the panel is closed
+//     (zipLeaveNotch); a drag ends the visit (main)
+// Loaded after reminder-alert-core.js, circle.js, system.js, zip.js and app.js (setCircleItem, setLongIslandNext,
 // setLongIslandPrompt, longIsland, niMediaPart, stage, isExpanded, isCircle, startSettling,
 // zipBusy, islandPromptHeld, whenNotchShown, reducedMotion).
 //
 // Timers: one timeout for when the next slide changes (a reminder entering the window or
-// passing), the shown alert's ALERT_MS, and the short gap between two alerts. Nothing polls.
+// passing), the shown alert's ALERT_MS, and the short gap between two alerts. The alarm is
+// scheduled on the audio clock (no timer or frame loop). Nothing polls.
 
 window.XeniReminders.modules.notch = {
   init(ctx) {
@@ -32,7 +39,8 @@ window.XeniReminders.modules.notch = {
     const model = window.XeniReminders.model;
     const NEXT_WINDOW_MS = 24 * 60 * 60 * 1000;
     const NEXT_SLACK_MS = 50;
-    const ALERT_MS = 12000;
+    const ALERT_MS = 20000; // an alert's time, and the alarm's
+    const ALERT_GROUP_MS = 1500; // reminders firing within this of each other are one alert, one alarm
     const ALERT_GAP_MS = 350;
     // After the zip prompt frees the island: past its slide back (ZIP_SLIDE_MS) and its visual
     // check (ZIP_VISUAL_FIRST_CHECK_MS, 400 ms), so the two never overlap.
@@ -157,6 +165,7 @@ window.XeniReminders.modules.notch = {
       const now = Date.now();
       renderCircle(clean);
       renderNext(clean, now);
+      dropFinished(clean); // an alert for a reminder marked done elsewhere ends, and its alarm
     }
 
     // --- The alert ---------------------------------------------------------------------------------------
@@ -176,8 +185,11 @@ window.XeniReminders.modules.notch = {
     alertActions.append(alertDone, alertSnooze);
     alertEl.append(el('span', 'rem-notch-alert-dot'), alertTitle, alertActions);
 
-    const queue = []; // { kind: 'due', reminder } | { kind: 'missed', count }
-    let shown = null; // { item, timer } while an alert is up
+    // What is queued and shown, and every way an alert ends, is the pure core
+    // (reminder-alert-core.js, tested): this file shows what it says. One alert at a time, so one
+    // alarm at a time.
+    const core = window.XENI_REM_ALERT_CORE.createAlertCore({ groupMs: ALERT_GROUP_MS });
+    let alertTimer = null; // the shown alert's ALERT_MS timer (exists only while one is up)
     let starting = false; // an alert is being checked before it shows
     let gapTimer = null;
     const visit = { going: false, here: false }; // a docked Xeni's trip to the notch
@@ -196,21 +208,23 @@ window.XeniReminders.modules.notch = {
       );
     }
 
-    function enqueue(item) {
-      if (item.kind === 'due') {
-        const id = item.reminder.id;
-        if (shown && shown.item.kind === 'due' && shown.item.reminder.id === id) return;
-        const at = queue.findIndex((queued) => queued.kind === 'due' && queued.reminder.id === id);
-        if (at >= 0) queue.splice(at, 1);
-      }
-      queue.push(item);
+    // A reminder fired: its own alert, or part of the one that fired with it (one combined alert,
+    // one alarm).
+    function enqueueDue(reminder) {
+      const result = core.addDue(reminder, Date.now());
+      if (result === 'merged-shown') renderShown();
+      else if (result !== 'duplicate') pump();
+    }
+
+    function enqueueMissed(count) {
+      core.addMissed(count);
       pump();
     }
 
     // Shows the next alert when it can; goes home after a visit once there is nothing left.
     function pump() {
-      if (shown || starting || gapTimer || visit.going) return;
-      if (!queue.length) {
+      if (core.shown() || starting || gapTimer || visit.going) return;
+      if (!core.pending()) {
         if (visit.here && !isExpanded() && !stage.classList.contains('dragging')) leaveNotch();
         return;
       }
@@ -219,7 +233,7 @@ window.XeniReminders.modules.notch = {
         goToNotch();
         return;
       }
-      showAlert(queue.shift());
+      showAlert(core.take());
     }
 
     async function goToNotch() {
@@ -239,45 +253,66 @@ window.XeniReminders.modules.notch = {
       window.xeni.zipLeaveNotch();
     }
 
+    // The shown alert's words: one reminder (its title, with Done and Snooze), several (one line
+    // naming them, no buttons: a click opens the reminders view), or the missed message.
+    function renderShown() {
+      const current = core.shown();
+      if (!current) return;
+      const { item } = current;
+      const single = item.kind === 'due' && item.reminders.length === 1;
+      if (item.kind === 'missed') {
+        alertTitle.textContent = `${item.count} missed reminder${item.count === 1 ? '' : 's'}`;
+      } else if (single) {
+        alertTitle.textContent = item.reminders[0].title;
+      } else {
+        alertTitle.textContent = `${item.reminders.length} reminders · ${item.reminders.map((r) => r.title).join(' · ')}`;
+      }
+      alertEl.classList.toggle('missed', item.kind === 'missed');
+      alertActions.hidden = !single;
+    }
+
     async function showAlert(item) {
       if (item.kind === 'due') {
-        // Done or gone meanwhile (marked from the list, another alert): skipped.
+        // Done or gone meanwhile (marked from the list): left out; nothing left: skipped.
         starting = true;
         const list = await api.list().catch(() => null);
         starting = false;
-        const now = Array.isArray(list) ? list.find((r) => r.id === item.reminder.id) : item.reminder;
-        if (!now || now.done) {
+        if (Array.isArray(list)) {
+          item.reminders = item.reminders.map((r) => list.find((x) => x.id === r.id)).filter((r) => r && !r.done);
+        }
+        if (!item.reminders.length) {
           pump();
           return;
         }
-        item = { kind: 'due', reminder: now, chimed: item.chimed };
-        if (shown || held() || isCircle()) {
-          queue.unshift(item);
+        if (core.shown() || held() || isCircle()) {
+          core.putBack(item);
           pump();
           return;
         }
       }
-      const due = item.kind === 'due';
-      alertTitle.textContent = due ? item.reminder.title : `${item.count} missed reminder${item.count === 1 ? '' : 's'}`;
-      alertEl.classList.toggle('missed', !due);
-      alertActions.hidden = !due;
-      shown = { item, timer: setTimeout(() => dismiss(false), ALERT_MS) };
+      const { startSound } = core.show(item, Date.now());
+      renderShown();
+      alertTimer = setTimeout(() => dismiss('timeout'), ALERT_MS);
+      document.addEventListener('keydown', onAlertKey);
       setLongIslandPrompt(alertEl);
       niMediaPart.classList.remove('rem-liquid');
       void niMediaPart.offsetWidth; // restart the motion
       niMediaPart.classList.add('rem-liquid');
-      // Once per alert: one paused and shown again comes back quietly.
-      if (!item.chimed) playChime();
-      item.chimed = true;
+      // Once per alert, for ALERT_MS: one paused and shown again comes back quietly.
+      if (startSound) startAlarm(ALERT_MS / 1000);
     }
 
-    // The alert goes. again: it comes back first in the queue (paused, not dismissed).
-    function dismiss(again) {
-      if (!shown) return;
-      const { item, timer } = shown;
-      clearTimeout(timer);
-      shown = null;
-      if (again) queue.unshift(item);
+    // The shown alert ends, for a reason (the core's stop reasons); its alarm always ends with it.
+    function dismiss(reason) {
+      afterStop(core.stop(reason));
+    }
+
+    function afterStop(result) {
+      if (!result) return;
+      clearTimeout(alertTimer);
+      alertTimer = null;
+      stopAlarm();
+      document.removeEventListener('keydown', onAlertKey);
       niMediaPart.classList.remove('rem-liquid');
       if (longIsland.prompt === alertEl) setLongIslandPrompt(null);
       clearTimeout(gapTimer);
@@ -287,55 +322,103 @@ window.XeniReminders.modules.notch = {
       }, ALERT_GAP_MS);
     }
 
-    // An action on the shown alert: the alert goes first.
-    function act(run) {
-      if (!shown || shown.item.kind !== 'due') return;
-      const id = shown.item.reminder.id;
-      dismiss(false);
+    // Esc while the alert is up ends it. The alert never takes the keyboard, so this only reaches
+    // the page when Xeni has it for something else; the listener exists only while an alert is up.
+    function onAlertKey(event) {
+      if (event.key === 'Escape' && core.shown()) dismiss('esc');
+    }
+
+    // Reminders marked done (or deleted) elsewhere end their alert, and the alarm with it; one of
+    // several is taken out of the combined alert.
+    function dropFinished(list) {
+      const open = new Set(list.filter((r) => !r.done).map((r) => r.id));
+      const ids = new Set();
+      const current = core.shown();
+      if (current && current.item.kind === 'due') for (const r of current.item.reminders) ids.add(r.id);
+      for (const item of core.queue) if (item.kind === 'due') for (const r of item.reminders) ids.add(r.id);
+      for (const id of ids) {
+        if (open.has(id)) continue;
+        const result = core.reminderDone(id);
+        if (result.ended) afterStop(result.ended);
+        else if (result.changed) renderShown();
+      }
+    }
+
+    // An action on the shown alert (one reminder): the alert goes first.
+    function act(reason, run) {
+      const current = core.shown();
+      if (!current || current.item.kind !== 'due' || current.item.reminders.length !== 1) return;
+      const id = current.item.reminders[0].id;
+      dismiss(reason);
       Promise.resolve(run(id)).catch(() => {});
     }
 
     alertDone.addEventListener('click', (event) => {
       event.stopPropagation();
-      act((id) => api.setDone(id, true));
+      act('done', (id) => api.setDone(id, true));
     });
     alertSnooze.addEventListener('click', (event) => {
       event.stopPropagation();
-      act((id) => api.snooze(id, SNOOZE_MINUTES));
+      act('snooze', (id) => api.snooze(id, SNOOZE_MINUTES));
     });
-    // The rest of the alert: a missed message opens the reminders view; a reminder its editor.
+    // The rest of the alert: a click ends it (and its alarm). One reminder: its editor opens; the
+    // combined and the missed alerts: the reminders view.
     alertEl.addEventListener('click', (event) => {
-      if (event.button !== 0 || !shown) return;
-      const { item } = shown;
-      dismiss(false);
-      api.openFromNotch(item.kind === 'due' ? item.reminder.id : null);
+      const current = core.shown();
+      if (event.button !== 0 || !current) return;
+      const { item } = current;
+      dismiss('click');
+      api.openFromNotch(item.kind === 'due' && item.reminders.length === 1 ? item.reminders[0].id : null);
     });
 
-    // --- The chime ---------------------------------------------------------------------------------------
-    // Three short rising triangle notes (C6, E6, G6), quieter than the timer's two sine notes. The
-    // audio context is suspended again once they have played.
+    // --- The alarm -----------------------------------------------------------------------------------------
+    // Generated tones (Web Audio, no sound file): a rising A5 - E6 - A6 figure, each note a loud
+    // triangle with a square of the same pitch under it for bite, repeated every ALARM_PERIOD_S for the
+    // alert's whole time, all scheduled on the audio clock when the alert shows (no timer or
+    // frame loop while it plays; stopAlarm cuts it off). This app's own level is at its
+    // maximum: the master gain is 1 and the notes peak at 0.84 of full scale, with a limiter
+    // (DynamicsCompressor) after them so the layers never clip. It does not touch the Windows
+    // volume or any other app's (a web page can't). The timer and pomodoro beeps (timers.js,
+    // their own 0.12 level and two soft sine notes) are unchanged. The audio context is suspended
+    // again once nothing plays.
+    const ALARM_PERIOD_S = 1.25;
+    const ALARM_NOTE_S = 0.24;
+    const ALARM_NOTES = [[880, 0], [1318.5, 0.16], [1760, 0.32]];
+    const ALARM_FADE_S = 0.04; // a stop fades out over this, so it never clicks
+    let alarmContext = null;
+    let alarm = null; // { context, master, limiter, voices: [oscillator, ...], ended }
 
-    let chimeContext = null;
-    let chimeVoices = 0;
-
-    function playChime() {
+    function startAlarm(seconds) {
+      stopAlarm();
       try {
-        if (!chimeContext) chimeContext = new AudioContext();
-        chimeContext.resume().catch(() => {});
-        const start = chimeContext.currentTime + 0.03;
-        for (const [frequency, offset] of [[1046.5, 0], [1318.5, 0.09], [1568, 0.18]]) {
-          const oscillator = chimeContext.createOscillator();
-          const gain = chimeContext.createGain();
-          oscillator.type = 'triangle';
+        if (!alarmContext) alarmContext = new AudioContext();
+        const context = alarmContext;
+        context.resume().catch(() => {});
+        const master = context.createGain();
+        master.gain.value = 1; // the app's own level: the maximum
+        const limiter = context.createDynamicsCompressor();
+        limiter.threshold.value = -2;
+        limiter.knee.value = 0;
+        limiter.ratio.value = 20;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.12;
+        master.connect(limiter);
+        limiter.connect(context.destination);
+        const instance = { context, master, limiter, voices: [], ended: 0 };
+        const start = context.currentTime + 0.05;
+        const repeats = Math.max(1, Math.floor(seconds / ALARM_PERIOD_S));
+        const voice = (type, frequency, at, peak) => {
+          const oscillator = context.createOscillator();
+          const gain = context.createGain();
+          oscillator.type = type;
           oscillator.frequency.value = frequency;
-          const at = start + offset;
           gain.gain.setValueAtTime(0.0001, at);
-          gain.gain.exponentialRampToValueAtTime(0.07, at + 0.012);
-          gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.34);
-          oscillator.connect(gain).connect(chimeContext.destination);
+          gain.gain.exponentialRampToValueAtTime(peak, at + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, at + ALARM_NOTE_S);
+          oscillator.connect(gain);
+          gain.connect(master);
           oscillator.start(at);
-          oscillator.stop(at + 0.36);
-          chimeVoices++;
+          oscillator.stop(at + ALARM_NOTE_S + 0.02);
           oscillator.onended = () => {
             try {
               oscillator.disconnect();
@@ -343,12 +426,53 @@ window.XeniReminders.modules.notch = {
             } catch {
               // Already disconnected.
             }
-            chimeVoices--;
-            if (!chimeVoices && chimeContext) chimeContext.suspend().catch(() => {});
+            if (++instance.ended === instance.voices.length) endAlarm(instance);
           };
+          instance.voices.push(oscillator);
+        };
+        for (let repeat = 0; repeat < repeats; repeat++) {
+          for (const [frequency, offset] of ALARM_NOTES) {
+            const at = start + repeat * ALARM_PERIOD_S + offset;
+            voice('triangle', frequency, at, 0.62);
+            voice('square', frequency, at, 0.22);
+          }
         }
+        alarm = instance;
       } catch {
         // No audio: the alert still shows.
+      }
+    }
+
+    // Everything it scheduled has played (or been cut off): its nodes go, the context rests.
+    function endAlarm(instance) {
+      try {
+        instance.master.disconnect();
+        instance.limiter.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+      if (alarm === instance) alarm = null;
+      if (!alarm && alarmContext) alarmContext.suspend().catch(() => {});
+    }
+
+    // Cuts the alarm off now (a short fade, then every pending note is stopped on the audio clock).
+    function stopAlarm() {
+      const instance = alarm;
+      if (!instance) return;
+      alarm = null;
+      try {
+        const now = instance.context.currentTime;
+        instance.master.gain.cancelScheduledValues(now);
+        instance.master.gain.setTargetAtTime(0, now, ALARM_FADE_S / 4);
+        for (const oscillator of instance.voices) {
+          try {
+            oscillator.stop(now + ALARM_FADE_S);
+          } catch {
+            // Already stopped.
+          }
+        }
+      } catch {
+        endAlarm(instance);
       }
     }
 
@@ -360,7 +484,7 @@ window.XeniReminders.modules.notch = {
     function onIslandChange() {
       // A drag ends a visit (main forgets it): there is no way back to take.
       if (stage.classList.contains('dragging')) visit.here = false;
-      if (shown && (held() || isCircle() || longIsland.prompt !== alertEl)) dismiss(true);
+      if (core.shown() && (held() || isCircle() || longIsland.prompt !== alertEl)) dismiss('paused');
       else pump();
     }
 
@@ -376,18 +500,18 @@ window.XeniReminders.modules.notch = {
     });
 
     // For the Settings menu item (app.js): an alert is up, or about to be.
-    window.XeniReminders.alertShowing = () => Boolean(shown || starting);
+    window.XeniReminders.alertShowing = () => Boolean(core.shown() || starting);
 
     // --- Events from main ----------------------------------------------------------------------------------
 
     api.onChanged(refresh);
     api.onDue((reminder) => {
       refresh();
-      if (model.isReminder(reminder)) enqueue({ kind: 'due', reminder });
+      if (model.isReminder(reminder)) enqueueDue(reminder);
     });
     api.onMissed((missed) => {
       const count = missed && Number.isInteger(missed.count) ? missed.count : 0;
-      if (count > 0) enqueue({ kind: 'missed', count });
+      if (count > 0) enqueueMissed(count);
     });
     refresh();
   },

@@ -6,7 +6,8 @@
 //     overdue, green done, grey undated. Hovering a dot shows its title in the header
 //   - click: rem:edit { id } (the "+": { id: null }, a new one). Right-click: a small menu with
 //     Mark done (Mark undone), Snooze 10 min and Delete
-//   - rem:edit marks the dot being edited
+//   - hovering a dot shows the time left in island 2 (ctx.countdown, feature.js); rem:edit marks
+//     the dot being edited
 // Data: list() on start, on onChanged, on onDue (an overdue colour) and when the view opens.
 // Loaded after dotgrid.js and launcher.js (createDotGrid, svgIcon), projects.js (PLUS_ICON) and app.js (shakeMascot).
 //
@@ -48,6 +49,7 @@ window.XeniReminders.modules.listView = {
     let editingId = null;
     let menuFor = null; // the reminder whose menu is open
     let refreshToken = 0;
+    let hoverId = null; // the reminder whose dot is hovered (its countdown shows in island 2)
     const dots = new Map(); // id -> dot element
 
     // --- The header ----------------------------------------------------------------------------
@@ -89,9 +91,16 @@ window.XeniReminders.modules.listView = {
         });
         dot.addEventListener('mouseenter', () => {
           const found = items.find((item) => item.id === dot.dataset.id);
-          if (found) showHeadText(found.title);
+          if (!found) return;
+          showHeadText(found.title);
+          hoverId = found.id;
+          ctx.countdown.show(found); // the time left, in island 2 under the calendar bar
         });
-        dot.addEventListener('mouseleave', restoreHead);
+        dot.addEventListener('mouseleave', () => {
+          restoreHead();
+          hoverId = null;
+          ctx.countdown.hide();
+        });
         dots.set(r.id, dot);
       }
       const status = model.statusOf(r);
@@ -114,6 +123,12 @@ window.XeniReminders.modules.listView = {
       }
       grid.setDots([addDot, ...shown]);
       if (menuFor && !items.some((r) => r.id === menuFor)) closeMenu();
+      // The dots are reused, so the line stays while the cursor is on the same dot; only a dot that
+      // went (deleted, filtered) ends it, as its mouseleave never comes.
+      if (hoverId && !items.some((r) => r.id === hoverId)) {
+        hoverId = null;
+        ctx.countdown.hide();
+      }
       restoreHead();
     }
 

@@ -1304,6 +1304,17 @@ ipcMain.on('xeni:shelf-add', (event, descriptors) => {
   if (valid.length) shelf.add(valid).catch((err) => console.warn('[xeni] shelf: could not add:', describeError(err)));
 });
 
+// "Clear" in the shelf layer: everything on the shelf goes (shelf.clear: its own copies only;
+// originals stay). A drag-out in progress is over with it. No payload, nothing to validate but
+// the sender.
+ipcMain.on('xeni:shelf-clear', (event) => {
+  if (!fromXeni(event)) return;
+  shelf.clear();
+  shelfDragOutId = null;
+  updateHitTest();
+  rearmCursorAway();
+});
+
 ipcMain.on('xeni:shelf-check', (event, id) => {
   if (fromXeni(event) && (id === null || typeof id === 'string')) shelf.check(id).catch(() => {});
 });
