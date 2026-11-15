@@ -8,19 +8,22 @@
 //             to reminders.json.tmp, renamed over reminders.json. On quit a pending save is
 //             written at once (sync). An unreadable or invalid file falls back to the .bak, then
 //             to an empty list; the corrupt file is never copied into the .bak
-//   pruning   done reminders go PRUNE_AFTER_MS (7 days) after their doneAt
+//   done      there is no "done" state: setDone is the one place a reminder is completed (the
+//             list's menu, the editor, the alert's Done button all come here). A repeating
+//             reminder moves to its next occurrence after now and stays; any other (a one-time
+//             one, or a repeating one with no next occurrence) is DELETED, from the list and the
+//             saved file. Entries a version before saved as done ("done": true) are dropped when
+//             the file is loaded, and the file is written again without them (the migration)
 //   schedule  no polling: one timeout, at the soonest due moment (snoozedUntil if set, else
-//             dueAt) of an undone reminder not yet announced, or the soonest prune, whichever
-//             comes first. Recomputed after every change, on system resume and unlock, and when
-//             Windows reports a clock change (WM_TIMECHANGE, hooked in index.js). A due moment
-//             is announced once ("due" event; notifiedFor remembers it, saved with the
-//             reminder, never sent to the renderer). Setting a due moment in the past announces
-//             nothing
-//   launch    undone reminders whose moment passed while Xeni wasn't running: the non-repeating
-//             ones are counted into ONE "missed" event ({ count, ids }, sent once the renderer
-//             is ready); the repeating ones move to their next future occurrence, silently
-//   repeat    marking a repeating reminder done moves dueAt to its next occurrence after now
-//             and leaves it undone; repeat needs a dueAt (an undated reminder is stored 'none')
+//             dueAt) of a reminder not yet announced. Recomputed after every change, on system
+//             resume and unlock, and when Windows reports a clock change (WM_TIMECHANGE, hooked
+//             in index.js). A due moment is announced once ("due" event; notifiedFor remembers
+//             it, saved with the reminder, never sent to the renderer). Setting a due moment in
+//             the past announces nothing
+//   launch    reminders whose moment passed while Xeni wasn't running: the non-repeating ones are
+//             counted into ONE "missed" event ({ count, ids }, sent once the renderer is ready);
+//             the repeating ones move to their next future occurrence, silently
+//   repeat    repeat needs a dueAt (an undated reminder is stored 'none')
 //
 // Nothing about reminders (titles) is logged; only real failures, through describeError.
 
@@ -36,7 +39,6 @@ const MAX_REMINDERS = 500;
 const MAX_TITLE_CHARS = 200;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const SAVE_DEBOUNCE_MS = 400;
-const PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SNOOZE_MINUTES = 7 * 24 * 60;
 const MAX_TIMEOUT_MS = 0x7fffffff; // setTimeout's limit (~24.8 days): a later moment re-arms then
 const TIMER_SLACK_MS = 20; // fire just after the moment, never just before it
@@ -56,6 +58,7 @@ let saveTimer = null;
 let saving = false;
 let dirty = false;
 let stopped = false;
+let migratedDone = false; // the file just loaded held entries saved as done (dropped; it is rewritten)
 let lastGoodJson = null; // the last valid file content (loaded or saved): what the .bak gets
 let pendingMissed = null; // { count, ids } until the renderer is ready
 
@@ -87,6 +90,10 @@ const nowIso = () => new Date().toISOString();
 // A stored entry, sanitized; null to drop it.
 function sanitizeStored(entry, seen) {
   if (entry === null || typeof entry !== 'object') return null;
+  if (entry.done === true) {
+    migratedDone = true; // a finished reminder from before: deleted, not kept
+    return null;
+  }
   if (!isId(entry.id) || seen.has(entry.id.toLowerCase())) return null;
   const title = cleanTitle(entry.title);
   if (!title) return null;
@@ -96,19 +103,15 @@ function sanitizeStored(entry, seen) {
   };
   const dueAt = moment(entry.dueAt);
   const repeat = dueAt && REPEATS.includes(entry.repeat) ? entry.repeat : 'none';
-  const done = entry.done === true;
   const createdAt = moment(entry.createdAt) || nowIso();
   const updatedAt = moment(entry.updatedAt) || createdAt;
-  const doneAt = done ? moment(entry.doneAt) || updatedAt : null;
   seen.add(entry.id.toLowerCase());
   return {
     id: entry.id.toLowerCase(),
     title,
     dueAt,
     repeat,
-    done,
-    doneAt,
-    snoozedUntil: done ? null : moment(entry.snoozedUntil),
+    snoozedUntil: moment(entry.snoozedUntil),
     createdAt,
     updatedAt,
     notifiedFor: moment(entry.notifiedFor),
@@ -122,8 +125,6 @@ function publicCopy(r) {
     title: r.title,
     dueAt: r.dueAt,
     repeat: r.repeat,
-    done: r.done,
-    doneAt: r.doneAt,
     snoozedUntil: r.snoozedUntil,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -160,6 +161,13 @@ function readFile(file) {
 }
 
 function load() {
+  migratedDone = false;
+  const result = loadFiles();
+  if (migratedDone) dirty = true; // writes the file again without the finished entries
+  return result;
+}
+
+function loadFiles() {
   const file = dataFile();
   const main = readFile(file);
   if (main) {
@@ -243,9 +251,8 @@ function flushSync() {
 
 // --- The scheduler ------------------------------------------------------------------------------
 
-// The moment an undone reminder is due (its snooze if set), or null.
+// The moment a reminder is due (its snooze if set), or null.
 function momentOf(r) {
-  if (r.done) return null;
   return r.snoozedUntil || r.dueAt;
 }
 
@@ -259,17 +266,13 @@ function emit(name, payload) {
   }
 }
 
-// Announces what is due, prunes, saves, and arms the one timeout for what comes next.
+// Announces what is due, saves, and arms the one timeout for what comes next.
 function runSchedule() {
   clearTimeout(scheduleTimer);
   scheduleTimer = null;
   if (stopped) return;
   const now = Date.now();
-  let visible = false;
   let save = false;
-  const before = reminders.length;
-  reminders = reminders.filter((r) => !(r.done && now - toTime(r.doneAt) >= PRUNE_AFTER_MS));
-  if (reminders.length !== before) visible = save = true;
   const due = [];
   for (const r of reminders) {
     const moment = momentOf(r);
@@ -279,7 +282,6 @@ function runSchedule() {
     due.push(publicCopy(r));
   }
   if (save) scheduleSave();
-  if (visible) emit('changed');
   for (const reminder of due) emit('due', reminder);
   arm(now);
 }
@@ -289,7 +291,6 @@ function arm(now) {
   for (const r of reminders) {
     const moment = momentOf(r);
     if (moment && !announced(r, moment)) next = Math.min(next, toTime(moment));
-    if (r.done) next = Math.min(next, toTime(r.doneAt) + PRUNE_AFTER_MS);
   }
   if (!Number.isFinite(next)) return;
   const delay = Math.min(MAX_TIMEOUT_MS, Math.max(0, next - now) + TIMER_SLACK_MS);
@@ -371,8 +372,6 @@ function create(data) {
     title,
     dueAt,
     repeat: dueAt ? repeat : 'none',
-    done: false,
-    doneAt: null,
     snoozedUntil: null,
     createdAt: stamp,
     updatedAt: stamp,
@@ -425,39 +424,35 @@ function remove(id) {
   return true;
 }
 
-// done true: a repeating reminder moves to its next occurrence after now (and stays undone);
-// any other is done (doneAt now; pruned 7 days later). done false: undone again (a moment
-// already passed isn't announced again). The reminder, or null.
-function setDone(id, done) {
+// Done: THE place a reminder is completed (every entry point: the list's menu, the editor, the
+// alert's Done button). A repeating reminder moves to its next occurrence after now, its snooze
+// cleared, and stays. Anything else is deleted: a one-time reminder, or a repeating one with no
+// next occurrence left. Returns the reminder's public copy (for a deleted one, with
+// deleted: true), or null when there is no such reminder. The change is saved and sent like any
+// other (commit), so the lists, the calendar's dots and the notch's count all follow.
+function setDone(id) {
   const r = find(id);
-  if (!r || typeof done !== 'boolean') return null;
+  if (!r) return null;
   const now = Date.now();
-  if (done && r.repeat !== 'none' && r.dueAt) {
-    const next = dates.nextOccurrence(r.dueAt, r.repeat, Math.max(now, toTime(r.dueAt)));
-    if (!next) return null;
+  const next = r.repeat !== 'none' && r.dueAt ? dates.nextOccurrence(r.dueAt, r.repeat, Math.max(now, toTime(r.dueAt))) : null;
+  if (next) {
     r.dueAt = next;
-    r.done = false;
-    r.doneAt = null;
     r.snoozedUntil = null;
     r.notifiedFor = null;
-  } else if (done) {
-    r.done = true;
-    r.doneAt = new Date(now).toISOString();
-    r.snoozedUntil = null;
-  } else {
-    r.done = false;
-    r.doneAt = null;
-    settleNotified(r, now);
+    r.updatedAt = nowIso();
+    commit();
+    return publicCopy(r);
   }
-  r.updatedAt = nowIso();
+  const copy = publicCopy(r);
+  reminders = reminders.filter((item) => item !== r);
   commit();
-  return publicCopy(r);
+  return { ...copy, deleted: true };
 }
 
-// minutes: a whole number, 1 to MAX_SNOOZE_MINUTES; undone reminders only. The reminder, or null.
+// minutes: a whole number, 1 to MAX_SNOOZE_MINUTES. The reminder, or null.
 function snooze(id, minutes) {
   const r = find(id);
-  if (!r || r.done || !Number.isInteger(minutes) || minutes < 1 || minutes > MAX_SNOOZE_MINUTES) return null;
+  if (!r || !Number.isInteger(minutes) || minutes < 1 || minutes > MAX_SNOOZE_MINUTES) return null;
   r.snoozedUntil = new Date(Date.now() + minutes * 60000).toISOString();
   r.notifiedFor = null;
   r.updatedAt = nowIso();

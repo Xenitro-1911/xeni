@@ -182,7 +182,7 @@ contextBridge.exposeInMainWorld('xeni', {
     create: (data) => ipcRenderer.invoke('xeni:reminders-create', reminderFields(data)),
     update: (id, patch) => ipcRenderer.invoke('xeni:reminders-update', String(id), reminderFields(patch)),
     remove: (id) => ipcRenderer.invoke('xeni:reminders-remove', String(id)),
-    setDone: (id, done) => ipcRenderer.invoke('xeni:reminders-set-done', String(id), done === true),
+    setDone: (id) => ipcRenderer.invoke('xeni:reminders-set-done', String(id)),
     snooze: (id, minutes) => ipcRenderer.invoke('xeni:reminders-snooze', String(id), Number.isInteger(minutes) ? minutes : null),
     openFromNotch: (id) => ipcRenderer.send('xeni:reminders-open', id === null || id === undefined ? null : String(id)),
     onChanged: (callback) => {

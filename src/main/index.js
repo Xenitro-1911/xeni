@@ -1894,9 +1894,10 @@ ipcMain.handle('xeni:reminders-update', (event, id, patch) => {
 
 ipcMain.handle('xeni:reminders-remove', (event, id) => (fromXeni(event) && reminders.isId(id) ? reminders.remove(id) : false));
 
-ipcMain.handle('xeni:reminders-set-done', (event, id, done) => {
-  if (!fromXeni(event) || !reminders.isId(id) || typeof done !== 'boolean') return null;
-  return reminders.setDone(id, done);
+// Done: reminders.setDone moves a repeating reminder on and deletes any other. Only an id comes in.
+ipcMain.handle('xeni:reminders-set-done', (event, id) => {
+  if (!fromXeni(event) || !reminders.isId(id)) return null;
+  return reminders.setDone(id);
 });
 
 ipcMain.handle('xeni:reminders-snooze', (event, id, minutes) => {
