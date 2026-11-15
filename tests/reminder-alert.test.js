@@ -130,6 +130,37 @@ test('paused (the island was taken): it goes back to the front and returns witho
   assert.strictEqual(core.show(again, 30000).startSound, false, 'it comes back quietly');
 });
 
+test('sync: a reminder gone from the list (completed and deleted) ends its alert and alarm', () => {
+  const { core } = shownAlert('a');
+  assert.deepStrictEqual(core.sync([{ id: 'a', dueAt: null }]), { ended: null, changed: false }, 'still there: nothing');
+  const result = core.sync([]);
+  assert.strictEqual(result.ended.reason, 'reminder-done');
+  assert.strictEqual(result.ended.stopSound, true);
+  assert.strictEqual(core.shown(), null);
+});
+
+test('sync: a repeating reminder completed elsewhere has moved to its next date: its alert and alarm end', () => {
+  const core = createAlertCore();
+  core.addDue({ id: 'a', title: 'Daily', dueAt: '2026-11-14T09:00:00.000Z' }, 1000);
+  core.show(core.take(), 1000);
+  assert.deepStrictEqual(core.sync([{ id: 'a', dueAt: '2026-11-14T09:00:00.000Z' }]), { ended: null, changed: false });
+  const result = core.sync([{ id: 'a', dueAt: '2026-11-15T09:00:00.000Z' }]);
+  assert.ok(result.ended && result.ended.stopSound);
+});
+
+test('sync: one of a combined alert completed elsewhere leaves the rest; waiting ones are trimmed', () => {
+  const { core } = shownAlert('a', 'b', 'c');
+  core.addDue(r('d'), 9000);
+  core.addDue(r('e'), 9100);
+  const result = core.sync([{ id: 'a', dueAt: null }, { id: 'c', dueAt: null }, { id: 'e', dueAt: null }]);
+  assert.deepStrictEqual(result, { ended: null, changed: true });
+  assert.deepStrictEqual(core.shown().item.reminders.map((x) => x.id), ['a', 'c']);
+  assert.deepStrictEqual(core.queue[0].reminders.map((x) => x.id), ['e']);
+  const last = core.sync([]);
+  assert.ok(last.ended, 'everything gone: the alert ends');
+  assert.strictEqual(core.pending(), 0);
+});
+
 test('missed-reminders messages are alerts of their own, with one sound', () => {
   const core = createAlertCore();
   core.addMissed(3);

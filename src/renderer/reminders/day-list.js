@@ -63,20 +63,50 @@ window.XeniReminders.createDayList = function createDayList(ctx) {
     return { node, at: at.getTime() };
   }
 
+  // A row that goes (its reminder was completed or deleted) fades out (opacity and scale), then
+  // the list is laid out again and the rows below slide up into the gap (a translateY from where
+  // each was to where it is: transform only). Reduced motion: no fade, no slide.
+  let renderToken = 0;
+
   function render(items) {
     if (!day) return;
+    const token = ++renderToken;
     const now = Date.now();
     const rows = [];
     for (const r of items) {
       for (const occurrence of dates.occurrencesInRange(r, day, day)) rows.push(row(r, occurrence, now));
     }
     rows.sort((a, b) => a.at - b.at);
+    const keep = new Set(rows.map((item) => item.node.dataset.id));
+    const leaving = reducedMotion.matches || scroller.hidden ? [] : Array.from(scroller.children).filter((node) => !keep.has(node.dataset.id));
+    if (!leaving.length) {
+      apply(rows, false);
+      return;
+    }
+    Promise.all(
+      leaving.map((node) => {
+        node.style.pointerEvents = 'none';
+        return node.animate([{ opacity: 1, scale: 1 }, { opacity: 0, scale: 0.92 }], { duration: 160, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {});
+      }),
+    ).then(() => {
+      if (token === renderToken) apply(rows, true); // a newer change has its own render
+    });
+  }
+
+  function apply(rows, slide) {
     ctx.countdown.hide(); // the row under the cursor may be gone
+    const before = new Map(Array.from(scroller.children).map((node) => [node.dataset.id, node.offsetTop]));
     scroller.replaceChildren(...rows.map((item) => item.node));
     scroller.hidden = !rows.length;
     empty.hidden = rows.length > 0;
     const date = dates.parseKey(day);
     empty.textContent = `Nothing on ${date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
+    if (!slide || reducedMotion.matches) return;
+    for (const { node } of rows) {
+      const was = before.get(node.dataset.id);
+      const delta = was === undefined ? 0 : was - node.offsetTop;
+      if (delta) node.animate([{ transform: `translateY(${delta}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+    }
   }
 
   async function refresh() {

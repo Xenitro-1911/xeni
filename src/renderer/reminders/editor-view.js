@@ -127,7 +127,7 @@ window.XeniReminders.modules.editorView = {
     const summary = el('div', 'rem-summary');
     const finishRow = el('div', 'rem-row');
     const saveButton = button('rem-chip rem-save', 'Save');
-    const doneButton = button('rem-chip rem-done', 'Mark done');
+    const doneButton = button('rem-chip rem-complete', 'Mark done'); // completes it: a one-time reminder is deleted, a repeating one moves on
     const deleteButton = button('rem-chip rem-delete', 'Delete');
     finishRow.append(saveButton, doneButton, deleteButton);
     finishStep.append(summary, finishRow);
@@ -155,7 +155,7 @@ window.XeniReminders.modules.editorView = {
 
     // --- State -------------------------------------------------------------------------------------
 
-    // editing: null (closed) | { id: string | null (new), done, original (the reminder) }
+    // editing: null (closed) | { id: string | null (new), original (the reminder) }
     let editing = null;
     // The shared draft of every step. date: "YYYY-MM-DD" | null, time: { hour, minute } | null,
     // rel: minutes | null. *Manual: changed by hand (quick add, or a change elsewhere, no longer
@@ -318,7 +318,6 @@ window.XeniReminders.modules.editorView = {
       editor.classList.toggle('rem-new', isNew);
       doneButton.hidden = isNew;
       deleteButton.hidden = isNew;
-      doneButton.textContent = editing.done ? 'Mark undone' : 'Mark done';
       renderSteps();
       renderNav();
     }
@@ -433,7 +432,7 @@ window.XeniReminders.modules.editorView = {
       resetDelete();
       saving = false;
       if (id === null) {
-        editing = { id: null, done: false, original: null };
+        editing = { id: null, original: null };
         draft = newDraft();
         mainField.value = '';
       } else {
@@ -444,7 +443,7 @@ window.XeniReminders.modules.editorView = {
           close();
           return;
         }
-        editing = { id, done: found.done, original: found };
+        editing = { id, original: found };
         draft = draftFrom(found);
         mainField.value = found.title;
       }
@@ -632,7 +631,7 @@ window.XeniReminders.modules.editorView = {
     closeButton.addEventListener('click', close);
     saveButton.addEventListener('click', save);
     doneButton.addEventListener('click', () => {
-      if (editing && editing.id) finish(api.setDone(editing.id, !editing.done));
+      if (editing && editing.id) finish(api.setDone(editing.id));
     });
     deleteButton.addEventListener('click', () => {
       if (!editing || !editing.id) return;
@@ -675,7 +674,6 @@ window.XeniReminders.modules.editorView = {
         close();
         return;
       }
-      session.done = found.done;
       session.original = found; // a save compares with what is stored now
       if (!draft.whenManual) Object.assign(draft, whenFrom(found));
       if (!draft.repeatManual) draft.repeat = found.repeat;

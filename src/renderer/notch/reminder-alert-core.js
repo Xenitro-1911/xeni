@@ -16,8 +16,8 @@
 // sound (every stop() says stopSound), so two sounds never overlap: alerts are shown one at a
 // time.
 // Stop reasons (stop(reason)): 'timeout' (its time ran out), 'click' (a click on the alert),
-// 'done' (its Done button), 'snooze', 'esc' (Esc while it shows), 'reminder-done' (marked done
-// elsewhere: reminderDone), 'paused' (something took the island: it goes back to the front of
+// 'done' (its Done button), 'snooze', 'esc' (Esc while it shows), 'reminder-done' (completed or
+// deleted elsewhere, a repeating one moved on: reminderDone, sync), 'paused' (something took the island: it goes back to the front of
 // the queue and is shown again, quietly, later).
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -104,6 +104,27 @@
         shown.item.reminders = shown.item.reminders.filter((r) => r.id !== id);
         if (shown.item.reminders.length) return { changed: true };
         return { ended: this.stop('reminder-done') };
+      },
+
+      // The list as it is now: reminders in an alert (shown or waiting) that are gone from it
+      // (completed and deleted, or deleted) or that moved to another time (a repeating one
+      // completed: its next date) leave their alert, as reminderDone does. { ended, changed }.
+      sync(list) {
+        const byId = new Map(list.map((r) => [r.id, r]));
+        const finished = (r) => {
+          const now = byId.get(r.id);
+          return !now || (typeof r.dueAt === 'string' && now.dueAt !== r.dueAt);
+        };
+        const ids = new Set();
+        if (shown && shown.item.kind === 'due') for (const r of shown.item.reminders) if (finished(r)) ids.add(r.id);
+        for (const item of queue) if (item.kind === 'due') for (const r of item.reminders) if (finished(r)) ids.add(r.id);
+        const out = { ended: null, changed: false };
+        for (const id of ids) {
+          const result = this.reminderDone(id);
+          if (result.ended) out.ended = result.ended;
+          else if (result.changed) out.changed = true;
+        }
+        return out;
       },
 
       // Forget everything (Xeni closing).

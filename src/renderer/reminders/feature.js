@@ -42,7 +42,7 @@
   document.querySelector('.island-2 .island-content').append(panel);
 
   let viewOpen = false;
-  let upcoming = 0; // undone reminders, for the dot's preview line
+  let upcoming = 0; // how many reminders there are, for the dot's preview line
   const viewListeners = new Set();
 
   // Every module hears the views open and close (onViewChange), once per change.
@@ -165,7 +165,7 @@
     countdownObserver.observe(panel, { attributes: true, attributeFilter: ['data-rem-editor', 'data-rem-calendar'] });
   }
 
-  // A change in the list (snooze, done, an edit) while hovered: the reminder is read again.
+  // A change in the list (snooze, completed, an edit) while hovered: the reminder is read again.
   async function refreshHovered() {
     if (!hovered) return;
     const id = hovered.id;
@@ -179,7 +179,7 @@
 
   async function refreshCount() {
     const items = await api.list().catch(() => null);
-    if (Array.isArray(items)) upcoming = items.filter((r) => !r.done).length;
+    if (Array.isArray(items)) upcoming = items.length;
   }
 
   registerFeature({

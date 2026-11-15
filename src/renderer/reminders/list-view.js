@@ -1,11 +1,12 @@
 // Reminders: the list in island 1 (agent A; docs/reminders-contract.md).
 //   - a "Reminders" header, and ALL the reminders (whatever day the calendar has selected; that
 //     day's list is in island 2, day-list.js) as round dots in the shared dot grid (dotgrid.js: the launcher's honeycomb,
-//     zoom and pan): a "+" first, then overdue, pending, undated and done ones. Each dot shows
+//     zoom and pan): a "+" first, then overdue, pending and undated ones. Each dot shows
 //     the first letters of its title; colour by state (model.statusOf): blue pending, red
-//     overdue, green done, grey undated. Hovering a dot shows its title in the header
+//     overdue, grey undated. Hovering a dot shows its title in the header
 //   - click: rem:edit { id } (the "+": { id: null }, a new one). Right-click: a small menu with
-//     Mark done (Mark undone), Snooze 10 min and Delete
+//     Mark done (a one-time reminder is deleted, a repeating one moves to its next date), Snooze 10 min
+//     and Delete. A reminder that goes (done, deleted) fades out, then the others close the gap
 //   - hovering a dot shows the time left in island 2 (ctx.countdown, feature.js); rem:edit marks
 //     the dot being edited
 // Data: list() on start, on onChanged, on onDue (an overdue colour) and when the view opens.
@@ -71,7 +72,7 @@ window.XeniReminders.modules.listView = {
       return letters.toUpperCase();
     }
 
-    const STATUS_ORDER = { overdue: 0, pending: 1, undated: 2, done: 3 };
+    const STATUS_ORDER = { overdue: 0, pending: 1, undated: 2 };
 
     function dotFor(r) {
       let dot = dots.get(r.id);
@@ -111,7 +112,7 @@ window.XeniReminders.modules.listView = {
       return dot;
     }
 
-    function render() {
+    function render(closeGap = false) {
       const now = Date.now();
       const shown = items
         .map((r, index) => ({ r, index, status: model.statusOf(r, now) }))
@@ -122,6 +123,8 @@ window.XeniReminders.modules.listView = {
         else if (!shown.includes(dot)) dot.remove();
       }
       grid.setDots([addDot, ...shown]);
+      // After a dot went: the rest glide into the gap (the grid's own transform transition).
+      if (closeGap && !reducedMotion.matches) grid.el.classList.add('smooth');
       if (menuFor && !items.some((r) => r.id === menuFor)) closeMenu();
       // The dots are reused, so the line stays while the cursor is on the same dot; only a dot that
       // went (deleted, filtered) ends it, as its mouseleave never comes.
@@ -132,12 +135,36 @@ window.XeniReminders.modules.listView = {
       restoreHead();
     }
 
+    // A dot that is going (its reminder was completed or deleted) fades out first (opacity and
+    // scale only); then the list is laid out again and the others close the gap.
+    function fadeOutDot(dot) {
+      const quick = reducedMotion.matches;
+      const frames = quick ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, scale: 1 }, { opacity: 0, scale: 0.55 }];
+      return dot.animate(frames, { duration: quick ? 100 : 170, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {});
+    }
+
+    let applyToken = 0;
+
+    function applyItems(next) {
+      items = next;
+      const present = new Set(items.map((r) => r.id));
+      const leaving = [];
+      for (const [id, dot] of dots) if (!present.has(id) && dot.isConnected) leaving.push(dot);
+      const token = ++applyToken;
+      if (!leaving.length) {
+        render();
+        return;
+      }
+      Promise.all(leaving.map(fadeOutDot)).then(() => {
+        if (token === applyToken) render(true); // a newer change has its own render
+      });
+    }
+
     async function refresh() {
       const token = ++refreshToken;
       const list = await api.list().catch(() => null);
       if (token !== refreshToken || !Array.isArray(list)) return;
-      items = list.filter(model.isReminder);
-      render();
+      applyItems(list.filter(model.isReminder));
     }
 
     // --- The menu ------------------------------------------------------------------------------
@@ -146,8 +173,6 @@ window.XeniReminders.modules.listView = {
       const r = items.find((item) => item.id === id);
       if (!r) return;
       menuFor = id;
-      menuDone.textContent = r.done ? 'Mark undone' : 'Mark done';
-      menuSnooze.classList.toggle('disabled', r.done);
       const rect = ctx.root.getBoundingClientRect();
       const scale = rect.width ? ctx.root.offsetWidth / rect.width : 1;
       const x = (event.clientX - rect.left) * scale;
@@ -180,14 +205,8 @@ window.XeniReminders.modules.listView = {
         .catch(() => shakeMascot());
     }
 
-    menuDone.addEventListener('click', () => {
-      const r = items.find((item) => item.id === menuFor);
-      menuAction((id) => api.setDone(id, !(r && r.done)));
-    });
-    menuSnooze.addEventListener('click', () => {
-      if (menuSnooze.classList.contains('disabled')) return;
-      menuAction((id) => api.snooze(id, SNOOZE_MINUTES));
-    });
+    menuDone.addEventListener('click', () => menuAction((id) => api.setDone(id)));
+    menuSnooze.addEventListener('click', () => menuAction((id) => api.snooze(id, SNOOZE_MINUTES)));
     menuDelete.addEventListener('click', () => menuAction((id) => api.remove(id)));
 
     // --- Events ---------------------------------------------------------------------------------

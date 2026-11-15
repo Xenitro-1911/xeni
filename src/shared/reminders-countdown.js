@@ -2,11 +2,12 @@
 // Pure, no timers, no I/O: loaded by the page (<script>, as window.XENI_REM_COUNTDOWN, after
 // reminders-dates.js) and by plain node for its test (require).
 //
-//   dueMoment(r)         the moment the scheduler fires at (src/main/reminders.js momentOf): an
-//                        undone reminder's snoozedUntil, else its dueAt; null for a done or an
-//                        undated one. Epoch ms, or null
+//   dueMoment(r)         the moment the scheduler fires at (src/main/reminders.js momentOf): the
+//                        reminder's snoozedUntil, else its dueAt; null for an undated one. Epoch
+//                        ms, or null
 //   targetOf(r, now)     what to count towards, in epoch ms:
-//                          null                 a finished reminder: show nothing
+//                          null                 no such reminder: show nothing (a finished one is
+//                                               deleted, so it is never hovered)
 //                          { none: true }       no time set
 //                          { at }               the moment. A repeating reminder whose moment has
 //                                               passed counts to its next occurrence: the very
@@ -26,7 +27,7 @@
   }
 })(typeof self !== 'undefined' ? self : this, function (dates) {
   function dueMoment(r) {
-    if (!r || r.done === true) return null;
+    if (!r) return null;
     const iso = r.snoozedUntil || r.dueAt;
     if (typeof iso !== 'string') return null;
     const time = Date.parse(iso);
@@ -34,7 +35,7 @@
   }
 
   function targetOf(r, now) {
-    if (!r || r.done === true) return null;
+    if (!r) return null;
     const moment = dueMoment(r);
     if (moment === null) return { none: true };
     const repeating = r.repeat && r.repeat !== 'none' && typeof r.dueAt === 'string';

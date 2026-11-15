@@ -1,7 +1,7 @@
 // Reminders: the calendar in island 2's .rem-calendar-slot (agent B; docs/reminders-contract.md).
 //   - week strip (default): ‹ seven days from Monday › and the month toggle. Today is
 //     highlighted, the selected day outlined; under each day up to three dots, one per state
-//     present that day (red overdue, blue pending, green done). The arrows and the wheel move
+//     present that day (red overdue, blue pending). The arrows and the wheel move
 //     a week. Clicking a day emits rem:day-selected { date }, clicking it again { date: null }
 //   - month view: replaces the strip in the same slot, which grows to the whole of island 2
 //     (data-rem-calendar="month" on .rem-panel: reminders.css hides the editor under it).
@@ -26,7 +26,7 @@ window.XeniReminders.modules.calendar = {
     const model = window.XeniReminders.model;
     const panel = ctx.slots.panel;
     const WEEKDAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-    const STATUS_DOTS = ['overdue', 'pending', 'done'];
+    const STATUS_DOTS = ['overdue', 'pending'];
 
     const el = (tag, className, text) => {
       const node = document.createElement(tag);

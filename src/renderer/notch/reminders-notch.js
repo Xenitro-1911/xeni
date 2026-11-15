@@ -46,7 +46,6 @@ window.XeniReminders.modules.notch = {
     // check (ZIP_VISUAL_FIRST_CHECK_MS, 400 ms), so the two never overlap.
     const ISLAND_FREE_WAIT_MS = 450;
     const SNOOZE_MINUTES = 10;
-    const MAX_COUNT_SHOWN = 99;
 
     const el = (tag, className, text) => {
       const node = document.createElement(tag);
@@ -78,15 +77,17 @@ window.XeniReminders.modules.notch = {
     const circleCount = el('span', 'rem-notch-count');
     circleItem.append(ring, circleCount);
 
+    // The count and the ring are the reminders that exist (src/shared/reminders-circle.js): a
+    // finished one is deleted, so when the last one goes the slide, and its ring, go too.
     function renderCircle(list) {
-      const unfinished = list.filter((r) => !r.done);
-      if (!unfinished.length) {
+      const state = window.XENI_REM_CIRCLE.circleState(list);
+      if (!state.ring) {
         setCircleItem('reminders', null);
         return;
       }
-      circleCount.textContent = unfinished.length > MAX_COUNT_SHOWN ? `${MAX_COUNT_SHOWN}+` : String(unfinished.length);
-      circleCount.classList.toggle('wide', circleCount.textContent.length > 2); // "99+"
-      circleItem.setAttribute('aria-label', `${unfinished.length} unfinished reminders`);
+      circleCount.textContent = state.label;
+      circleCount.classList.toggle('wide', state.label.length > 2); // "99+"
+      circleItem.setAttribute('aria-label', `${state.count} reminders`);
       // startedAt 0: a newer timer or shelf item is never pushed aside by an update here.
       setCircleItem('reminders', circleItem, 0);
     }
@@ -165,7 +166,7 @@ window.XeniReminders.modules.notch = {
       const now = Date.now();
       renderCircle(clean);
       renderNext(clean, now);
-      dropFinished(clean); // an alert for a reminder marked done elsewhere ends, and its alarm
+      dropFinished(clean); // an alert for a reminder completed elsewhere ends, and its alarm
     }
 
     // --- The alert ---------------------------------------------------------------------------------------
@@ -273,12 +274,12 @@ window.XeniReminders.modules.notch = {
 
     async function showAlert(item) {
       if (item.kind === 'due') {
-        // Done or gone meanwhile (marked from the list): left out; nothing left: skipped.
+        // Completed or deleted meanwhile (from the list): left out; nothing left: skipped.
         starting = true;
         const list = await api.list().catch(() => null);
         starting = false;
         if (Array.isArray(list)) {
-          item.reminders = item.reminders.map((r) => list.find((x) => x.id === r.id)).filter((r) => r && !r.done);
+          item.reminders = item.reminders.map((r) => list.find((x) => x.id === r.id)).filter(Boolean);
         }
         if (!item.reminders.length) {
           pump();
@@ -328,20 +329,13 @@ window.XeniReminders.modules.notch = {
       if (event.key === 'Escape' && core.shown()) dismiss('esc');
     }
 
-    // Reminders marked done (or deleted) elsewhere end their alert, and the alarm with it; one of
-    // several is taken out of the combined alert.
+    // Reminders completed or deleted elsewhere end their alert, and the alarm with it (a one-time
+    // one is gone from the list; a repeating one has moved to its next date); one of several is
+    // taken out of the combined alert.
     function dropFinished(list) {
-      const open = new Set(list.filter((r) => !r.done).map((r) => r.id));
-      const ids = new Set();
-      const current = core.shown();
-      if (current && current.item.kind === 'due') for (const r of current.item.reminders) ids.add(r.id);
-      for (const item of core.queue) if (item.kind === 'due') for (const r of item.reminders) ids.add(r.id);
-      for (const id of ids) {
-        if (open.has(id)) continue;
-        const result = core.reminderDone(id);
-        if (result.ended) afterStop(result.ended);
-        else if (result.changed) renderShown();
-      }
+      const result = core.sync(list);
+      if (result.ended) afterStop(result.ended);
+      else if (result.changed) renderShown();
     }
 
     // An action on the shown alert (one reminder): the alert goes first.

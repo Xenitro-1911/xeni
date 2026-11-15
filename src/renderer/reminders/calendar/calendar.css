@@ -156,10 +156,6 @@
   background: var(--rem-overdue);
 }
 
-.rem-cal-dot.done {
-  background: var(--rem-done);
-}
-
 /* --- Month view --------------------------------------------------------------------------------- */
 .rem-cal-month {
   display: flex;

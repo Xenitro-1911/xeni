@@ -67,8 +67,8 @@
     <path d="M22.3 9 Q21.6 3.6 24.2 3 M43.6 10 Q49.1 5 55.9 3.5" fill="none" stroke="#72788E" stroke-width="0.65" stroke-linecap="round"/>
   </g>
   <!-- Classic's 62 x 60, rx 22 body, uniformly fitted to leave room for headband ears. -->
-  <rect id="body-tint" x="6" y="8" width="62" height="60" rx="22" transform="translate(8.14 14.3) scale(0.78)" fill="url(#mascot-shade)"/>
-  <rect x="6" y="8" width="62" height="60" rx="22" transform="translate(8.14 14.3) scale(0.78)" fill="none" stroke="#34394A" stroke-width="0.9"/>
+  <rect id="body-tint" x="13.3" y="8" width="47.4" height="60" rx="22" transform="translate(8.14 14.3) scale(0.78)" fill="url(#mascot-shade)"/>
+  <rect x="13.3" y="8" width="47.4" height="60" rx="22" transform="translate(8.14 14.3) scale(0.78)" fill="none" stroke="#34394A" stroke-width="0.9"/>
   <path id="face-tint" d="M20 36 C20 28 27 25 37 25 C47 25 54 29 54 36 C54 43 48 48.3 37 48.3 C26 48.3 20 43 20 36 Z" fill="url(#face-shade)"/>
   <!-- The renderer places and clips these overlays immediately after each base target. -->
   <g class="shelf-tint"><rect x="6" y="8" width="62" height="60" rx="10" fill="url(#tint-body)"/><ellipse cx="35" cy="32" rx="16" ry="7" fill="url(#tint-gloss)"/></g>
@@ -93,6 +93,17 @@
     <path d="M36 51 L32 49.7 Q31 51.6 32 53.2 L36 52 Z M38 51 L42 49.7 Q43 51.6 42 53.2 L38 52 Z"/>
     <rect x="35.8" y="50.6" width="2.4" height="2" rx="0.6"/>
     <path d="M32.9 50.8 L35.2 51.4 M38.8 51.4 L41.1 50.8" fill="none" stroke="#56647B" stroke-width="0.45"/>
+  </g>
+  <!-- Small sleeved hands tucked under the side locks; live wand pivots remain at (4,48)/(68,48). -->
+  <g id="arm-left" stroke="#121722" stroke-width="0.5" stroke-linejoin="round">
+    <path d="M20 50.4 Q16.2 50 14 51.5 L14.5 55.1 Q17.4 55.3 20.4 54.3 Z" fill="#292E3F"/>
+    <path d="M14.4 51.7 Q12.4 51.2 11.6 52.6 Q11.3 54.3 12.9 54.8 Q14.2 55 14.8 54.4 Z" fill="#FCFBFF" stroke="#34394A"/>
+    <path d="M15.1 51.4 L15.6 55" fill="none" stroke="#F7F9FF" stroke-width="0.55"/>
+  </g>
+  <g id="arm-right" stroke="#121722" stroke-width="0.5" stroke-linejoin="round">
+    <path d="M54 50.4 Q57.8 50 60 51.5 L59.5 55.1 Q56.6 55.3 53.6 54.3 Z" fill="#292E3F"/>
+    <path d="M59.6 51.7 Q61.6 51.2 62.4 52.6 Q62.7 54.3 61.1 54.8 Q59.8 55 59.2 54.4 Z" fill="#FCFBFF" stroke="#34394A"/>
+    <path d="M58.9 51.4 L58.4 55" fill="none" stroke="#F7F9FF" stroke-width="0.55"/>
   </g>
   <g id="long-hair-sides" fill="url(#hair-lock-g)" stroke="#252B3B" stroke-width="0.7" stroke-linejoin="round">
     <path d="M18 34 C12 42 19 50 17 58 Q16 63 11 66 C21 65 25 57 21 48 Q17 42 21 35 Z"/>
@@ -123,17 +134,6 @@
   </g>
   <g id="silver-hairpins" fill="none" stroke="#C7CFDD" stroke-width="0.7" stroke-linecap="round">
     <path d="M48.8 36.7 L52.5 33.5 M50.3 39 L53.5 36.2"/>
-  </g>
-  <!-- Costume nubs attach at the lower body sides; live wand pivots remain at (4,48)/(68,48). -->
-  <g id="arm-left" stroke="#34394A" stroke-width="0.65">
-    <path d="M14 51 Q10 50 10 54.5 Q10.4 58 13 57.7 L17 55 Z" fill="#FCFBFF"/>
-    <path d="M10.2 51.8 Q13 52.4 15 50.8 L16 53.4 Q13.8 55 10.1 54.3 Z" fill="#F7F9FF"/>
-    <circle cx="12.4" cy="53" r="0.48" fill="#C7A66A" stroke="none"/>
-  </g>
-  <g id="arm-right" stroke="#34394A" stroke-width="0.65">
-    <path d="M60 51 Q64 50 64 54.5 Q63.6 58 61 57.7 L57 55 Z" fill="#FCFBFF"/>
-    <path d="M63.8 51.8 Q61 52.4 59 50.8 L58 53.4 Q60.2 55 63.9 54.3 Z" fill="#F7F9FF"/>
-    <circle cx="61.6" cy="53" r="0.48" fill="#C7A66A" stroke="none"/>
   </g>
   <g id="coffee-mug" stroke="#121722" stroke-width="0.55">
     <path d="M40 59.6 C44 58.8 44 63.1 40 62.9" fill="none" stroke="#8998B0" stroke-width="1"/>

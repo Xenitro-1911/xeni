@@ -24,7 +24,7 @@ const MIN = 60 * SEC;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const at = (ms) => new Date(NOW + ms).toISOString();
-const reminder = (over = {}) => ({ id: 'a', title: 't', dueAt: at(HOUR), repeat: 'none', done: false, snoozedUntil: null, ...over });
+const reminder = (over = {}) => ({ id: 'a', title: 't', dueAt: at(HOUR), repeat: 'none', snoozedUntil: null, ...over });
 
 test('each range of the future', () => {
   assert.strictEqual(c.countdownText(reminder({ dueAt: at(2 * DAY + 3 * HOUR + 10 * MIN) }), NOW), 'in 2d 3h');
@@ -57,11 +57,10 @@ test('overdue counts up in the same units', () => {
   assert.strictEqual(c.countdownText(reminder({ dueAt: at(-500) }), NOW), 'due now');
 });
 
-test('no time set; a finished reminder shows nothing', () => {
+test('no time set; no reminder at all shows nothing (a finished one is deleted, never hovered)', () => {
   assert.strictEqual(c.countdownText(reminder({ dueAt: null }), NOW), 'No time set');
-  assert.strictEqual(c.countdownText(reminder({ done: true }), NOW), null);
-  assert.strictEqual(c.countdownText(reminder({ done: true, dueAt: null }), NOW), null);
   assert.strictEqual(c.countdownText(null, NOW), null);
+  assert.strictEqual(c.countdownText(undefined, NOW), null);
 });
 
 test('the scheduler\'s moment: a snooze replaces the due time', () => {
@@ -70,7 +69,6 @@ test('the scheduler\'s moment: a snooze replaces the due time', () => {
   assert.strictEqual(c.countdownText(r, NOW), 'in 10 min');
   // The snooze passed too: overdue from the snooze, as the scheduler fires at it.
   assert.strictEqual(c.countdownText(reminder({ dueAt: at(-HOUR), snoozedUntil: at(-5 * MIN) }), NOW), 'overdue 5 min');
-  assert.strictEqual(c.dueMoment(reminder({ done: true })), null);
   assert.strictEqual(c.dueMoment(reminder({ dueAt: null })), null);
 });
 
