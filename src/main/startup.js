@@ -1,11 +1,10 @@
 // Start with Windows: Xeni as a login item of the current user (HKCU Run value "Xeni", written by
-// Electron's app.setLoginItemSettings; nothing native of our own).
+// Electron's app.setLoginItemSettings; read-only registry inspection repairs relocated paths).
 //
 //   storage   settings.json in userData, through settings.js (its one owner, which validates,
 //             debounces and writes it atomically): startWithWindows (the saved choice) and
 //             startupDefaultApplied (booleans); missing, unreadable or wrong = defaults (false)
-//   default   on: the first time the packaged app runs (startupDefaultApplied false) it registers
-//             and sets the flag. From then on the saved choice wins: a later start only puts the
+//   default   off: a fresh ZIP never registers without the user's choice. Later starts put the
 //             registry in line with it (on: registered if there is no entry at all; off: removed),
 //             and never turns an entry back on that was disabled in Task Manager > Startup apps
 //   menu      the tick shows what Windows will really do, read each time the menu opens: a Run
@@ -14,18 +13,45 @@
 //             (settings key startWithWindows, defined in index.js on state() and set())
 //   dev       only the packaged app registers (never electron.exe): in dev it is unavailable
 //
-// The entry starts the installed exe (process.execPath) with no arguments: a normal, quiet start.
+// The entry starts this extracted exe (process.execPath) with no arguments: a quiet start.
 // settings.init() must have run first (index.js).
 
 const { app } = require('electron');
 const { describeError } = require('./errors');
 const store = require('./settings');
+const { systemDll } = require('./sysdll');
 
 const VALUE_NAME = 'Xeni';
 
 // The Run value's name: always VALUE_NAME in the app; a test can use a throwaway name instead,
 // so it never touches the real entry.
 let valueName = VALUE_NAME;
+let registry;
+
+// Query by value name, not executable path: after a move Electron's path lookup misses it.
+function readRegistryValue(key, flags) {
+  if (!registry) {
+    const koffi = require('koffi');
+    registry = koffi.load(systemDll('advapi32.dll')).func('__stdcall', 'RegGetValueW', 'long',
+      ['intptr_t', 'str16', 'str16', 'uint32', 'void *', 'void *', koffi.inout(koffi.pointer('uint32'))]);
+  }
+  const data = Buffer.alloc(65536);
+  const size = [data.length];
+  const status = registry(-2147483647, key, valueName, flags, null, data, size);
+  if (status === 2) return null; // missing value
+  if (status !== 0) throw new Error('startup registry value could not be read');
+  return data.subarray(0, size[0]);
+}
+
+function registeredItem() {
+  const command = readRegistryValue('Software\\Microsoft\\Windows\\CurrentVersion\\Run', 2);
+  const approval = readRegistryValue('Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run', 8);
+  return {
+    path: command ? command.toString('utf16le').replace(/\0+$/, '').replace(/^"(.*)"$/, '$1') : null,
+    // Preserve Windows' disabled bit even when the old executable no longer exists.
+    enabled: !approval || (approval.length >= 4 && (approval.readUInt32LE(0) & 1) === 0),
+  };
+}
 
 // --- The login item -------------------------------------------------------------------------------
 
@@ -56,8 +82,8 @@ function loginItem() {
 }
 
 // Registers (and enables, also an entry disabled in Task Manager) or removes the Run value.
-function register(on) {
-  app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: [], name: valueName, enabled: true });
+function register(on, enabled = true) {
+  app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: [], name: valueName, enabled });
 }
 
 // At startup: the default once, then the registry in line with the saved choice.
@@ -65,15 +91,14 @@ function init() {
   if (!available()) return;
   try {
     if (!store.read('startupDefaultApplied')) {
-      register(true);
-      store.write('startWithWindows', true);
+      store.write('startWithWindows', false);
       store.write('startupDefaultApplied', true);
-      return;
     }
     const wanted = store.read('startWithWindows');
-    const entries = loginItem().items;
-    if (wanted && entries.length === 0) register(true); // gone (e.g. uninstalled, reinstalled)
-    else if (!wanted && entries.length > 0) register(false);
+    const entry = registeredItem();
+    if (wanted && (!entry.path || entry.path.toLowerCase() !== process.execPath.toLowerCase())) {
+      register(true, entry.enabled); // repair the path, keeping Task Manager's disabled state
+    } else if (!wanted && entry.path) register(false, entry.enabled);
   } catch (err) {
     console.warn('[xeni] start with Windows unavailable:', describeError(err));
   }

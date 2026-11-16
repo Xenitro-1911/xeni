@@ -44,7 +44,20 @@ for (const file of [csc, source, ...references]) {
   }
 }
 
-fs.rmSync(exe, { force: true });
+// Windows can retain the executable briefly after its process exits.
+for (let attempt = 0; ; attempt++) {
+  try {
+    fs.rmSync(exe, { force: true });
+    break;
+  } catch (err) {
+    if (!['EPERM', 'EBUSY'].includes(err.code)) throw err;
+    if (attempt === 4) {
+      console.error('build:helper: cannot replace XeniMedia.exe: a running Xeni or XeniMedia.exe may be holding the file. Quit Xeni and its media helper, then retry.');
+      process.exit(1);
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+  }
+}
 execFileSync(
   csc,
   [

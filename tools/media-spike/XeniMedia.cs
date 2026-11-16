@@ -31,6 +31,8 @@ using Windows.Storage.Streams;
 internal static class XeniMedia
 {
     const int MAX_ART_BYTES = 2 * 1024 * 1024;
+    const uint MAX_ART_DIMENSION = 4096;
+    const ulong MAX_ART_PIXELS = 4096UL * 4096UL; // at most 64 MiB for BGRA pixels
     const int CALL_TIMEOUT_MS = 3000; // a player that doesn't answer can't block the helper
     const int SETTLE_MS = 40; // one player action fires several events: read once they settle
 
@@ -252,7 +254,10 @@ internal static class XeniMedia
             {
                 if (source.Size == 0 || source.Size > (ulong)MAX_ART_BYTES) return;
                 BitmapDecoder decoder = Wait(BitmapDecoder.CreateAsync(source));
-                SoftwareBitmap bitmap = Wait(decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied));
+                if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0 ||
+                    decoder.PixelWidth > MAX_ART_DIMENSION || decoder.PixelHeight > MAX_ART_DIMENSION ||
+                    (ulong)decoder.PixelWidth * decoder.PixelHeight > MAX_ART_PIXELS) return;
+                using (SoftwareBitmap bitmap = Wait(decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied)))
                 using (InMemoryRandomAccessStream png = new InMemoryRandomAccessStream())
                 {
                     BitmapEncoder encoder = Wait(BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, png));
@@ -393,29 +398,84 @@ internal static class XeniMedia
     // interop assembly is needed.
     static T Wait<T>(IAsyncOperation<T> operation)
     {
+        object completionGate = new object();
+        bool waiting = true;
+        bool consumed = false;
         using (ManualResetEventSlim done = new ManualResetEventSlim(false))
         {
-            operation.Completed = (op, status) => done.Set();
-            if (!done.Wait(CALL_TIMEOUT_MS))
+            try
             {
-                try { operation.Cancel(); } catch { }
-                throw new TimeoutException();
+                operation.Completed = (op, status) =>
+                {
+                    lock (completionGate)
+                    {
+                        if (waiting) done.Set();
+                        else
+                        {
+                            // A timed-out decode can still finish with an owned bitmap/stream.
+                            try { IDisposable value = (object)op.GetResults() as IDisposable; if (value != null) value.Dispose(); } catch { }
+                            try { op.Close(); } catch { }
+                        }
+                    }
+                };
+                if (!done.Wait(CALL_TIMEOUT_MS))
+                {
+                    try { operation.Cancel(); } catch { }
+                    throw new TimeoutException();
+                }
+                T result = operation.GetResults();
+                consumed = true;
+                return result;
             }
-            return operation.GetResults(); // throws if the call failed or was cancelled
+            finally
+            {
+                lock (completionGate)
+                {
+                    waiting = false; // late callbacks cannot touch done after this lock
+                    if (done.IsSet)
+                    {
+                        if (!consumed)
+                        {
+                            try { IDisposable value = (object)operation.GetResults() as IDisposable; if (value != null) value.Dispose(); } catch { }
+                        }
+                        try { operation.Close(); } catch { }
+                    }
+                }
+            }
         }
     }
 
     static void Wait(IAsyncAction action)
     {
+        object completionGate = new object();
+        bool waiting = true;
         using (ManualResetEventSlim done = new ManualResetEventSlim(false))
         {
-            action.Completed = (op, status) => done.Set();
-            if (!done.Wait(CALL_TIMEOUT_MS))
+            try
             {
-                try { action.Cancel(); } catch { }
-                throw new TimeoutException();
+                action.Completed = (op, status) =>
+                {
+                    lock (completionGate)
+                    {
+                        if (waiting) done.Set();
+                        else { try { op.Close(); } catch { } }
+                    }
+                };
+                if (!done.Wait(CALL_TIMEOUT_MS))
+                {
+                    try { action.Cancel(); } catch { }
+                    throw new TimeoutException();
+                }
+                action.GetResults();
             }
-            action.GetResults();
+            finally
+            {
+                lock (completionGate)
+                {
+                    waiting = false;
+                    if (done.IsSet) { try { action.Close(); } catch { } }
+                }
+            }
         }
     }
 

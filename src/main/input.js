@@ -6,12 +6,12 @@
 //
 // The existing drag watcher uses:
 //   GetAsyncKeyState(VK_LBUTTON)  whether the left mouse button is down right now
-// It only reads that one button's state. It never reads other keys, never hooks or changes
-// input, and never touches any window. The watcher reads nothing about the cursor: main reads the
+// The watcher reads only that button. The paste path also checks modifiers and target identity.
+// The watcher reads nothing about the cursor: main reads the
 // cursor position itself (screen.getCursorScreenPoint), in its cursor watch and hit poll.
 // While an elevated window is active, Windows reports the button as up to Xeni.
 // If koffi or user32 is unavailable, nothing is polled and the button reads as up.
-// Snippet delivery additionally uses exactly SendInput and GetCursorPos (lazily bound).
+// Snippet delivery additionally binds input, hit-test, control-state and clipboard-sequence APIs.
 // It sends one left click, one Ctrl+V and a cursor restore; never arbitrary keys or text.
 // The drop prompt also reuses the mouse-only sequence for one guarded click inside Xeni.
 
@@ -111,6 +111,14 @@ function nativePaste() {
     pasteNative = {
       SendInput: lib.func('__stdcall', 'SendInput', 'uint32_t', ['uint32_t', 'void *', 'int']),
       GetCursorPos: lib.func('__stdcall', 'GetCursorPos', 'int', [koffi.out(koffi.pointer(point))]),
+      WindowFromPoint: lib.func('__stdcall', 'WindowFromPoint', 'void *', [point]),
+      GetAncestor: lib.func('__stdcall', 'GetAncestor', 'void *', ['void *', 'uint32']),
+      GetClassNameW: lib.func('__stdcall', 'GetClassNameW', 'int', ['void *', 'void *', 'int']),
+      IsWindowEnabled: lib.func('__stdcall', 'IsWindowEnabled', 'int', ['void *']),
+      IsWindowVisible: lib.func('__stdcall', 'IsWindowVisible', 'int', ['void *']),
+      GetWindowLongW: lib.func('__stdcall', 'GetWindowLongW', 'int32', ['void *', 'int']),
+      GetGUIThreadInfo: lib.func('__stdcall', 'GetGUIThreadInfo', 'int', ['uint32', 'void *']),
+      GetClipboardSequenceNumber: lib.func('__stdcall', 'GetClipboardSequenceNumber', 'uint32', []),
     };
   } catch (err) {
     console.warn('[xeni] snippet paste unavailable:', describeError(err));
@@ -134,6 +142,66 @@ function isPointInsideXeni(point, onError = true) {
 
 const INPUT_SIZE = 40;
 const ABSOLUTE_MOVE = 0x0001 | 0x8000 | 0x4000; // MOVE | ABSOLUTE | VIRTUALDESK
+
+function modifiersHeld() {
+  if (!getAsyncKeyState) return true;
+  // Check both sides of every modifier; no automatic paste while any is down.
+  return [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c]
+    .some((key) => (getAsyncKeyState(key) & KEY_DOWN) !== 0);
+}
+
+function clipboardSequence() {
+  try { return nativePaste()?.GetClipboardSequenceNumber() || null; } catch { return null; }
+}
+
+function editableControl(native, hwnd) {
+  if (!native.IsWindowEnabled(hwnd) || !native.IsWindowVisible(hwnd)) return false;
+  const name = Buffer.alloc(512);
+  const length = native.GetClassNameW(hwnd, name, 256);
+  const cls = name.toString('utf16le', 0, Math.max(0, length) * 2);
+  // Custom/browser controls cannot be verified safely by their HWND; leave those clipboard-only.
+  if (!/^(Edit|RichEdit\w*|WindowsForms10\.(?:EDIT|RichEdit)\..*)$/i.test(cls)) return false;
+  const style = native.GetWindowLongW(hwnd, -16); // GWL_STYLE
+  return style !== 0 && !(style & (0x0800 | 0x0020)); // ES_READONLY | ES_PASSWORD
+}
+
+function capturePasteTarget(point) {
+  try {
+    const native = nativePaste();
+    if (!native || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || isPointInsideXeni(point)) return null;
+    const physical = require('electron').screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) });
+    const hwnd = native.WindowFromPoint(physical);
+    if (!hwnd || !editableControl(native, hwnd)) return null;
+    const focus = require('./focus');
+    const control = focus.windowIdentity(hwnd);
+    const root = focus.windowIdentity(native.GetAncestor(hwnd, 2)); // GA_ROOT
+    if (!control || !root || root.pid === process.pid || control.pid !== root.pid) return null;
+    return Object.freeze({ control, root, x: physical.x, y: physical.y });
+  } catch {
+    return null;
+  }
+}
+
+function validatePasteTarget(target, point, foreground = false) {
+  try {
+    const native = nativePaste();
+    if (!native || !target || modifiersHeld()) return false;
+    const physical = require('electron').screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) });
+    if (physical.x !== target.x || physical.y !== target.y ||
+        BigInt(native.WindowFromPoint(physical) || 0) !== target.control.hwnd ||
+        BigInt(native.GetAncestor(target.control.hwnd, 2) || 0) !== target.root.hwnd ||
+        !editableControl(native, target.control.hwnd)) return false;
+    const focus = require('./focus');
+    if (!focus.matchesIdentity(target.control) || !focus.matchesIdentity(target.root)) return false;
+    if (!foreground) return true;
+    const info = Buffer.alloc(72); // x64 GUITHREADINFO
+    info.writeUInt32LE(info.length);
+    return focus.isForegroundWindow(target.root) && native.GetGUIThreadInfo(target.control.tid, info) !== 0 &&
+      info.readBigUInt64LE(16) === target.control.hwnd; // hwndFocus
+  } catch {
+    return false;
+  }
+}
 
 function mouseEvent(flags, x = 0, y = 0) {
   const buffer = Buffer.alloc(INPUT_SIZE);
@@ -173,17 +241,34 @@ async function clickSnippetPrompt(point) {
   }
 }
 
-async function pasteAtPoint(point) {
-  return inputAtPoint(point, false);
+async function pasteAtPoint(point, target, sequence) {
+  return inputAtPoint(point, false, target, sequence);
 }
 
-async function inputAtPoint(point, ownPrompt) {
+async function inputAtPoint(point, ownPrompt, pasteTarget, sequence) {
   const native = nativePaste();
   if (!native || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
       isPointInsideXeni(point, !ownPrompt) !== ownPrompt) return false;
   let restore = null;
   let result = false;
+  const held = new Map();
+  const insert = (items) => {
+    const count = native.SendInput(items.length, Buffer.concat(items), INPUT_SIZE);
+    for (const event of items.slice(0, Math.max(0, Math.min(items.length, count)))) {
+      if (event.readUInt32LE(0) === 1) {
+        const key = event.readUInt16LE(8);
+        if (event.readUInt32LE(12) & 2) held.delete(`key:${key}`);
+        else held.set(`key:${key}`, keyEvent(key, true));
+      } else {
+        const flags = event.readUInt32LE(20);
+        if (flags & 2) held.set('left', mouseEvent(4));
+        if (flags & 4) held.delete('left');
+      }
+    }
+    return count === items.length;
+  };
   try {
+    if (!ownPrompt && (!sequence || clipboardSequence() !== sequence || !validatePasteTarget(pasteTarget, point))) return false;
     const { screen } = require('electron');
     const target = screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) });
     // Convert each display independently: multiplying a global DIP coordinate by one display's
@@ -199,19 +284,28 @@ async function inputAtPoint(point, ownPrompt) {
     const original = absolutePoint(cursor, bounds);
     restore = mouseEvent(ABSOLUTE_MOVE, original.x, original.y);
     const at = absolutePoint(target, bounds);
-    const click = Buffer.concat([mouseEvent(ABSOLUTE_MOVE, at.x, at.y), mouseEvent(0x0002), mouseEvent(0x0004)]);
-    if (native.SendInput(3, click, INPUT_SIZE) !== 3) return false;
+    // Recheck immediately before insertion, after coordinate and cursor preparation.
+    if (!ownPrompt && (clipboardSequence() !== sequence || !validatePasteTarget(pasteTarget, point))) return false;
+    if (!insert([mouseEvent(ABSOLUTE_MOVE, at.x, at.y), mouseEvent(0x0002), mouseEvent(0x0004)])) return false;
     await new Promise((resolve) => setTimeout(resolve, 80));
     if (ownPrompt) {
       result = true;
     } else {
-      if (!require('./focus').isForegroundOutsideXeni()) return false;
-      const keys = Buffer.concat([keyEvent(0x11, false), keyEvent(0x56, false), keyEvent(0x56, true), keyEvent(0x11, true)]);
-      result = native.SendInput(4, keys, INPUT_SIZE) === 4;
+      if (clipboardSequence() !== sequence || !validatePasteTarget(pasteTarget, point, true)) return false;
+      result = insert([keyEvent(0x11, false), keyEvent(0x56, false), keyEvent(0x56, true), keyEvent(0x11, true)]);
     }
   } catch {
     result = false;
   } finally {
+    // Release only downs confirmed inserted by SendInput; retry boundedly if Windows is busy.
+    for (const release of [...held.values()].reverse()) {
+      let released = false;
+      for (let attempt = 0; attempt < 3 && !released; attempt++) {
+        try { released = native.SendInput(1, release, INPUT_SIZE) === 1; } catch { /* retry */ }
+      }
+      if (!released) console.warn('[xeni] input release was blocked by Windows');
+      result = false;
+    }
     if (restore) {
       try {
         if (native.SendInput(1, restore, INPUT_SIZE) !== 1) result = false;
@@ -231,6 +325,9 @@ module.exports = {
   isLeftButtonDown,
   isPointInsideXeni,
   pasteAtPoint,
+  capturePasteTarget,
+  validatePasteTarget,
+  clipboardSequence,
   clickSnippetPrompt,
   on: (name, listener) => events.on(name, listener),
 };

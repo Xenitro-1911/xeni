@@ -92,8 +92,10 @@ function createSnippetFlow(deps) {
       if (inside) return idle(); // released over Xeni itself: nothing
       const snippet = deps.get(id);
       if (!snippet) return idle();
-      if (snippet.input) ask(snippet, 'deliver', point);
-      else finish(id, 'deliver', snippet.text, point);
+      // Keep the capability with the main-owned point across a potentially long prompt.
+      const drop = Object.defineProperty({ ...point }, 'target', { value: require('./input').capturePasteTarget(point) });
+      if (snippet.input) ask(snippet, 'deliver', drop);
+      else finish(id, 'deliver', snippet.text, drop);
     },
 
     // { ok, asking }: ok false when it can't start (another flow runs, or no such snippet).
