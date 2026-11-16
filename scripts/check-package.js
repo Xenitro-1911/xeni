@@ -20,8 +20,9 @@ const EXPECTED_FUSES = {
   EnableNodeCliInspectArguments: false,
   EnableEmbeddedAsarIntegrityValidation: true,
   OnlyLoadAppFromAsar: true,
-  GrantFileProtocolExtraPrivileges: false,
+  GrantFileProtocolExtraPrivileges: true,
 };
+const FILE_PROTOCOL_REASON = 'must stay on while the page loads via file:// from app.asar';
 const ALLOWED = [
   /^package\.json$/,
   /^src(\/|$)/,
@@ -70,7 +71,8 @@ function configChecks() {
   report(build.win.requestedExecutionLevel === 'asInvoker', 'config: asInvoker');
   for (const [name, wanted] of Object.entries(EXPECTED_FUSES)) {
     const key = name[0].toLowerCase() + name.slice(1);
-    report(build.electronFuses?.[key] === wanted, `config: fuse ${name}`);
+    report(build.electronFuses?.[key] === wanted, `config: fuse ${name} ${wanted ? 'on' : 'off'}`,
+      name === 'GrantFileProtocolExtraPrivileges' ? FILE_PROTOCOL_REASON : '');
   }
   report(iconImages().map((image) => image.size).join() === ICO_SIZES.join(), 'config: ICO contains 16,24,32,48,64,128,256 px RGBA PNGs');
 }
@@ -99,7 +101,8 @@ async function checkFolder(root) {
   report(machine === 0x8664, 'Xeni.exe is Windows x64');
   const wire = await getCurrentFuseWire(exe);
   for (const [name, wanted] of Object.entries(EXPECTED_FUSES)) {
-    report(wire[FuseV1Options[name]] === (wanted ? 49 : 48), `fuse ${name} ${wanted ? 'on' : 'off'}`);
+    report(wire[FuseV1Options[name]] === (wanted ? 49 : 48), `fuse ${name} ${wanted ? 'on' : 'off'}`,
+      name === 'GrantFileProtocolExtraPrivileges' ? FILE_PROTOCOL_REASON : '');
   }
   const integrity = entries.filter((entry) => entry.type === 'INTEGRITY').map((entry) => Buffer.from(entry.bin).toString('utf8')).join('\n');
   const headerHash = hash(asar.getRawHeader(archive).headerString);
