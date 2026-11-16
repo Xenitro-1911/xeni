@@ -309,11 +309,21 @@ function expand() {
   launcherPanelShown(); // launcher.js: island 1 starts on the home layer
 }
 
+// Hover previews and the reminders' 1 s countdown must not survive the panel closing (their
+// mouseleave may never come). Both live in files loaded after this one.
+function clearTransientViews() {
+  if (typeof hideFeaturePreview === 'function') hideFeaturePreview();
+  if (window.XeniReminders && typeof window.XeniReminders.hideCountdown === 'function') window.XeniReminders.hideCountdown();
+  if (typeof clearPendingFieldFocus === 'function') clearPendingFieldFocus();
+}
+
 function collapse() {
   cancelCollapse();
   forgetMascotSpot();
   if (!isExpanded()) return;
   releaseFieldFocus();
+  releaseKeyboard('reminders-editor'); // the reminders editor's own holder (editor-view.js)
+  clearTransientViews();
   onMascotStateChange(false);
   markShapeAnimating();
   startShapeAnimation('collapse');
@@ -359,6 +369,13 @@ for (const piece of [document.getElementById('body'), document.querySelector('.d
   piece.addEventListener('transitionend', (event) => {
     if (event.target !== piece || event.propertyName !== 'transform') return;
     endShapeAnimation();
+  });
+  // A transition cut short (a layout, a drag, a reversal) fires only transitioncancel. A reversal
+  // starts the new transition first, so only end the tracking when none is still running.
+  piece.addEventListener('transitioncancel', (event) => {
+    if (event.target !== piece || event.propertyName !== 'transform') return;
+    const running = piece.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === 'transform');
+    if (!running) endShapeAnimation();
   });
 }
 
@@ -598,6 +615,28 @@ document.addEventListener('focusout', (event) => {
   if (needsKeyboard(event.target) && !needsKeyboard(event.relatedTarget)) releaseKeyboard('field');
 });
 
+// A press on a text field asks for the keyboard; Windows may grant the window focus only later.
+// One pending field and one named handler (never one listener per press): a newer press replaces
+// it, and it is dropped when the panel collapses or the field's view closes.
+let pendingFocusField = null;
+
+function onWindowFocusForField() {
+  const field = pendingFocusField;
+  clearPendingFieldFocus();
+  if (field && field.isConnected && !field.closest('[hidden]') && isExpanded()) field.focus({ preventScroll: true });
+}
+
+function focusFieldWhenWindowFocused(field) {
+  if (document.hasFocus()) return;
+  pendingFocusField = field;
+  window.addEventListener('focus', onWindowFocusForField); // the same function: added once
+}
+
+function clearPendingFieldFocus() {
+  pendingFocusField = null;
+  window.removeEventListener('focus', onWindowFocusForField);
+}
+
 function releaseFieldFocus() {
   if (needsKeyboard(document.activeElement)) document.activeElement.blur();
   releaseKeyboard('field');
@@ -644,6 +683,7 @@ function cancelSettleAnimations() {
 // Lay out for a view from main, as a jump. Arriving in the notch (see the notch intro below)
 // it starts as the circle at the pill's centre, with the mascot and the island hidden.
 function applyLayout(next) {
+  endShapeAnimation(); // the jump below cancels any expand/collapse transition in progress
   cancelSettleAnimations();
   const intro = next.settle === 'notch' && !reducedMotion.matches;
   instantly(() => {
@@ -1007,6 +1047,12 @@ function startDrag(event) {
   dragState.active = true;
   clearLock();
   cancelCollapse();
+  // The panel is dropped below without collapse(): do its cleanup here, first, so the idle
+  // motion it re-arms is stopped again by the calls after it.
+  forgetMascotSpot();
+  onMascotStateChange(false);
+  clearTransientViews();
+  endShapeAnimation();
   cancelSettleAnimations();
   clearTimeout(settleTimer);
   stopBlinking();
@@ -1313,8 +1359,22 @@ mascotWrap.addEventListener('transitionend', (event) => {
 
 // Blink and glances run all the time (except with reduced motion, and paused during a drag).
 function idleMotionAllowed() {
-  return !reducedMotion.matches;
+  return !reducedMotion.matches && !powerPaused;
 }
+
+// The screen is locked or the system suspended (main's xeni:power): no idle timers meanwhile.
+let powerPaused = false;
+
+window.xeni.onPower((paused) => {
+  if (paused === powerPaused) return;
+  powerPaused = paused;
+  if (paused) {
+    stopBlinking();
+    stopGlancing();
+  } else {
+    resetIdleMotion();
+  }
+});
 
 // Blink: one-shot at a random 3-7s interval.
 function stopBlinking() {

@@ -135,7 +135,6 @@ async function openSnippetPrompt(request) {
         if (snippetAsk !== ask || ask.stage !== 'open') return;
         const focused = document.hasFocus();
         setSnippetPromptHint(!focused);
-        console.info('[TEMP-DIAG snippet-focus] renderer', { focused, fieldFocused: document.activeElement === snippetPromptInput });
       }, SNIPPET_PROMPT_HINT_MS);
     });
   }

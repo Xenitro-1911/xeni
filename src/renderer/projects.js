@@ -409,6 +409,7 @@ function openProjectForm(id) {
 // Back to the grid (cancel, back arrow, Escape, saved, or the layer closing).
 function closeProjectForm() {
   if (!projectsForm.classList.contains('open')) return;
+  clearPendingFieldFocus();
   releaseFieldFocus(); // the name field's keyboard goes back
   disarmRemove();
   projectsForm.classList.remove('open');
@@ -451,7 +452,7 @@ function showFormError(code) {
 formName.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
   requestKeyboard('field');
-  if (!document.hasFocus()) window.addEventListener('focus', () => formName.focus(), { once: true });
+  focusFieldWhenWindowFocused(formName); // app.js: one pending field, one handler
 });
 
 formName.addEventListener('input', () => {

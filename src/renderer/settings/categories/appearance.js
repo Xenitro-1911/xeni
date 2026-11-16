@@ -11,7 +11,7 @@
 //   - applying: a click on the centre card, or Enter / Space with the carousel focused, sets the
 //     skin (window.xeni.skins.set); the mascot changes at once (skins.js), whatever it is doing.
 //     The applied card has the blue outline and a check badge
-//   - it opens centred on the applied skin, and follows a change made elsewhere (api.onChanged)
+//   - it opens centred on the rendered skin, and follows successful renderer skin changes
 //   - a preview that doesn't load: a neutral placeholder with the skin's initial
 // Motion (settings.css, the Web Animations API): moving ~350 ms (transform and opacity only), the
 // centre card's small pop as it settles, the apply glow pulse and the badge's spring, the cards'
@@ -256,14 +256,24 @@ window.XeniSettings.registerCategory({
       }
       applying = true;
       const answer = await window.xeni.skins.set(skin.id).catch(() => null);
-      applying = false;
-      if (!alive) return;
+      if (!alive) { applying = false; return; }
       if (!answer || answer.ok !== true) {
+        applying = false;
         shakeMascot();
         return;
       }
-      applied = answer.id;
+      // IPC confirms the selection, not that its SVG survived renderer validation.
+      const selected = await window.xeni.skins.get().catch(() => null);
+      if (!alive) { applying = false; return; }
+      const rendered = window.XeniSkins.apply(selected);
+      applying = false;
+      applied = window.XeniSkins.currentId();
       renderApplied();
+      if (!rendered || applied !== skin.id) {
+        shakeMascot();
+        announce(`Couldn't apply ${skin.name}; showing ${skins.find((s) => s.id === applied)?.name || 'Classic'}`);
+        return;
+      }
       applyFeedback(card);
       announce(`${skin.name} applied`);
     }
@@ -366,8 +376,8 @@ window.XeniSettings.registerCategory({
       entrance();
     }
 
-    Promise.all([window.xeni.skins.list(), window.xeni.skins.get()])
-      .then(([list, skin]) => {
+    window.xeni.skins.list()
+      .then((list) => {
         if (!alive) return;
         const clean = Array.isArray(list)
           ? list.filter((s) => s && typeof s.id === 'string' && SKIN_ID.test(s.id) && typeof s.name === 'string' && s.name)
@@ -376,24 +386,28 @@ window.XeniSettings.registerCategory({
           picker.replaceChildren(ui.heading('Mascot style'), ui.note('No skins found'));
           return;
         }
-        build(clean, skin && typeof skin.id === 'string' ? skin.id : null);
+        build(clean, window.XeniSkins.currentId());
       })
       .catch(() => {
         if (alive) picker.replaceChildren(ui.heading('Mascot style'), ui.note('No skins found'));
       });
 
-    // Applied elsewhere (or confirmed by main): the badge moves, and the carousel follows it.
-    api.onChanged((change) => {
-      if (change.key !== 'mascot.skin' || typeof change.value !== 'string' || change.value === applied) return;
-      applied = change.value;
+    // Only actual SVG application moves the badge; a saved setting is not confirmation.
+    const onSkinApplied = () => {
+      if (!alive) return;
+      const id = window.XeniSkins.currentId();
+      if (id === applied) return;
+      applied = id;
       const index = skins.findIndex((skin) => skin.id === applied);
-      if (index >= 0 && index !== current) goTo(index);
+      if (!applying && index >= 0 && index !== current) goTo(index);
       else renderApplied();
-    });
+    };
+    document.addEventListener('xeni:mascot-skin', onSkinApplied);
 
     // Hidden (another category, or Settings closing): everything stops; the elements go with it.
     api.onHide(() => {
       alive = false;
+      document.removeEventListener('xeni:mascot-skin', onSkinApplied);
       clearTimeout(movingTimer);
       movingTimer = null;
       drag = null;

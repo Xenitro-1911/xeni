@@ -46,6 +46,7 @@ const WALL_MESSAGES = {
 let wallData = { max: 50, original: null, wallpapers: [] };
 let wallLayerOpen = false;
 let wallApplying = false;
+let wallPickPending = false;
 let wallPreviewTimer = null;
 let wallPreviewToken = 0;
 let wallPreviewBusy = false; // a preview request is on its way
@@ -255,13 +256,18 @@ function onWallAdded(result) {
 }
 
 // "+": Windows' file picker (the panel stays open meanwhile).
-function pickWallpapers() {
+async function pickWallpapers() {
+  if (wallPickPending) return;
+  wallPickPending = true;
   holdPanelOpen('wallpapers-dialog');
-  window.xeni
-    .wallpapersPick()
-    .then(onWallAdded)
-    .catch(() => shakeMascot())
-    .finally(() => releasePanelHold('wallpapers-dialog'));
+  try {
+    onWallAdded(await window.xeni.wallpapersPick());
+  } catch {
+    shakeMascot();
+  } finally {
+    wallPickPending = false;
+    releasePanelHold('wallpapers-dialog');
+  }
 }
 
 // shelf.js: a drag over the open wallpapers grid is for the wallpapers (the mascot doesn't open

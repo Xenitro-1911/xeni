@@ -734,6 +734,16 @@ function setSystemPaused(key, value) {
   const after = systemPaused.suspended || systemPaused.locked;
   system.setPaused(after);
   privacy.setPaused(after);
+  if (after !== before && !quitting) {
+    // The topmost pollers and the left-button poll rest too (and wake on unlock or resume).
+    if (after) {
+      topmostCheck?.pause();
+      inputWatch?.pause();
+    } else {
+      topmostCheck?.resume();
+      inputWatch?.resume();
+    }
+  }
   if (after !== before && win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
     win.webContents.send('xeni:power', after);
   }
@@ -835,14 +845,9 @@ function focusRestore() {
 ipcMain.on('xeni:keyboard', (event, wanted) => {
   if (!fromXeni(event) || typeof wanted !== 'boolean') return;
   if (wanted) {
-    const diagnostic = snippetFlow.state() === 'asking';
-    const before = diagnostic ? focusRestore().foregroundSnapshot(win.getNativeWindowHandle()) : null;
     if (!win.isFocused()) focusRestore().rememberForeground(win.getNativeWindowHandle());
     win.setFocusable(true);
     win.focus();
-    if (diagnostic) console.info('[TEMP-DIAG snippet-focus] initial', {
-      before, focusResult: 'void', after: focusRestore().foregroundSnapshot(win.getNativeWindowHandle()), electronFocused: win.isFocused(),
-    });
     reapplyClickThrough();
     raiseIfCovered();
     return;
@@ -1688,17 +1693,14 @@ ipcMain.handle('xeni:snippet-prompt-keyboard', (event, token, rect) => {
       y: bounds.y + (rect.y + rect.height / 2) * zoom };
     const focus = focusRestore();
     const handle = win.getNativeWindowHandle();
-    const before = focus.foregroundSnapshot(handle);
-    let focusResult = 'void';
     try {
       if (!win.isFocused()) focus.rememberForeground(handle);
       win.setFocusable(true);
       win.focus(); // Electron returns void: verify the foreground HWND instead.
-    } catch { focusResult = 'threw'; }
+    } catch { /* focus failed: the foreground check below decides */ }
     reapplyClickThrough();
     raiseIfCovered();
     const after = focus.foregroundSnapshot(handle);
-    console.info('[TEMP-DIAG snippet-focus] standard', { before, focusResult, after, electronFocused: win.isFocused() });
     if (after.isOwn) return true;
     if (!after.available) return false; // Unknown native state: preserve the click-to-type fallback.
     try {
@@ -1706,7 +1708,6 @@ ipcMain.handle('xeni:snippet-prompt-keyboard', (event, token, rect) => {
       // and button events are queued together, so do not wait for the next hit-test poll.
       win.setIgnoreMouseEvents(false);
       const inserted = await require('./input').clickSnippetPrompt(point);
-      console.info('[TEMP-DIAG snippet-focus] click', { inserted, after: focus.foregroundSnapshot(handle), electronFocused: win.isFocused() });
       return inserted;
     } catch {
       return false;

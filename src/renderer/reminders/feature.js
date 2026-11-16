@@ -81,7 +81,7 @@
     field.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       requestKeyboard('field');
-      if (!document.hasFocus()) window.addEventListener('focus', () => field.focus({ preventScroll: true }), { once: true });
+      focusFieldWhenWindowFocused(field); // app.js: one pending field, one handler
     });
   }
 
@@ -226,7 +226,12 @@
   api.onChanged(refreshCount);
   api.onChanged(refreshHovered);
   onViewChange((open) => {
-    if (!open) hideCountdown();
+    if (!open) {
+      hideCountdown();
+      clearPendingFieldFocus();
+    }
   });
+  // app.js collapse() clears the countdown with the panel: no 1 s interval survives it.
+  window.XeniReminders.hideCountdown = hideCountdown;
   refreshCount();
 })();

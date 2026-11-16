@@ -223,6 +223,7 @@ function renderLongIsland(instant = false) {
     longIslandDots.hidden = true;
   }
   renderSystemLine();
+  updateSystemWatch(); // the shown view or the prompt may have changed what can be seen
 }
 
 // From media.js: media shows (its view slides in) or goes (the system line slides back).
@@ -426,7 +427,9 @@ function closeSystemView() {
 // Main samples while the values can be seen: in the notch (collapsed or open; not docked or
 // being moved), or while the System view is open (docked too).
 function updateSystemWatch() {
-  const wanted = (stage.classList.contains('mode-notch') && !stage.classList.contains('dragging')) || systemViewOpen;
+  // Only while a value can be seen: the system line shown in the collapsed notch, or the System
+  // view open. (The sparkline history starts empty on a first open; it fills a second at a time.)
+  const wanted = systemLineVisible() || systemViewOpen;
   if (wanted === systemWatching) return;
   systemWatching = wanted;
   window.xeni.systemWatch(wanted);

@@ -450,6 +450,7 @@ window.XeniReminders.modules.editorView = {
       step = 0;
       document.removeEventListener('keydown', onKey);
       document.addEventListener('keydown', onKey);
+      ctx.holdPanel('editor', true); // an open editor keeps the panel (and its draft) open
       setHint(false);
       render();
       takeKeyboard();
@@ -466,6 +467,7 @@ window.XeniReminders.modules.editorView = {
       resetDelete();
       document.removeEventListener('keydown', onKey);
       giveKeyboardBack();
+      ctx.holdPanel('editor', false); // a set: releasing when nothing is held is harmless
       setHint(false);
       render();
       // Back on step 1 while hidden (display: none, so no slide shows): the next open starts there.
@@ -680,6 +682,12 @@ window.XeniReminders.modules.editorView = {
       if (!draft.titleTouched && document.activeElement !== mainField) mainField.value = found.title;
       render();
     });
+
+    // The panel closing (it is held open, but a drag, Settings or a prompt can still take it away,
+    // as snippets.js handles it): the editor closes with it, so nothing hidden keeps the keyboard.
+    new MutationObserver(() => {
+      if (editing && !isExpanded()) close();
+    }).observe(stage, { attributes: true, attributeFilter: ['class'] });
 
     render();
   },

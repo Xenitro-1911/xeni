@@ -214,22 +214,56 @@ window.XeniReminders.modules.notch = {
     function enqueueDue(reminder) {
       const result = core.addDue(reminder, Date.now());
       if (result === 'merged-shown') renderShown();
-      else if (result !== 'duplicate') pump();
+      else if (result !== 'duplicate') {
+        heldNotified = false; // a new item gets its own fallback
+        pump();
+      }
     }
 
     function enqueueMissed(count) {
       core.addMissed(count);
+      heldNotified = false;
       pump();
+    }
+
+    // The fallback for an alert held back (the panel is open or locked, a prompt has the island):
+    // after HELD_FALLBACK_MS a short chime and the mascot's wake-up say something is waiting; the
+    // alert itself still shows (loud, as ever) once the island is free. One timer, armed only
+    // when none runs (pump runs on every class change, so it is never re-armed there), and once
+    // per queued item (heldNotified).
+    const HELD_FALLBACK_MS = 10000;
+    let heldTimer = null;
+    let heldNotified = false;
+
+    function clearHeldFallback() {
+      clearTimeout(heldTimer);
+      heldTimer = null;
+    }
+
+    function armHeldFallback() {
+      if (heldTimer !== null || heldNotified) return;
+      heldTimer = setTimeout(() => {
+        heldTimer = null;
+        if (!core.pending() || core.shown() || !held()) return;
+        heldNotified = true;
+        playHeldChime();
+        wakeUp(); // app.js: a short yawn and blink where Xeni is
+      }, HELD_FALLBACK_MS);
     }
 
     // Shows the next alert when it can; goes home after a visit once there is nothing left.
     function pump() {
       if (core.shown() || starting || gapTimer || visit.going) return;
       if (!core.pending()) {
+        clearHeldFallback();
+        heldNotified = false;
         if (visit.here && !isExpanded() && !stage.classList.contains('dragging')) leaveNotch();
         return;
       }
-      if (held()) return; // an event calls pump again (observers below)
+      if (held()) {
+        armHeldFallback();
+        return; // an event calls pump again (observers below)
+      }
       if (isCircle()) {
         goToNotch();
         return;
@@ -292,6 +326,8 @@ window.XeniReminders.modules.notch = {
         }
       }
       const { startSound } = core.show(item, Date.now());
+      clearHeldFallback();
+      heldNotified = false;
       renderShown();
       alertTimer = setTimeout(() => dismiss('timeout'), ALERT_MS);
       document.addEventListener('keydown', onAlertKey);
@@ -447,6 +483,43 @@ window.XeniReminders.modules.notch = {
       }
       if (alarm === instance) alarm = null;
       if (!alarm && alarmContext) alarmContext.suspend().catch(() => {});
+    }
+
+    // The held-alert chime: three soft notes, far quieter than the alarm, on the alarm's context.
+    // It never touches `alarm`, so a real alert starting or stopping is unaffected.
+    function playHeldChime() {
+      try {
+        if (!alarmContext) alarmContext = new AudioContext();
+        const context = alarmContext;
+        context.resume().catch(() => {});
+        const start = context.currentTime + 0.05;
+        let ended = 0;
+        const notes = [[880, 0], [1318.5, 0.18], [1760, 0.36]];
+        for (const [frequency, offset] of notes) {
+          const oscillator = context.createOscillator();
+          const gain = context.createGain();
+          const at = start + offset;
+          oscillator.type = 'sine';
+          oscillator.frequency.value = frequency;
+          gain.gain.setValueAtTime(0.0001, at);
+          gain.gain.exponentialRampToValueAtTime(0.25, at + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
+          oscillator.connect(gain).connect(context.destination);
+          oscillator.start(at);
+          oscillator.stop(at + 0.32);
+          oscillator.onended = () => {
+            try {
+              oscillator.disconnect();
+              gain.disconnect();
+            } catch {
+              // Already disconnected.
+            }
+            if (++ended === notes.length && !alarm) context.suspend().catch(() => {});
+          };
+        }
+      } catch {
+        // No audio: the mascot's wake-up still shows it.
+      }
     }
 
     // Cuts the alarm off now (a short fade, then every pending note is stopped on the audio clock).

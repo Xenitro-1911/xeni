@@ -36,6 +36,35 @@
   ];
 
   let shownId = null;
+  // Independent of main's skin files/IPC, so even a failed first load has visible artwork.
+  const FALLBACK = {
+    id: 'classic', glow: '#3ddc84', accent: '#eceef3', tintHolding: '#c3e0fd', tintZip: '#ffd9e8',
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72">
+      <defs>
+        <linearGradient id="mascot-shade" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0.45" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe3ea"/>
+        </linearGradient>
+      </defs>
+      <rect x="6" y="8" width="62" height="60" rx="22" fill="url(#mascot-shade)"/>
+      <rect class="shelf-tint" x="6" y="8" width="62" height="60" rx="22" fill="#c3e0fd"/>
+      <rect class="zip-tint" x="6" y="8" width="62" height="60" rx="22" fill="#ffd9e8"/>
+      <g class="eyes" id="eyes" fill="#141518">
+        <ellipse class="eye" cx="30.5" cy="42" rx="3.4" ry="5"/>
+        <ellipse class="eye" cx="43.5" cy="42" rx="3.4" ry="5"/>
+      </g>
+      <ellipse class="yawn-mouth" cx="37" cy="53" rx="3" ry="3.6" fill="#141518"/>
+      <ellipse class="drop-mouth" cx="37" cy="53" rx="3.8" ry="4.4" fill="#141518"/>
+      <circle cx="13" cy="14" r="9" fill="#000"/>
+      <circle class="status-light" cx="13" cy="14" r="7"/>
+      <g class="status-glyph"/>
+      <g class="lock-badge">
+        <circle cx="61" cy="14" r="9" fill="#000"/>
+        <circle cx="61" cy="14" r="7" fill="#2a2a2e"/>
+        <path class="lock-shackle" d="M59.4 13.2 V11.6 a1.6 1.6 0 0 1 3.2 0 V13.2" fill="none" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/>
+        <rect class="lock-body" x="58.2" y="13" width="5.6" height="4.4" rx="1" fill="#fff"/>
+      </g>
+    </svg>`,
+  };
 
   const badValue = (value) => /javascript\s*:/i.test(value) || /url\(\s*['"]?(?!#)/i.test(value) || /@import/i.test(value);
 
@@ -159,15 +188,29 @@
     return true;
   }
 
+  function showSkin(skin) {
+    try {
+      if (applySkin(skin)) return true;
+    } catch {
+      // Treat parsing/DOM failures like rejected artwork, including on the first load.
+    }
+    console.warn('[xeni] skins: the chosen skin could not be shown; using Classic');
+    applySkin(FALLBACK);
+    return false;
+  }
+
+  // Appearance uses rendered state, rather than main's saved selection, for its badge.
+  window.XeniSkins = Object.freeze({ apply: showSkin, currentId: () => shownId });
+  applySkin(FALLBACK);
   window.xeni.skins
     .get()
     .then((skin) => {
-      if (!applySkin(skin)) console.warn('[xeni] skins: the chosen skin could not be shown');
+      showSkin(skin);
     })
-    .catch(() => {})
+    .catch(() => showSkin(null))
     .finally(() => rebindMascotParts()); // ready either way (app.js)
 
   window.xeni.skins.onChanged((skin) => {
-    if (skin && skin.id !== shownId && !applySkin(skin)) console.warn('[xeni] skins: that skin could not be shown');
+    showSkin(skin);
   });
 })();

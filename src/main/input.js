@@ -39,6 +39,9 @@ try {
 const events = new EventEmitter();
 let timer = null;
 let down = false;
+let started = false;
+let paused = false;
+let stopped = false;
 
 function isLeftButtonDown() {
   if (!getAsyncKeyState) return false;
@@ -61,11 +64,31 @@ function poll() {
 
 // One cheap call every POLL_MS; nothing else runs while the button is up.
 function start() {
-  if (timer || !getAsyncKeyState) return;
+  if (started || !getAsyncKeyState) return;
+  started = true;
+  if (!paused && !stopped) timer = setInterval(poll, POLL_MS);
+}
+
+// Screen locked or system suspended: the poll rests. A button seen as down is released first, so
+// nothing waiting for the release (drop hover, a drag-out) stays stuck across the lock. Idempotent.
+function pause() {
+  paused = true;
+  clearInterval(timer);
+  timer = null;
+  if (down) {
+    down = false;
+    events.emit('release');
+  }
+}
+
+function resume() {
+  paused = false;
+  if (!started || stopped || timer) return;
   timer = setInterval(poll, POLL_MS);
 }
 
 function stop() {
+  stopped = true;
   clearInterval(timer);
   timer = null;
   down = false;
@@ -203,6 +226,8 @@ async function inputAtPoint(point, ownPrompt) {
 module.exports = {
   start,
   stop,
+  pause,
+  resume,
   isLeftButtonDown,
   isPointInsideXeni,
   pasteAtPoint,

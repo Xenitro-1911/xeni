@@ -84,6 +84,11 @@ let foregroundTimer = null;
 let ownHwnd = null;
 let checkTopmost = () => {};
 let checkAbove = () => {};
+let pollForeground = () => {};
+let resyncForeground = () => {};
+let started = false;
+let paused = false; // locked or suspended: the three intervals rest
+let stopped = false;
 
 // Xeni's own HWND from BrowserWindow.getNativeWindowHandle() (a Buffer).
 function handleValue(buffer) {
@@ -134,7 +139,7 @@ function windowsAboveHandles() {
 // onLost: called when its topmost style is missing (2 s check, or checkNow()).
 // onRaise(count): called when real windows are above Xeni; main raises it (moveTop).
 function start(win, { onLost, onRaise }) {
-  if (checkTimer || !user32) return;
+  if (started || !user32) return;
   ownHwnd = handleValue(win.getNativeWindowHandle());
 
   checkTopmost = () => {
@@ -191,15 +196,16 @@ function start(win, { onLost, onRaise }) {
   };
 
   let lastForeground = null;
-  try {
-    lastForeground = readForeground();
-  } catch {
-    // Unreadable: the first foreground poll will set it.
-  }
+  const readLastForeground = () => {
+    try {
+      lastForeground = readForeground();
+    } catch {
+      // Unreadable: the first foreground poll will set it.
+    }
+  };
+  readLastForeground();
 
-  checkTimer = setInterval(checkTopmost, CHECK_MS);
-  aboveTimer = setInterval(checkAbove, ABOVE_MS);
-  foregroundTimer = setInterval(() => {
+  pollForeground = () => {
     if (win.isDestroyed()) return;
     let fg;
     try {
@@ -210,7 +216,41 @@ function start(win, { onLost, onRaise }) {
     if (fg === lastForeground) return;
     lastForeground = fg;
     checkAbove(); // another window came forward: check now, not on the next 500 ms tick
-  }, FOREGROUND_MS);
+  };
+  resyncForeground = readLastForeground;
+
+  started = true;
+  if (!paused && !stopped) armIntervals();
+}
+
+function armIntervals() {
+  if (checkTimer) return;
+  checkTimer = setInterval(() => checkTopmost(), CHECK_MS);
+  aboveTimer = setInterval(() => checkAbove(), ABOVE_MS);
+  foregroundTimer = setInterval(() => pollForeground(), FOREGROUND_MS);
+}
+
+function clearIntervals() {
+  clearInterval(checkTimer);
+  clearInterval(aboveTimer);
+  clearInterval(foregroundTimer);
+  checkTimer = aboveTimer = foregroundTimer = null;
+}
+
+// Screen locked or system suspended: the intervals rest (checkNow / checkAboveNow still work as
+// one-shots). Idempotent.
+function pause() {
+  paused = true;
+  clearIntervals();
+}
+
+// Unlock or resume: the same intervals again, with the foreground re-read and one topmost check.
+function resume() {
+  paused = false;
+  if (!started || stopped || checkTimer) return;
+  resyncForeground();
+  armIntervals();
+  checkTopmost();
 }
 
 // Run the topmost style check now (e.g. Electron reported always-on-top turned off).
@@ -224,10 +264,8 @@ function checkAboveNow() {
 }
 
 function stop() {
-  clearInterval(checkTimer);
-  clearInterval(aboveTimer);
-  clearInterval(foregroundTimer);
-  checkTimer = aboveTimer = foregroundTimer = null;
+  stopped = true;
+  clearIntervals();
 }
 
-module.exports = { start, stop, checkNow, checkAboveNow };
+module.exports = { start, stop, pause, resume, checkNow, checkAboveNow };
