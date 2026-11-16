@@ -58,6 +58,7 @@ const ZIP_CLICK_HINT = 'Click to type';
 const ZIP_MAX_PENDING = 100; // dropped items in one zip (main takes at most this many paths)
 // The safety net.
 const ZIP_SAFETY_TICK_MS = 1000;
+const ZIP_SAFETY_WAIT_TICK_MS = 10000; // while waiting for more drops: nothing there changes fast
 const ZIP_OPEN_LIMIT_MS = 10000; // drop -> prompt shown
 const ZIP_FINISH_STALL_MS = 30000; // Enter -> done, with no progress from main meanwhile
 const ZIP_CLOSE_LIMIT_MS = 3000; // closing -> done
@@ -76,6 +77,7 @@ let zipWorkingTimer = null;
 let zipFocusTimer = null;
 let zipSafetyTimer = null;
 let zipMainAskedAt = -Infinity;
+let zipMainAskedStage = null; // flow.n:stageAt of the 'waiting' stay main was last asked about
 
 // Used by shelf.js and app.js: a zip is under way (from its drop until it is done).
 function zipBusy() {
@@ -273,7 +275,8 @@ function finishZipSlide(token, on) {
 function zipVisualTick(on) {
   zipVisualTimer = null;
   zipCheckVisuals(on ? 'prompt up' : 'after the slide back');
-  if (!on || !zipFlow || !zipPromptStage(zipFlow)) return;
+  // Waiting for more drops: this one check is the last until the stage changes.
+  if (!on || !zipFlow || !zipPromptStage(zipFlow) || zipFlow.stage === 'waiting') return;
   zipVisualTimer = setTimeout(() => zipVisualTick(true), ZIP_VISUAL_CHECK_MS);
 }
 
@@ -337,11 +340,34 @@ function zipCheckVisuals(phase) {
 // --- Stages ----------------------------------------------------------------------------------------
 
 function setZipStage(flow, stage) {
+  const wasWaiting = flow.stage === 'waiting';
   flow.stage = stage;
   flow.stageAt = performance.now();
   flow.progressAt = flow.stageAt;
   zipPrompt.classList.toggle('waiting', stage === 'waiting' || stage === 'adding');
+  // Only a crossing into or out of 'waiting' changes any timing; every other stage is untouched.
+  if (flow === zipFlow && wasWaiting !== (stage === 'waiting')) onZipWaitingChanged(stage === 'waiting', stage);
 }
+
+// The safety tick runs at the slow rate while waiting and the normal one otherwise; the visual
+// check runs once on entering 'waiting' (not as a loop) and the loop resumes when leaving it for
+// a stage with the prompt up. Leaving for 'closing' leaves it alone (the slide back schedules its
+// own check).
+function onZipWaitingChanged(waiting, stage) {
+  if (zipSafetyTimer) {
+    clearInterval(zipSafetyTimer);
+    zipSafetyTimer = setInterval(() => zipSafetyCheck('tick'), zipSafetyTickMs());
+  }
+  if (waiting) {
+    clearTimeout(zipVisualTimer);
+    zipVisualTimer = setTimeout(() => zipVisualTick(true), ZIP_VISUAL_FIRST_CHECK_MS);
+  } else if (stage === 'adding' || stage === 'prompt') {
+    clearTimeout(zipVisualTimer);
+    zipVisualTimer = setTimeout(() => zipVisualTick(true), ZIP_VISUAL_CHECK_MS);
+  }
+}
+
+const zipSafetyTickMs = () => (zipFlow && zipFlow.stage === 'waiting' ? ZIP_SAFETY_WAIT_TICK_MS : ZIP_SAFETY_TICK_MS);
 
 // The stages with the prompt up.
 const zipPromptStage = (flow) => ['prompt', 'waiting', 'adding', 'finishing'].includes(flow.stage);
@@ -349,7 +375,7 @@ const zipPromptStage = (flow) => ['prompt', 'waiting', 'adding', 'finishing'].in
 // The safety tick runs only while something of a flow is set.
 function startZipSafety() {
   if (zipSafetyTimer) return;
-  zipSafetyTimer = setInterval(() => zipSafetyCheck('tick'), ZIP_SAFETY_TICK_MS);
+  zipSafetyTimer = setInterval(() => zipSafetyCheck('tick'), zipSafetyTickMs());
 }
 
 function stopZipSafety() {
@@ -446,6 +472,12 @@ function zipSafetyCheck(origin) {
 function askMainAboutZip(flow, origin) {
   const now = performance.now();
   if (now - zipMainAskedAt < ZIP_MAIN_CHECK_MS) return;
+  // Waiting: main's job can't change by itself, so ask once per stay (flow, stage entry).
+  const stageKey = `${flow.n}:${flow.stageAt}`;
+  if (flow.stage === 'waiting') {
+    if (stageKey === zipMainAskedStage) return;
+    zipMainAskedStage = stageKey;
+  }
   zipMainAskedAt = now;
   window.xeni
     .zipState()

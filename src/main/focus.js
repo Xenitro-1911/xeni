@@ -68,7 +68,7 @@ function restoreForeground() {
   }
 }
 
-// TEMP-DIAG: handles only, never titles, process names or field contents.
+// Handles only, never titles, process names or field contents.
 function foregroundSnapshot(ownHandle) {
   try {
     if (!user32) return { available: false };
