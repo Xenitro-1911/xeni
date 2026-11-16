@@ -283,3 +283,71 @@
   pointer-events: none;
   transition: opacity 120ms ease-out, visibility 0s linear 120ms;
 }
+
+/* --- Narrow slot (the vertical left/right docks) ---------------------------------------------------
+   The calendar slot is 132 px wide there (201 px in the horizontal panel), too narrow for the arrows
+   and the month toggle beside the seven days. Below 160 px the three controls move to a thin row
+   above the strip (‹ ⊞ ›) and the days take the full width: seven equal columns, 132 / 7 = 18.9 px
+   each, with no gap, so they can never overlap. Each day's highlight (today, hover, the selected
+   ring) is pulled in 1 px each side inside its own column, so neighbours show a 2 px gap while the
+   click target stays the whole column. Placement is by CSS only (the DOM order is unchanged); the
+   month view already fits, and the horizontal panel is untouched (everything here is inside the
+   container query). */
+@container rem-calendar (max-width: 160px) {
+  .rem-cal-week {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) 22px;
+    grid-template-rows: 14px minmax(0, 1fr);
+    gap: 2px 0;
+    align-items: stretch;
+  }
+
+  .rem-cal-week > .rem-cal-arrow {
+    grid-row: 1;
+    width: 22px;
+    height: 14px;
+    flex: none;
+    font-size: 12px;
+  }
+
+  .rem-cal-week > .rem-cal-arrow:first-child {
+    grid-column: 1;
+  }
+
+  .rem-cal-week > .rem-cal-arrow:nth-child(3) {
+    grid-column: 3;
+  }
+
+  .rem-cal-week > .rem-cal-toggle {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: center;
+    align-self: center;
+    width: 16px;
+    height: 14px;
+    flex: none;
+  }
+
+  .rem-cal-week-days {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    gap: 0;
+  }
+
+  .rem-cal-week-days .rem-cal-day {
+    border: 0 solid transparent;
+    border-inline-width: 1px;
+    background-clip: padding-box;
+    gap: 0;
+  }
+
+  .rem-cal-week-days .rem-cal-letter {
+    font-size: 7.5px;
+    line-height: 8px;
+  }
+
+  .rem-cal-week-days .rem-cal-num {
+    font-size: 10px;
+    line-height: 12px;
+  }
+}
