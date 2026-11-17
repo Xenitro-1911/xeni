@@ -1,0 +1,194 @@
+/* Local media page (island 2): see local-media-page.js. Same look as the other island-2 panels:
+   white text on the island, 'Segoe UI Variable Text' at 11px, soft translucent controls. */
+.lmp {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  user-select: none;
+}
+
+.lmp [hidden] {
+  display: none !important;
+}
+
+.lmp-empty {
+  text-align: center;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.lmp-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lmp-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lmp-thumb {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.lmp-thumb-img {
+  display: none;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lmp-thumb.has-image .lmp-thumb-img {
+  display: block;
+}
+
+.lmp-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.lmp-title,
+.lmp-artist,
+.lmp-app {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lmp-title {
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.lmp-artist {
+  color: rgba(255, 255, 255, 0.75);
+  line-height: 14px;
+}
+
+.lmp-app {
+  margin-top: 1px;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 10px;
+  line-height: 13px;
+}
+
+.lmp-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lmp-time {
+  flex: none;
+  min-width: 28px;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lmp-time-end {
+  text-align: right;
+}
+
+/* A taller hit area around a thin bar. */
+.lmp-bar {
+  position: relative;
+  flex: 1;
+  height: 12px;
+  cursor: default;
+}
+
+.lmp-bar::before,
+.lmp-bar-fill {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 5px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.lmp-bar::before {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.lmp-bar-fill {
+  background: rgba(255, 255, 255, 0.85);
+  transform-origin: 0 50%;
+  transform: scaleX(var(--lmp-p, 0));
+}
+
+.lmp-bar.seekable {
+  cursor: pointer;
+}
+
+.lmp-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.lmp-btn {
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  transition: background 100ms ease-out, opacity 100ms ease-out;
+}
+
+.lmp-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.lmp-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.lmp-btn-main {
+  width: 32px;
+  height: 32px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #111;
+}
+
+.lmp-btn-main:hover:not(:disabled) {
+  background: #fff;
+}
+
+.lmp-icon {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.lmp-icon svg {
+  width: 100%;
+  height: 100%;
+}

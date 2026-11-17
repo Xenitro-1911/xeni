@@ -141,6 +141,7 @@ if (!app.requestSingleInstanceLock()) {
     // Start with Windows (startup.js): on by default the first time, then the saved choice.
     startup.init();
     createWindow();
+    require('./spotify').register({ getWindow: () => win, send: sendToXeni }); // SPOTIFY BACKEND REGISTRATION
     // The media helper (media.js): Xeni's only child process.
     media.start(sendMediaState);
     // Projects (projects.js): the list, the IDE launcher and its dialogs.

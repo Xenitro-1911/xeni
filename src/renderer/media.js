@@ -10,6 +10,13 @@
 // setMediaContent, clearMediaContent, svgIcon, setLongIslandMedia). The state comes from main,
 // already sanitized (src/main/media.js); commands go back through the preload's whitelist.
 //
+// Source rule: local media (above) wins whenever it is playing or paused. With no local session,
+// and window.xeni.spotify (another module's contract; may be absent) reporting status "ready"
+// with a track, the capsule shows Spotify's "Title · Artist" the same way, and the same gestures
+// map to spotify.control (single click play/pause, double click right next, double click left
+// seek 0, then previous within 2 s). Spotify's own art is not used (the CSP allows data: images
+// only): the neutral accent.
+//
 // Resources: the wave animates (compositor-only transforms) only while something is playing,
 // the island is visible in the collapsed notch showing the media view, reduced motion is off and
 // the screen is neither locked nor the system suspended; otherwise it is a still, thin line. The only timers are the
@@ -52,6 +59,9 @@ const islandPill = document.querySelector('.island-pill');
 
 let mediaState = null; // the latest state from main
 let mediaShown = false; // the UI is in the slot
+let spotifyReady = false; // window.xeni.spotify reports status "ready"
+let spotifyTrack = null; // { title, artist, isPlaying } of its current track, or null
+let mediaSource = null; // 'local' | 'spotify' | null: what the capsule shows now
 let mediaPowerPaused = false; // the screen is locked or the system suspended (from main)
 let mediaAccentId = null; // the artId the current accent is for
 let mediaArtUrl = null; // that art's data URL, kept only until its colour is known
@@ -117,7 +127,24 @@ mediaUi.style.setProperty('--media-accent', MEDIA_ACCENT_FALLBACK);
 
 const MEDIA_SHOWN_STATUSES = new Set(['playing', 'paused', 'stopped']);
 
+function localShows() {
+  const s = mediaState;
+  return Boolean(s && s.active === true && MEDIA_SHOWN_STATUSES.has(s.status) && typeof s.title === 'string' && s.title);
+}
+
+// Spotify takes over only when it starts playing; once shown it stays (paused too, so a click
+// can resume it), like local media does.
+function spotifyShows() {
+  return Boolean(spotifyReady && spotifyTrack && (spotifyTrack.isPlaying || mediaSource === 'spotify'));
+}
+
+function mediaPlaying() {
+  if (mediaSource === 'spotify') return Boolean(spotifyTrack && spotifyTrack.isPlaying);
+  return Boolean(mediaState && mediaState.status === 'playing');
+}
+
 function mediaControl(name) {
+  if (mediaSource === 'spotify') return true; // Spotify decides; a refused command just does nothing
   const controls = mediaState && mediaState.controls;
   if (!controls) return false;
   if (name === 'toggle') return mediaState.status === 'playing' ? controls.pause === true : controls.play === true;
@@ -126,8 +153,14 @@ function mediaControl(name) {
 
 function renderMedia() {
   const s = mediaState;
-  const show = Boolean(s && s.active === true && MEDIA_SHOWN_STATUSES.has(s.status) && typeof s.title === 'string' && s.title);
-  if (!show) {
+  const source = localShows() ? 'local' : spotifyShows() ? 'spotify' : null;
+  if (source !== mediaSource) {
+    mediaSource = source;
+    cancelMediaGestures(); // a half-made gesture belonged to the other source
+    endMediaFeedback();
+    mediaLastRestartAt = -Infinity;
+  }
+  if (!source) {
     if (mediaShown) {
       clearMediaContent();
       mediaShown = false;
@@ -140,8 +173,13 @@ function renderMedia() {
     updateMediaMotion();
     return;
   }
-  mediaText.textContent = typeof s.artist === 'string' && s.artist ? `${s.title} · ${s.artist}` : s.title;
-  updateMediaAccent(s.artId, s.artDataUrl);
+  if (source === 'local') {
+    mediaText.textContent = typeof s.artist === 'string' && s.artist ? `${s.title} · ${s.artist}` : s.title;
+    updateMediaAccent(s.artId, s.artDataUrl);
+  } else {
+    mediaText.textContent = spotifyTrack.artist ? `${spotifyTrack.title} · ${spotifyTrack.artist}` : spotifyTrack.title;
+    updateMediaAccent(null, null);
+  }
   if (!mediaShown) {
     setMediaContent(mediaUi);
     mediaShown = true;
@@ -156,6 +194,68 @@ window.xeni.onMediaState((state) => {
   mediaState = state && typeof state === 'object' ? state : null;
   renderMedia();
 });
+
+// --- Spotify (second source) ---------------------------------------------------------------------
+// Everything about window.xeni.spotify is guarded: it is built elsewhere and may be missing. Only
+// a change in what the capsule shows (status, title, artists, playing) re-renders; progress
+// pushes are ignored.
+
+function spotifyApi() {
+  const api = window.xeni && window.xeni.spotify;
+  return api && typeof api === 'object' ? api : null;
+}
+
+function spotifyText(value) {
+  if (typeof value !== 'string') return '';
+  let out = '';
+  for (const ch of value) {
+    const c = ch.codePointAt(0);
+    if (c >= 0x20 && !(c >= 0x7f && c <= 0x9f) && c !== 0x2028 && c !== 0x2029) out += ch;
+  }
+  return out.trim().slice(0, 300);
+}
+
+function onSpotifyStatus(value) {
+  const status = typeof value === 'string' ? value : value && typeof value === 'object' ? value.status : null;
+  const ready = status === 'ready';
+  if (ready === spotifyReady) return;
+  spotifyReady = ready;
+  if (!ready) spotifyTrack = null;
+  renderMedia();
+}
+
+function onSpotifyPlayback(value) {
+  let next = null;
+  if (value && typeof value === 'object') {
+    const title = spotifyText(value.title);
+    if (title) {
+      const artists = Array.isArray(value.artists) ? value.artists.slice(0, 5).map(spotifyText).filter(Boolean) : [];
+      next = { title, artist: artists.join(', '), isPlaying: value.isPlaying === true };
+    }
+  }
+  const same =
+    (next === null && spotifyTrack === null) ||
+    (next !== null &&
+      spotifyTrack !== null &&
+      next.title === spotifyTrack.title &&
+      next.artist === spotifyTrack.artist &&
+      next.isPlaying === spotifyTrack.isPlaying);
+  if (same) return;
+  spotifyTrack = next;
+  renderMedia();
+}
+
+(function connectSpotify() {
+  const api = spotifyApi();
+  if (!api) return;
+  try {
+    if (typeof api.onStatus === 'function') api.onStatus(onSpotifyStatus);
+    if (typeof api.onPlayback === 'function') api.onPlayback(onSpotifyPlayback);
+    if (typeof api.getStatus === 'function') Promise.resolve(api.getStatus()).then(onSpotifyStatus, () => {});
+  } catch {
+    // A broken Spotify module only means no Spotify in the capsule.
+  }
+})();
 
 // --- Wave motion -------------------------------------------------------------------------------
 
@@ -173,7 +273,7 @@ function mediaIslandVisible() {
 
 function updateMediaMotion() {
   const on =
-    mediaShown && mediaState && mediaState.status === 'playing' && mediaIslandVisible() && !reducedMotion.matches && !mediaPowerPaused;
+    mediaShown && mediaPlaying() && mediaIslandVisible() && !reducedMotion.matches && !mediaPowerPaused;
   mediaUi.classList.toggle('waving', Boolean(on));
 }
 
@@ -315,7 +415,21 @@ function hslToRgb(h, s, l) {
 
 // --- Commands, gestures and feedback --------------------------------------------------------------
 
+function spotifySend(name) {
+  const api = spotifyApi();
+  if (!mediaShown || !api || typeof api.control !== 'function') return false;
+  try {
+    if (name === 'toggle') api.control(spotifyTrack && spotifyTrack.isPlaying ? 'pause' : 'play');
+    else if (name === 'restart') api.control('seek', 0);
+    else api.control(name); // next, previous
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 function mediaSend(name) {
+  if (mediaSource === 'spotify') return spotifySend(name);
   if (!mediaShown || !mediaControl(name === 'restart' ? 'seek' : name)) return false;
   window.xeni.mediaCommand(name);
   return true;
@@ -331,7 +445,7 @@ function showMediaFeedback(command) {
   let icon;
   let place;
   if (command === 'toggle') {
-    icon = mediaState && mediaState.status === 'playing' ? 'play' : 'pause';
+    icon = mediaPlaying() ? 'play' : 'pause';
     place = 'center';
   } else if (command === 'next') {
     icon = 'next';

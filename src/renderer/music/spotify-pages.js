@@ -1,0 +1,697 @@
+// Music (Spotify): the three pages shown in island 2 once Spotify is ready.
+//   1 Now Playing   art (and a blurred copy as the background), title, artist, a progress ring
+//                   around play/pause, previous/next, shuffle, repeat, like, the device picker
+//                   and the volume. Every control lives only here
+//   2 Queue         the current track, then the upcoming ones; click one to play from there
+//   3 Playlists     "Liked Songs" first; play and shuffle-play on each cover; click one to open
+//                   its tracks (back arrow), each with play and add-to-queue
+// A scroll wheel or two-finger swipe moves between the pages (app.js createSwipe: one swipe, one
+// page) and nothing scrolls: a list shows a few rows at a time and its small arrows step it. In
+// an open playlist's track list the wheel steps the list instead (its back arrow leaves it).
+//
+// Cost: nothing runs while closed. The progress ring is interpolated locally from the last push
+// (one 500 ms timer, only while page 1 shows a playing track); the queue is fetched when its
+// page is reached or the track changes while it shows; playlists load a page at a time and only
+// the rows on screen exist, their art lazy-loaded.
+// Uses window.XeniMusic.spotify (spotify-api.js, which guards every call and mocks a missing
+// backend) and createSwipe (app.js). Exposes window.XeniMusic.createSpotifyPages().
+
+(function () {
+  const ns = window.XeniMusic;
+  const sp = ns.spotify;
+
+  const PAGE_COUNT = 3;
+  const TICK_MS = 500;
+  const NOTE_MS = 2600;
+  const VOLUME_SEND_MS = 120;
+  const QUEUE_ROWS = 5;
+  const GRID_CELLS = 6;
+  const TRACK_ROWS = 4;
+
+  const NOTES = {
+    NO_DEVICE: 'Open Spotify on a device',
+    PREMIUM: 'Spotify Premium is required',
+    RATE: 'Spotify is busy, try again in a moment',
+    ERROR: 'Something went wrong, try again',
+  };
+
+  const ICONS = {
+    play: '<path d="M8.5 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
+    pause: '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" stroke="none"/>',
+    prev: '<path d="M6 5v14"/><path d="M19 6v12l-9.5-6z" fill="currentColor"/>',
+    next: '<path d="M18 5v14"/><path d="M5 6v12l9.5-6z" fill="currentColor"/>',
+    shuffle: '<path d="M3 7h3.5c5 0 5 10 10 10H20M3 17h3.5c1.6 0 2.8-.8 3.8-1.9M20 7h-3.5c-1.6 0-2.8.8-3.8 1.9"/><path d="M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5"/>',
+    repeat: '<path d="M17 3l3 3-3 3M4 11V9.5A3.5 3.5 0 0 1 7.5 6H20M7 21l-3-3 3-3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H4"/>',
+    heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
+    speaker: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M17.8 6.5a7.5 7.5 0 0 1 0 11"/>',
+    up: '<path d="M7 14l5-5 5 5"/>',
+    down: '<path d="M7 10l5 5 5-5"/>',
+    back: '<path d="M14.5 6 8.5 12l6 6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+  };
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function icon(name) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.innerHTML = ICONS[name] || ''; // constants above, never user data
+    return svg;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function iconButton(name, label, className, onClick) {
+    const button = el('button', `mp-btn ${className || ''}`);
+    button.type = 'button';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.append(icon(name));
+    if (onClick) button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function image(className) {
+    const img = document.createElement('img');
+    img.className = className;
+    img.alt = '';
+    img.decoding = 'async';
+    img.draggable = false;
+    img.hidden = true;
+    return img;
+  }
+
+  // Sets an <img> only when its url changed (so an unchanged cover is never reloaded).
+  function setImage(img, url, lazy) {
+    if ((img.dataset.url || '') === (url || '')) return;
+    img.dataset.url = url || '';
+    if (lazy) img.loading = 'lazy';
+    if (url) {
+      img.src = url;
+      img.hidden = false;
+    } else {
+      img.removeAttribute('src');
+      img.hidden = true;
+    }
+  }
+
+  const artistsText = (artists) => (artists && artists.length ? artists.join(', ') : '');
+
+  // A pair of small arrows that step a list a chunk at a time.
+  function makePager(onUp, onDown) {
+    const root = el('div', 'mp-pager');
+    const up = iconButton('up', 'Up', 'mp-pager-btn', onUp);
+    const down = iconButton('down', 'Down', 'mp-pager-btn', onDown);
+    root.append(up, down);
+    return {
+      el: root,
+      set(canUp, canDown) {
+        up.style.visibility = canUp ? 'visible' : 'hidden';
+        down.style.visibility = canDown ? 'visible' : 'hidden';
+      },
+    };
+  }
+
+  function createSpotifyPages() {
+    let isOpen = false;
+    let page = 0;
+    let pb = null; // the last playback (normalised), and when it arrived
+    let pbAt = 0;
+    let tickTimer = null;
+    let noteTimer = null;
+    let volumeTimer = null;
+    let volumeDragging = false;
+    let queueTimer = null;
+    let lastUri = '';
+
+    const root = el('div', 'mp-spotify');
+    root.hidden = true;
+    const pages = [el('div', 'mp-page mp-now'), el('div', 'mp-page mp-queue'), el('div', 'mp-page mp-playlists')];
+    const dots = el('div', 'mp-dots');
+    const dotEls = pages.map(() => dots.appendChild(el('div', 'mp-dot')));
+    const noteEl = el('div', 'mp-note');
+    noteEl.setAttribute('role', 'status');
+    root.append(...pages, dots, noteEl);
+
+    function note(text) {
+      noteEl.textContent = text;
+      noteEl.classList.add('show');
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => noteEl.classList.remove('show'), NOTE_MS);
+    }
+
+    const noteCode = (code) => note(NOTES[code] || NOTES.ERROR);
+
+    // ===== Page 1: Now Playing ================================================================
+
+    const now = pages[0];
+    const bg = el('div', 'mp-bg');
+    const bgImg = image('mp-bg-img');
+    bg.append(bgImg);
+
+    const top = el('div', 'mp-top');
+    const artBox = el('div', 'mp-art');
+    const artImg = image('mp-art-img');
+    artBox.append(artImg);
+    const text = el('div', 'mp-text');
+    const titleEl = el('div', 'mp-title');
+    const artistEl = el('div', 'mp-artist');
+    text.append(titleEl, artistEl);
+    top.append(artBox, text);
+
+    const controls = el('div', 'mp-controls');
+    const shuffleBtn = iconButton('shuffle', 'Shuffle', 'mp-small', () => pb && send('shuffle', !pb.shuffle, { shuffle: !pb.shuffle }));
+    const prevBtn = iconButton('prev', 'Previous', 'mp-skip', () => send('previous'));
+    const playWrap = el('div', 'mp-play-wrap');
+    const ring = document.createElementNS(SVG_NS, 'svg');
+    ring.setAttribute('class', 'mp-ring');
+    ring.setAttribute('viewBox', '0 0 44 44');
+    const RING_R = 20;
+    const RING_LEN = 2 * Math.PI * RING_R;
+    const ringTrack = document.createElementNS(SVG_NS, 'circle');
+    const ringArc = document.createElementNS(SVG_NS, 'circle');
+    for (const circle of [ringTrack, ringArc]) {
+      circle.setAttribute('cx', '22');
+      circle.setAttribute('cy', '22');
+      circle.setAttribute('r', String(RING_R));
+      circle.setAttribute('fill', 'none');
+      circle.setAttribute('stroke-width', '2.4');
+    }
+    ringTrack.setAttribute('class', 'mp-ring-track');
+    ringArc.setAttribute('class', 'mp-ring-arc');
+    ringArc.setAttribute('stroke-linecap', 'round');
+    ringArc.setAttribute('transform', 'rotate(-90 22 22)');
+    ringArc.setAttribute('stroke-dasharray', RING_LEN.toFixed(2));
+    ringArc.setAttribute('stroke-dashoffset', RING_LEN.toFixed(2));
+    ring.append(ringTrack, ringArc);
+    const playBtn = iconButton('play', 'Play', 'mp-play', () => pb && send(pb.isPlaying ? 'pause' : 'play', undefined, { isPlaying: !pb.isPlaying }));
+    playWrap.append(ring, playBtn);
+    const nextBtn = iconButton('next', 'Next', 'mp-skip', () => send('next'));
+    const repeatBtn = iconButton('repeat', 'Repeat', 'mp-small mp-repeat', () => {
+      if (!pb) return;
+      const mode = pb.repeat === 'off' ? 'context' : pb.repeat === 'context' ? 'track' : 'off';
+      send('repeat', mode, { repeat: mode });
+    });
+    const likeBtn = iconButton('heart', 'Like', 'mp-small mp-like', () => pb && send('like', !pb.liked, { liked: !pb.liked }));
+    controls.append(shuffleBtn, prevBtn, playWrap, nextBtn, repeatBtn, likeBtn);
+
+    const bottom = el('div', 'mp-bottom');
+    const deviceBtn = el('button', 'mp-device');
+    deviceBtn.type = 'button';
+    deviceBtn.setAttribute('aria-label', 'Choose a device');
+    const deviceName = el('span', 'mp-device-name');
+    deviceBtn.append(icon('speaker'), deviceName);
+    deviceBtn.addEventListener('click', () => (devices.hidden ? openDevices() : closeDevices()));
+    const volume = el('div', 'mp-volume');
+    const volumeInput = document.createElement('input');
+    volumeInput.type = 'range';
+    volumeInput.min = '0';
+    volumeInput.max = '100';
+    volumeInput.step = '1';
+    volumeInput.value = '0';
+    volumeInput.className = 'mp-volume-input';
+    volumeInput.setAttribute('aria-label', 'Volume');
+    volume.append(icon('speaker'), volumeInput);
+    bottom.append(deviceBtn, volume);
+
+    const devices = el('div', 'mp-devices');
+    devices.hidden = true;
+    const devicesList = el('div', 'mp-devices-list');
+    devices.append(devicesList);
+
+    now.append(bg, top, controls, bottom, devices);
+
+    // Controls disabled while there is no device to control.
+    const needDevice = [shuffleBtn, prevBtn, playBtn, nextBtn, repeatBtn, likeBtn];
+    let playIcon = '';
+
+    function renderNow() {
+      const p = pb;
+      const hasDevice = Boolean(p && p.device);
+      const hasTrack = Boolean(p && p.title);
+      titleEl.textContent = hasTrack ? p.title : 'Nothing playing';
+      artistEl.textContent = hasTrack ? artistsText(p.artists) : hasDevice ? '' : NOTES.NO_DEVICE;
+      artBox.classList.toggle('empty', !(p && p.artUrl));
+      setImage(artImg, p && p.artUrl);
+      setImage(bgImg, p && p.artUrl);
+      for (const button of needDevice) button.disabled = !hasDevice;
+      const wantIcon = p && p.isPlaying ? 'pause' : 'play';
+      if (wantIcon !== playIcon) {
+        playIcon = wantIcon;
+        playBtn.replaceChildren(icon(wantIcon));
+        playBtn.setAttribute('aria-label', wantIcon === 'pause' ? 'Pause' : 'Play');
+      }
+      shuffleBtn.classList.toggle('on', Boolean(p && p.shuffle));
+      repeatBtn.classList.toggle('on', Boolean(p && p.repeat !== 'off'));
+      repeatBtn.dataset.mode = p ? p.repeat : 'off';
+      likeBtn.classList.toggle('on', Boolean(p && p.liked));
+      deviceName.textContent = hasDevice ? p.device.name : 'No device';
+      const canVolume = hasDevice && p.device.canVolume;
+      volumeInput.disabled = !canVolume;
+      if (!volumeDragging) volumeInput.value = String(canVolume ? p.device.volumePercent : 0);
+      updateRing();
+      syncTick();
+    }
+
+    function liveProgress() {
+      if (!pb) return 0;
+      const elapsed = pb.isPlaying ? performance.now() - pbAt : 0;
+      const value = pb.progressMs + elapsed;
+      return pb.durationMs ? Math.min(pb.durationMs, value) : value;
+    }
+
+    function updateRing() {
+      const fraction = pb && pb.durationMs ? Math.min(1, Math.max(0, liveProgress() / pb.durationMs)) : 0;
+      ringArc.setAttribute('stroke-dashoffset', (RING_LEN * (1 - fraction)).toFixed(2));
+    }
+
+    // The one timer: only while page 1 shows a playing track.
+    function syncTick() {
+      const want = isOpen && page === 0 && pb && pb.isPlaying && pb.durationMs > 0;
+      if (want && tickTimer === null) tickTimer = setInterval(updateRing, TICK_MS);
+      else if (!want && tickTimer !== null) {
+        clearInterval(tickTimer);
+        tickTimer = null;
+      }
+    }
+
+    // A command: `optimistic` is shown at once and put back if Spotify refuses it.
+    async function send(cmd, arg, optimistic) {
+      const before = pb;
+      const beforeAt = pbAt;
+      let after = null;
+      if (optimistic && pb) {
+        pb = { ...pb, ...optimistic, progressMs: liveProgress() };
+        pbAt = performance.now();
+        after = pb;
+        renderNow();
+      }
+      const result = await sp.control(cmd, arg);
+      if (!result.ok) {
+        if (after && pb === after) {
+          pb = before;
+          pbAt = beforeAt;
+          if (isOpen) renderNow();
+        }
+        if (isOpen) noteCode(result.code);
+      }
+      return result;
+    }
+
+    volumeInput.addEventListener('pointerdown', () => {
+      volumeDragging = true;
+    });
+    const endVolumeDrag = () => {
+      volumeDragging = false;
+    };
+    volumeInput.addEventListener('pointerup', endVolumeDrag);
+    volumeInput.addEventListener('pointercancel', endVolumeDrag);
+    volumeInput.addEventListener('input', () => {
+      const value = Number(volumeInput.value);
+      if (pb && pb.device) pb = { ...pb, device: { ...pb.device, volumePercent: value } };
+      clearTimeout(volumeTimer);
+      volumeTimer = setTimeout(() => send('volume', value), VOLUME_SEND_MS);
+    });
+
+    async function openDevices() {
+      devices.hidden = false;
+      devicesList.replaceChildren(el('div', 'mp-empty', 'Looking for devices…'));
+      const list = await sp.getDevices();
+      if (devices.hidden) return;
+      if (!list.length) {
+        devicesList.replaceChildren(el('div', 'mp-empty', NOTES.NO_DEVICE));
+        return;
+      }
+      const activeId = pb && pb.device ? pb.device.id : '';
+      devicesList.replaceChildren(
+        ...list.slice(0, 5).map((device) => {
+          const row = el('button', 'mp-device-row');
+          row.type = 'button';
+          row.classList.toggle('on', device.active || device.id === activeId);
+          row.append(el('span', 'mp-device-row-name', device.name), el('span', 'mp-device-row-type', device.type));
+          row.addEventListener('click', () => {
+            closeDevices();
+            if (!row.classList.contains('on')) send('transfer', device.id);
+          });
+          return row;
+        }),
+      );
+    }
+
+    function closeDevices() {
+      devices.hidden = true;
+      devicesList.replaceChildren();
+    }
+
+    // ===== Page 2: Queue ======================================================================
+
+    const queuePage = pages[1];
+    const queueRows = el('div', 'mp-rows');
+    const queuePager = makePager(
+      () => stepQueue(-1),
+      () => stepQueue(1),
+    );
+    const queueWrap = el('div', 'mp-list-wrap');
+    queueWrap.append(queueRows, queuePager.el);
+    queuePage.append(queueWrap);
+    let queue = { state: 'idle', rows: [], offset: 0 }; // rows: { track, current }
+
+    async function loadQueue() {
+      if (queue.state === 'loading') return;
+      queue.state = 'loading';
+      if (!queue.rows.length) renderQueue();
+      const result = await sp.getQueue();
+      if (!isOpen) return;
+      const rows = [];
+      if (result.current) rows.push({ track: result.current, current: true });
+      for (const track of result.items) rows.push({ track, current: false });
+      queue = { state: 'ready', rows, offset: Math.min(queue.offset, Math.max(0, rows.length - 1)) };
+      renderQueue();
+    }
+
+    function stepQueue(direction) {
+      const offset = queue.offset + direction * QUEUE_ROWS;
+      if (offset < 0 || offset >= queue.rows.length) return;
+      queue.offset = offset;
+      renderQueue();
+    }
+
+    function renderQueue() {
+      if (!queue.rows.length) {
+        const label = queue.state === 'loading' ? 'Loading…' : pb && pb.title ? 'The queue is empty' : 'Nothing playing';
+        queueRows.replaceChildren(el('div', 'mp-empty', label));
+        queuePager.set(false, false);
+        return;
+      }
+      const slice = queue.rows.slice(queue.offset, queue.offset + QUEUE_ROWS);
+      queueRows.replaceChildren(
+        ...slice.map(({ track, current }) => {
+          const row = el('div', 'mp-row');
+          row.classList.toggle('current', current);
+          const img = image('mp-row-art');
+          setImage(img, track.artUrl, true);
+          const label = el('div', 'mp-row-text');
+          label.append(el('div', 'mp-row-title', track.title || 'Unknown track'), el('div', 'mp-row-sub', artistsText(track.artists)));
+          row.append(img, label);
+          // Play from here: only where the current context can start at that track.
+          if (!current && track.uri && pb && pb.context) {
+            row.classList.add('clickable');
+            row.addEventListener('click', async () => {
+              const result = await sp.playContext(pb.context, { offsetUri: track.uri });
+              if (!result.ok) noteCode(result.code);
+            });
+          }
+          return row;
+        }),
+      );
+      queuePager.set(queue.offset > 0, queue.offset + QUEUE_ROWS < queue.rows.length);
+    }
+
+    // The track changed while the queue shows: refresh it once things settle.
+    function scheduleQueueReload() {
+      clearTimeout(queueTimer);
+      queueTimer = setTimeout(() => {
+        queueTimer = null;
+        if (isOpen && page === 1) loadQueue();
+      }, 500);
+    }
+
+    // ===== Page 3: Playlists ==================================================================
+
+    const plPage = pages[2];
+    const gridView = el('div', 'mp-list-wrap');
+    const grid = el('div', 'mp-grid');
+    const gridPager = makePager(
+      () => stepGrid(-1),
+      () => stepGrid(1),
+    );
+    gridView.append(grid, gridPager.el);
+    const tracksView = el('div', 'mp-tracks');
+    tracksView.hidden = true;
+    const tracksHead = el('div', 'mp-tracks-head');
+    const tracksBack = iconButton('back', 'Back to playlists', 'mp-back', () => closeTracks());
+    const tracksTitle = el('div', 'mp-tracks-title');
+    tracksHead.append(tracksBack, tracksTitle);
+    const tracksBody = el('div', 'mp-list-wrap');
+    const trackRows = el('div', 'mp-rows');
+    const tracksPager = makePager(
+      () => stepTracks(-1),
+      () => stepTracks(1),
+    );
+    tracksBody.append(trackRows, tracksPager.el);
+    tracksView.append(tracksHead, tracksBody);
+    plPage.append(gridView, tracksView);
+
+    let lists = { items: [], hasMore: false, loading: false, loaded: false, offset: 0 };
+    let tracks = null; // the open playlist: { playlist, items, hasMore, loading, offset }
+
+    async function loadPlaylists() {
+      if (lists.loading) return;
+      lists.loading = true;
+      if (!lists.loaded) renderGrid();
+      const result = await sp.getPlaylists(lists.items.length);
+      lists.loading = false;
+      if (!isOpen) return;
+      lists.loaded = true;
+      lists.hasMore = result.hasMore && result.items.length > 0;
+      lists.items = lists.items.concat(result.items);
+      // "Liked Songs" always first (the sort is stable).
+      lists.items.sort((a, b) => Number(b.isLikedSongs) - Number(a.isLikedSongs));
+      renderGrid();
+    }
+
+    async function stepGrid(direction) {
+      if (direction < 0) {
+        lists.offset = Math.max(0, lists.offset - GRID_CELLS);
+      } else if (lists.offset + GRID_CELLS < lists.items.length) {
+        lists.offset += GRID_CELLS;
+      } else if (lists.hasMore) {
+        const had = lists.items.length;
+        await loadPlaylists();
+        if (lists.items.length > had) lists.offset += GRID_CELLS;
+      }
+      renderGrid();
+    }
+
+    function playPlaylist(item, shuffle) {
+      sp.playContext(item.uri, shuffle ? { shuffle: true } : {}).then((result) => {
+        if (!result.ok && isOpen) noteCode(result.code);
+      });
+    }
+
+    function renderGrid() {
+      if (!lists.items.length) {
+        grid.replaceChildren(el('div', 'mp-empty', lists.loaded ? 'No playlists' : 'Loading…'));
+        gridPager.set(false, false);
+        return;
+      }
+      const slice = lists.items.slice(lists.offset, lists.offset + GRID_CELLS);
+      grid.replaceChildren(
+        ...slice.map((item) => {
+          const cell = el('div', 'mp-cell');
+          cell.setAttribute('role', 'button');
+          cell.title = item.name;
+          const cover = el('div', 'mp-cover');
+          cover.classList.toggle('liked', item.isLikedSongs);
+          const img = image('mp-cover-img');
+          setImage(img, item.artUrl, true);
+          cover.append(img);
+          if (item.isLikedSongs && !item.artUrl) cover.append(icon('heart'));
+          const play = iconButton('play', `Play ${item.name}`, 'mp-cover-btn mp-cover-play', (event) => {
+            event.stopPropagation();
+            playPlaylist(item, false);
+          });
+          const shuffle = iconButton('shuffle', `Shuffle ${item.name}`, 'mp-cover-btn mp-cover-shuffle', (event) => {
+            event.stopPropagation();
+            playPlaylist(item, true);
+          });
+          cover.append(play, shuffle);
+          cell.append(cover, el('div', 'mp-cell-name', item.name));
+          cell.addEventListener('click', () => openTracks(item));
+          return cell;
+        }),
+      );
+      gridPager.set(lists.offset > 0, lists.offset + GRID_CELLS < lists.items.length || lists.hasMore);
+    }
+
+    async function openTracks(playlist) {
+      tracks = { playlist, items: [], hasMore: false, loading: false, offset: 0, loaded: false };
+      gridView.hidden = true;
+      tracksView.hidden = false;
+      tracksTitle.textContent = playlist.name;
+      renderTracks();
+      await loadTracks();
+    }
+
+    function closeTracks() {
+      tracks = null;
+      tracksView.hidden = true;
+      gridView.hidden = false;
+      trackRows.replaceChildren();
+    }
+
+    async function loadTracks() {
+      const current = tracks;
+      if (!current || current.loading) return;
+      current.loading = true;
+      const result = await sp.getPlaylistTracks(current.playlist.id, current.items.length);
+      current.loading = false;
+      if (tracks !== current) return; // left or switched meanwhile
+      current.loaded = true;
+      current.hasMore = result.hasMore && result.items.length > 0;
+      current.items = current.items.concat(result.items);
+      renderTracks();
+    }
+
+    async function stepTracks(direction) {
+      const current = tracks;
+      if (!current) return;
+      if (direction < 0) {
+        current.offset = Math.max(0, current.offset - TRACK_ROWS);
+      } else if (current.offset + TRACK_ROWS < current.items.length) {
+        current.offset += TRACK_ROWS;
+      } else if (current.hasMore) {
+        const had = current.items.length;
+        await loadTracks();
+        if (tracks === current && current.items.length > had) current.offset += TRACK_ROWS;
+      }
+      renderTracks();
+    }
+
+    function renderTracks() {
+      const current = tracks;
+      if (!current) return;
+      if (!current.items.length) {
+        trackRows.replaceChildren(el('div', 'mp-empty', current.loaded ? 'No tracks' : 'Loading…'));
+        tracksPager.set(false, false);
+        return;
+      }
+      const slice = current.items.slice(current.offset, current.offset + TRACK_ROWS);
+      trackRows.replaceChildren(
+        ...slice.map((track) => {
+          const row = el('div', 'mp-row');
+          const label = el('div', 'mp-row-text');
+          label.append(el('div', 'mp-row-title', track.title || 'Unknown track'), el('div', 'mp-row-sub', artistsText(track.artists)));
+          const play = iconButton('play', 'Play', 'mp-row-btn', async () => {
+            const result = await sp.playContext(current.playlist.uri, { offsetUri: track.uri });
+            if (!result.ok) noteCode(result.code);
+          });
+          const add = iconButton('plus', 'Add to queue', 'mp-row-btn', async () => {
+            const result = await send('addToQueue', track.uri);
+            if (result.ok && isOpen) note('Added to queue');
+          });
+          row.append(label, play, add);
+          return row;
+        }),
+      );
+      tracksPager.set(current.offset > 0, current.offset + TRACK_ROWS < current.items.length || current.hasMore);
+    }
+
+    // ===== Paging between the pages ===========================================================
+
+    function showPage(index) {
+      pages.forEach((node, i) => {
+        node.dataset.pos = i === index ? 'active' : i < index ? 'before' : 'after';
+        dotEls[i].classList.toggle('current', i === index);
+      });
+    }
+
+    function goPage(index) {
+      const next = Math.min(PAGE_COUNT - 1, Math.max(0, index));
+      if (next === page) return;
+      closeDevices();
+      page = next;
+      showPage(page);
+      if (page === 1) loadQueue();
+      if (page === 2 && !lists.loaded) loadPlaylists();
+      syncTick();
+      if (page === 0) renderNow();
+    }
+
+    const swipe = createSwipe((direction) => {
+      if (!devices.hidden) return;
+      if (page === 2 && tracks) stepTracks(direction);
+      else goPage(page + direction);
+    });
+
+    root.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault(); // nothing scrolls
+        event.stopPropagation();
+        swipe(event);
+      },
+      { passive: false },
+    );
+
+    // Clicking away from the device picker closes it.
+    now.addEventListener('click', (event) => {
+      if (!devices.hidden && !event.target.closest('.mp-devices, .mp-device')) closeDevices();
+    });
+
+    // ===== Playback pushes ====================================================================
+
+    sp.onPlayback((next) => {
+      const trackChanged = (next && next.uri) !== lastUri;
+      lastUri = next ? next.uri : '';
+      pb = next;
+      pbAt = performance.now();
+      if (!isOpen) return;
+      renderNow();
+      if (trackChanged && page === 1) scheduleQueueReload();
+    });
+
+    // ===== Open and close =====================================================================
+
+    function open() {
+      if (isOpen) return;
+      isOpen = true;
+      page = 0;
+      root.hidden = false;
+      showPage(0);
+      renderNow();
+      sp.setActive(true);
+      sp.getPlayback().then((next) => {
+        if (!isOpen || !next) return;
+        pb = next;
+        pbAt = performance.now();
+        lastUri = next.uri;
+        renderNow();
+      });
+    }
+
+    function close() {
+      if (!isOpen) return;
+      isOpen = false;
+      sp.setActive(false);
+      root.hidden = true;
+      clearInterval(tickTimer);
+      tickTimer = null;
+      clearTimeout(noteTimer);
+      clearTimeout(volumeTimer);
+      clearTimeout(queueTimer);
+      noteEl.classList.remove('show');
+      closeDevices();
+      closeTracks();
+      // Drop what was loaded (art included): the next opening starts fresh and light.
+      queue = { state: 'idle', rows: [], offset: 0 };
+      lists = { items: [], hasMore: false, loading: false, loaded: false, offset: 0 };
+      queueRows.replaceChildren();
+      grid.replaceChildren();
+    }
+
+    return { el: root, open, close, isOpen: () => isOpen };
+  }
+
+  ns.createSpotifyPages = createSpotifyPages;
+})();

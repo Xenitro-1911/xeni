@@ -1,0 +1,108 @@
+const http = require('node:http');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { CLIENT_ID, REDIRECT_URI, SCOPES } = require('./config');
+const { fail } = require('./client');
+
+function createAuth({ app, safeStorage, shell, request }) {
+  const file = path.join(app.getPath('userData'), 'spotify-tokens.bin');
+  let tokens = null;
+  let generation = 0;
+  let refreshing = null;
+  let cancelLogin = null;
+  function clear() {
+    generation++;
+    tokens = null;
+    cancelLogin?.();
+    try { fs.rmSync(file, { force: true }); } catch { throw fail('AUTH'); }
+  }
+  function load() {
+    if (!fs.existsSync(file)) return false;
+    try {
+      if (!safeStorage.isEncryptionAvailable()) throw fail('AUTH');
+      const saved = JSON.parse(safeStorage.decryptString(fs.readFileSync(file)));
+      if (typeof saved.access_token !== 'string' || typeof saved.refresh_token !== 'string' || !Number.isFinite(saved.expiresAt)) throw fail('AUTH');
+      tokens = saved;
+      return true;
+    } catch { clear(); return false; }
+  }
+  async function exchange(params, epoch) {
+    const data = await request('https://accounts.spotify.com/api/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: CLIENT_ID, ...params }).toString(),
+    });
+    if (epoch !== generation) throw fail('AUTH');
+    if (!data || typeof data.access_token !== 'string' || !(data.expires_in > 0)) throw fail('AUTH');
+    const next = { access_token: data.access_token, refresh_token: data.refresh_token || tokens?.refresh_token,
+      expiresAt: Date.now() + data.expires_in * 1000 };
+    if (!next.refresh_token || !safeStorage.isEncryptionAvailable()) throw fail('AUTH');
+    try { fs.writeFileSync(file, safeStorage.encryptString(JSON.stringify(next)), { mode: 0o600 }); }
+    catch { throw fail('AUTH'); }
+    tokens = next;
+    return next.access_token;
+  }
+  async function accessToken(force = false) {
+    if (!tokens) throw fail('AUTH');
+    if (!force && tokens.expiresAt > Date.now() + 60000) return tokens.access_token;
+    if (!refreshing) {
+      const epoch = generation;
+      refreshing = exchange({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token }, epoch)
+        .catch((error) => { if (epoch === generation && error.code === 'AUTH') clear(); throw error; })
+        .finally(() => { refreshing = null; });
+    }
+    return refreshing;
+  }
+  async function login() {
+    if (!/^[a-f0-9]{32}$/i.test(CLIENT_ID)) throw fail('AUTH');
+    clear();
+    const epoch = generation;
+    const verifier = crypto.randomBytes(64).toString('base64url');
+    const state = crypto.randomBytes(32).toString('base64url');
+    const url = new URL('https://accounts.spotify.com/authorize');
+    url.search = new URLSearchParams({ client_id: CLIENT_ID, response_type: 'code', redirect_uri: REDIRECT_URI,
+      scope: SCOPES.join(' '), state, code_challenge_method: 'S256',
+      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url') }).toString();
+    const code = await new Promise((resolve, reject) => {
+      let settled = false;
+      const server = http.createServer((req, res) => {
+        let callback;
+        try { callback = new URL(req.url, REDIRECT_URI); } catch { res.writeHead(400).end(); return; }
+        if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:53682' || callback.origin !== 'http://127.0.0.1:53682' || callback.pathname !== '/callback') {
+          res.writeHead(404, { Connection: 'close' }).end(); return;
+        }
+        const received = Buffer.from(callback.searchParams.get('state') || '');
+        const expected = Buffer.from(state);
+        const valid = received.length === expected.length && crypto.timingSafeEqual(received, expected);
+        res.writeHead(valid ? 200 : 400, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'", Connection: 'close' });
+        res.on('finish', () => server.closeAllConnections?.());
+        res.end('You can close this tab.');
+        finish(valid && !callback.searchParams.has('error') ? callback.searchParams.get('code') : null);
+      });
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        cancelLogin = null;
+        server.close();
+        server.closeIdleConnections?.();
+        if (value) resolve(value); else reject(fail('AUTH'));
+      };
+      const timeout = setTimeout(() => { finish(null); server.closeAllConnections?.(); }, 120000);
+      cancelLogin = () => { finish(null); server.closeAllConnections?.(); };
+      server.requestTimeout = 5000;
+      server.headersTimeout = 5000;
+      server.on('error', () => finish(null));
+      server.listen(53682, '127.0.0.1', async () => {
+        try {
+          if (!url.href.startsWith('https://accounts.spotify.com/')) throw fail('AUTH');
+          await shell.openExternal(url.href);
+        } catch { finish(null); }
+      });
+    });
+    return exchange({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT_URI, code_verifier: verifier }, epoch);
+  }
+  return { load, login, clear, accessToken, stop: () => { generation++; cancelLogin?.(); tokens = null; } };
+}
+module.exports = { createAuth };
