@@ -66,6 +66,7 @@
       code: ERROR_CODES.includes(given.code) ? given.code : 'UNKNOWN',
       status: typeof given.status === 'number' && Number.isFinite(given.status) ? given.status : null,
       reason: str(given.reason).slice(0, 160),
+      detail: str(given.detail).slice(0, 160),
     };
   }
 
@@ -181,10 +182,11 @@
   }
 
   const spotify = {
-    // Mock only (to try the error messages from the console): the next command fails with `code`.
-    mockFail: (code, reason) => {
+    // Mock only (to try the error messages from the console): the next command fails with `code`;
+    // mockFail(code, reason, 'getQueue') makes the next queue read fail instead.
+    mockFail: (code, reason, what) => {
       const target = backend();
-      if (spotify.isMock() && typeof target.mockFail === 'function') target.mockFail(code, reason);
+      if (spotify.isMock() && typeof target.mockFail === 'function') target.mockFail(code, reason, what);
     },
     isMock: () => !(window.xeni && window.xeni.spotify && typeof window.xeni.spotify === 'object'),
     getStatus: async () => normalizeStatus(await call('getStatus')),
@@ -217,7 +219,13 @@
       await spotify.getStatus();
       return localDeviceId;
     },
-    getQueue: async () => normalizeQueue(await call('getQueue')),
+    // { ok:true, current, items } or { ok:false, code, status, reason, detail }: a failed read is
+    // never turned into an empty queue. The backend's success is { current, queue }.
+    getQueue: async () => {
+      const raw = await call('getQueue');
+      if (raw === undefined || raw === null || (typeof raw === 'object' && raw.ok === false)) return normalizeFailure(raw);
+      return { ok: true, ...normalizeQueue(raw) };
+    },
     getPlaylists: async (offset) => normalizePage(await call('getPlaylists', offset), normalizePlaylist),
     getPlaylistTracks: async (id, offset) => normalizePage(await call('getPlaylistTracks', id, offset), normalizeTrack),
     setActive: (active) => call('setActive', active === true),
@@ -271,6 +279,7 @@
     let status = 'loggedOut';
     const statusValue = () => ({ state: status, localDeviceId: localStarted ? 'd3' : '' });
     let failNext = null; // mockFail(): the next control() fails with this
+    let failQueue = null; // mockFail(..., 'getQueue'): the next getQueue() fails with this
     let localStarted = false; // the built-in player's device only exists once it was started
     let index = 0;
     let started = false; // nothing plays (and getPlayback answers null) until something starts it
@@ -292,8 +301,10 @@
       logout: async () => setStatus('loggedOut'),
       getPlayback: async () => snapshot(),
       onPlayback: (cb) => playbackListeners.push(cb),
-      mockFail: (code, reason) => {
-        failNext = { ok: false, code, status: null, reason: reason || '' };
+      mockFail: (code, reason, what) => {
+        const failure = { ok: false, code, status: null, reason: reason || '' };
+        if (what === 'getQueue') failQueue = failure;
+        else failNext = failure;
       },
       control: async (cmd, arg, options) => {
         if (failNext) {
@@ -349,7 +360,14 @@
         return { ok: true, enabled: playerEnabled };
       },
       onPlayerState: (cb) => playerListeners.push(cb),
-      getQueue: async () => ({ current: tracks[index], items: [...queued, ...tracks.slice(index + 1, index + 12)] }),
+      getQueue: async () => {
+        if (failQueue) {
+          const failure = failQueue;
+          failQueue = null;
+          return failure;
+        }
+        return { current: tracks[index], queue: [...queued, ...tracks.slice(index + 1, index + 12)] };
+      },
       getPlaylists: async (offset = 0) => ({ items: playlists.slice(offset, offset + 8), next: offset + 8 < playlists.length ? 'more' : null }),
       getPlaylistTracks: async (_id, offset = 0) => ({ items: tracks.slice(offset, offset + 10), next: offset + 10 < tracks.length ? 'more' : null }),
       setActive: async () => {},

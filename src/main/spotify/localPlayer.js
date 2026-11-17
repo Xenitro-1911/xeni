@@ -1,3 +1,11 @@
+function sdkTrack(value) {
+  if (!value || typeof value.uri !== 'string' || !/^spotify:track:[A-Za-z0-9]{22}$/.test(value.uri)) return null;
+  const text = input => typeof input === 'string' ? input.slice(0, 300) : '';
+  return { uri: value.uri, name: text(value.name), duration_ms: Number.isSafeInteger(value.duration_ms) ? value.duration_ms : 0,
+    artists: Array.isArray(value.artists) ? value.artists.slice(0, 12).map(artist => ({ name: text(artist?.name) })) : [],
+    album: { name: text(value.album?.name), images: Array.isArray(value.album?.images)
+      ? value.album.images.slice(0, 4).filter(image => typeof image?.url === 'string').map(image => ({ url: image.url.slice(0, 2048), width: image.width, height: image.height })) : [] } };
+}
 // This file doubles as the sandboxed hidden window's minimal preload. That branch
 // requires only Electron; all Node/server/window ownership stays in the main branch.
 if (process.type === 'renderer') {
@@ -12,7 +20,7 @@ if (process.type === 'renderer') {
           position: Number.isSafeInteger(value.position) && value.position >= 0 ? value.position : null,
           duration: Number.isSafeInteger(value.duration) && value.duration >= 0 ? value.duration : 0,
           shuffle: value.shuffle === true, repeat: ['off', 'context', 'track'].includes(value.repeat) ? value.repeat : 'off',
-          volume: typeof value.volume === 'number' && value.volume >= 0 && value.volume <= 1 ? value.volume : null,
+          volume: typeof value.volume === 'number' && value.volume >= 0 && value.volume <= 1 ? value.volume : null, track: sdkTrack(value.track),
           context: typeof value.context?.uri === 'string' && /^spotify:[A-Za-z0-9:_-]{1,200}$/.test(value.context.uri)
             ? { uri: value.context.uri, type: String(value.context.type || '').slice(0, 32) } : null } : null);
       else if (event === 'lifecycle' && ['create', 'reuse', 'connect'].includes(value?.action))
@@ -57,7 +65,7 @@ if (process.type === 'renderer') {
       created = true;
       try {
         bridge.report('lifecycle', {action:'create', reason:'first-sdk-ready-callback'});
-        player = new Spotify.Player({ name: 'Xeni', volume: 0.5, getOAuthToken: callback => {
+        player = new Spotify.Player({ name: 'Xeni', volume: 0.5, enableMediaSession: false, getOAuthToken: callback => {
           bridge.token().then(callback).catch(() => bridge.report('authentication_error'));
         }});
         for (const event of ['initialization_error','authentication_error','account_error','playback_error'])
@@ -69,6 +77,7 @@ if (process.type === 'renderer') {
           const next = {paused: !value || value.paused, stopped: !value,
             uri: value && value.track_window && value.track_window.current_track && value.track_window.current_track.uri,
             position: value && value.position, duration: value && (value.duration ?? value.track_window?.current_track?.duration_ms),
+            track: value && value.track_window && value.track_window.current_track,
             shuffle: !!(value && value.shuffle), repeat: ['off','context','track'][value && value.repeat_mode || 0] || 'off',
             context: value && value.context ? {uri:value.context.uri, type:value.context.type || value.context.uri?.split(':')[1] || ''} : null};
           if (!volumeTask) volumeTask = Promise.resolve(player.getVolume ? player.getVolume() : volume)
@@ -84,7 +93,7 @@ if (process.type === 'renderer') {
   })();`;
 
   function createLocalPlayer({ electron = require('electron'), auth, api, emit = () => {},
-    timers = { setTimeout, clearTimeout }, metrics = process.env.XENI_PLAYER_METRICS === '1', clock = () => Date.now() }) {
+    timers = { setTimeout, clearTimeout }, metrics = process.env.XENI_PLAYER_METRICS === '1', clock = () => Date.now(), onPlayback = () => {} }) {
     const { BrowserWindow, components, ipcMain, app } = electron;
     let win = null, server = null, origin = null, pagePath = null;
     let deviceId = null, starting = null, readyResolve = null, readyReject = null;
@@ -184,14 +193,10 @@ if (process.type === 'renderer') {
           if (state.state === 'error' && state.code === 'PLAYER_PLAYBACK') setState({ state: 'ready' });
         }
         notifyPlayback();
-        const wasPlaying = playing;
         if (!value.paused && !value.stopped) active = true;
         onPlaying(!value.paused && !value.stopped);
-        if ((wasPlaying && !playing) || (value.stopped && active)) {
-          const epoch = generation;
-          void api('/me/player').then((data) => { if (epoch === generation) observePlayback(data); }).catch(() => {});
-        }
         publishState();
+        onPlayback({ ...sdkPlayback }, deviceId);
       },
     });
     const report = (event, name, value, ...extra) => {
@@ -210,7 +215,8 @@ if (process.type === 'renderer') {
           position: Number.isSafeInteger(value.position) && value.position >= 0 ? value.position : null,
           duration: Number.isSafeInteger(value.duration) && value.duration >= 0 ? value.duration : 0,
           shuffle: value.shuffle === true, repeat: ['off', 'context', 'track'].includes(value.repeat) ? value.repeat : 'off',
-          volume: typeof value.volume === 'number' && value.volume >= 0 && value.volume <= 1 ? value.volume : null, context });
+          volume: typeof value.volume === 'number' && value.volume >= 0 && value.volume <= 1 ? value.volume : null,
+          track: value.track?.uri === uri ? sdkTrack(value.track) : null, context });
       } else if (ERRORS[name]) {
         sdkError = `${name}: ${safeText(value?.message, [...accessTokensForRedaction]) || MESSAGES[ERRORS[name]]}`;
         debugSdk(name, { detail: sdkError }); notifyPlayback();

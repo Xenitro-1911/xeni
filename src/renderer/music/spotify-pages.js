@@ -43,10 +43,12 @@
     NO_ACTIVE_DEVICE: 'No device is playing',
     PREMIUM_REQUIRED: 'Spotify Premium is required',
     INSUFFICIENT_SCOPE: 'Spotify needs a new permission',
+    SWITCH_TIMEOUT: "Couldn't switch devices",
     RATE_LIMITED: 'Spotify is busy, try again in a moment',
     NETWORK: 'No connection',
     BUILTIN_PLAYER_UNAVAILABLE: "The built-in player isn't available",
   };
+  const SWITCH_CONFIRM_MS = 8000; // a picked device must show in playback.device within this
   const NOTE_ACTION_MS = 6000; // a note with a button stays a little longer
 
   const ICONS = {
@@ -157,11 +159,13 @@
     let volumeTimer = null;
     let volumeDragging = false;
     let starting = false; // a smartPlay is pending
+    let switchTarget = null; // { kind: 'local' | 'device', id }: picked, not yet confirmed by playback
+    let switchTimer = null;
     let localStarting = false; // a transfer to this PC (the built-in player) is pending
     let deviceList = []; // the last getDevices answer, drawn by renderDevices
     let player = { state: 'idle', code: '' }; // the built-in player (onPlayerState)
     let playerEnabled = null; // getPlayerEnabled: true | false | null (unknown); read when opened
-    let queueTimer = null;
+    let queueSeq = 0; // each queue read gets a number; only the newest one may change the page
     let lastUri = '';
 
     const root = el('div', 'mp-spotify');
@@ -491,6 +495,38 @@
     const playingHere = () =>
       Boolean(pb && pb.device && (localId() ? pb.device.id === localId() : pb.device.id === (deviceList.find(isBuiltIn) || {}).id || pb.device.name === 'Xeni'));
 
+    // The picked device is shown as pending (a dimmed dot) until playback.device is that device,
+    // or SWITCH_CONFIRM_MS pass (one timer, only while a switch is pending). While pending the
+    // old device's dot is hidden, so there is never more than one.
+    function beginSwitch(target) {
+      clearTimeout(switchTimer);
+      switchTarget = target;
+      switchTimer = setTimeout(() => {
+        switchTimer = null;
+        if (!switchTarget) return;
+        switchTarget = null;
+        if (!isOpen) return;
+        renderDevices();
+        note(NOTES.SWITCH_TIMEOUT);
+      }, SWITCH_CONFIRM_MS);
+      renderDevices();
+    }
+
+    function endSwitch() {
+      clearTimeout(switchTimer);
+      switchTimer = null;
+      switchTarget = null;
+    }
+
+    const switchDone = () => Boolean(switchTarget && (switchTarget.kind === 'local' ? playingHere() : playingOn(switchTarget.id)));
+
+    // Playback (an event or a read) arrived: confirm the pending device.
+    function checkSwitch() {
+      if (!switchTarget || !switchDone()) return;
+      endSwitch();
+      if (isOpen && !devices.hidden) closeDevices();
+    }
+
     function renderDevices() {
       if (devices.hidden) return;
       const others = deviceList.filter((device) => !isBuiltIn(device)).slice(0, 4);
@@ -498,11 +534,13 @@
 
       const localRow = el('button', 'mp-device-row mp-device-local');
       localRow.type = 'button';
-      localRow.classList.toggle('on', playingHere());
+      const targetLocal = Boolean(switchTarget && switchTarget.kind === 'local');
+      localRow.classList.toggle('on', !switchTarget && playingHere());
       localRow.classList.toggle('busy', localStarting);
       localRow.disabled = localStarting;
       localRow.append(icon('laptop'), el('span', 'mp-device-row-name', localStarting ? 'Starting...' : 'This PC (Xeni)'));
-      if (localRow.classList.contains('on') && !localStarting) localRow.append(el('span', 'mp-device-dot'));
+      if (localRow.classList.contains('on')) localRow.append(el('span', 'mp-device-dot'));
+      else if (targetLocal) localRow.append(el('span', 'mp-device-dot pending'));
       localRow.addEventListener('click', () => {
         if (!localRow.classList.contains('on')) transferToThisPc();
         else closeDevices();
@@ -512,19 +550,38 @@
       for (const device of others) {
         const row = el('button', 'mp-device-row');
         row.type = 'button';
-        const on = !playingHere() && playingOn(device.id);
+        const on = !switchTarget && !playingHere() && playingOn(device.id);
+        const isTarget = Boolean(switchTarget && switchTarget.kind === 'device' && switchTarget.id === device.id);
         row.classList.toggle('on', on);
         row.disabled = localStarting;
         if (/computer/i.test(device.type)) row.append(icon('laptop'));
         row.append(el('span', 'mp-device-row-name', device.name));
         if (on) row.append(el('span', 'mp-device-dot'));
+        else if (isTarget) row.append(el('span', 'mp-device-dot pending'));
         row.addEventListener('click', () => {
-          closeDevices();
-          if (!on) send('transfer', device.id); // controls that device; nothing is started here
+          if (on || isTarget) return closeDevices();
+          pickDevice(device.id);
         });
         rows.push(row);
       }
       devicesList.replaceChildren(...rows);
+    }
+
+    // Another device: its pending dot shows at once; controlling it moves no audio to this PC.
+    async function pickDevice(id) {
+      beginSwitch({ kind: 'device', id });
+      const result = await send('transfer', id);
+      if (!result.ok) {
+        endSwitch();
+        if (isOpen) renderDevices();
+        return;
+      }
+      const next = await sp.getPlayback();
+      if (!isOpen || !next) return;
+      pb = reconcile(next);
+      pbAt = performance.now();
+      renderNow();
+      checkSwitch();
     }
 
     async function openDevices() {
@@ -541,7 +598,7 @@
     async function transferToThisPc() {
       if (localStarting) return;
       localStarting = true;
-      renderDevices();
+      beginSwitch({ kind: 'local' });
       renderNow();
       let result;
       try {
@@ -550,7 +607,10 @@
         localStarting = false;
       }
       if (!isOpen) return;
-      if (!result.ok) noteFailure(result);
+      if (!result.ok) {
+        endSwitch();
+        noteFailure(result);
+      }
       renderNow();
       renderDevices();
       const [list, next] = await Promise.all([sp.getDevices(), sp.getPlayback(), sp.getLocalDeviceId()]);
@@ -562,8 +622,8 @@
         lastUri = next.uri;
       }
       renderNow();
-      if (result.ok) closeDevices();
-      else renderDevices();
+      if (result.ok) checkSwitch(); // closes the picker once playback is on this PC
+      renderDevices();
     }
 
     function closeDevices() {
@@ -583,18 +643,30 @@
     const queueWrap = el('div', 'mp-list-wrap');
     queueWrap.append(queueRows, queuePager.el);
     queuePage.append(queueWrap);
-    let queue = { state: 'idle', rows: [], offset: 0 }; // rows: { track, current }
+    // rows: { track, current }; loaded: a good result was received; error: the failure of a read
+    // that left nothing to show (a failed refresh keeps the last good list)
+    let queue = { rows: [], offset: 0, loaded: false, loading: false, error: null };
 
+    // Every call starts a new read and supersedes the ones before it: a late answer to an older
+    // read (out of order, or from before a track change) is ignored.
     async function loadQueue() {
-      if (queue.state === 'loading') return;
-      queue.state = 'loading';
+      const seq = ++queueSeq;
+      queue.loading = true;
+      if (!queue.loaded) queue.error = null; // a retry shows "Loading…" again
       if (!queue.rows.length) renderQueue();
       const result = await sp.getQueue();
-      if (!isOpen) return;
+      if (seq !== queueSeq || !isOpen) return;
+      queue.loading = false;
+      if (!result.ok) {
+        if (queue.loaded) note("Couldn't refresh the queue"); // the last good list stays
+        else queue.error = result;
+        renderQueue();
+        return;
+      }
       const rows = [];
       if (result.current) rows.push({ track: result.current, current: true });
       for (const track of result.items) rows.push({ track, current: false });
-      queue = { state: 'ready', rows, offset: Math.min(queue.offset, Math.max(0, rows.length - 1)) };
+      queue = { rows, offset: Math.min(queue.offset, Math.max(0, rows.length - 1)), loaded: true, loading: false, error: null };
       renderQueue();
     }
 
@@ -607,9 +679,22 @@
 
     function renderQueue() {
       if (!queue.rows.length) {
-        const label = queue.state === 'loading' ? 'Loading…' : pb && pb.title ? 'The queue is empty' : 'Nothing playing';
-        queueRows.replaceChildren(el('div', 'mp-empty', label));
         queuePager.set(false, false);
+        if (queue.error) {
+          // Failed, with nothing good to keep: say so, with a way to try again.
+          const failed = el('div', 'mp-empty failed');
+          failed.append(el('div', 'mp-empty-title', "Couldn't load the queue"));
+          const why = queue.error.reason || (queue.error.code !== 'UNKNOWN' && NOTES[queue.error.code]) || '';
+          if (why) failed.append(el('div', 'mp-empty-sub', why));
+          const retry = el('button', 'mp-retry-btn', 'Retry');
+          retry.type = 'button';
+          retry.addEventListener('click', () => loadQueue());
+          failed.append(retry);
+          queueRows.replaceChildren(failed);
+          return;
+        }
+        const label = !queue.loaded ? 'Loading…' : pb && pb.title ? 'The queue is empty' : 'Nothing playing';
+        queueRows.replaceChildren(el('div', 'mp-empty', label));
         return;
       }
       const slice = queue.rows.slice(queue.offset, queue.offset + QUEUE_ROWS);
@@ -640,13 +725,7 @@
     }
 
     // The track changed while the queue shows: refresh it once things settle.
-    function scheduleQueueReload() {
-      clearTimeout(queueTimer);
-      queueTimer = setTimeout(() => {
-        queueTimer = null;
-        if (isOpen && page === 1) loadQueue();
-      }, 500);
-    }
+
 
     // ===== Page 3: Playlists ==================================================================
 
@@ -890,7 +969,8 @@
       pbAt = performance.now();
       if (!isOpen) return;
       renderNow();
-      if (trackChanged && page === 1) scheduleQueueReload();
+      if (trackChanged && page === 1) loadQueue(); // the event itself, only while the queue page shows
+      checkSwitch();
     });
 
     // ===== Open and close =====================================================================
@@ -928,12 +1008,13 @@
       pending = {};
       clearTimeout(noteTimer);
       clearTimeout(volumeTimer);
-      clearTimeout(queueTimer);
+      queueSeq++; // an answer still on its way is ignored
+      endSwitch();
       clearNote();
       closeDevices();
       closeTracks();
       // Drop what was loaded (art included): the next opening starts fresh and light.
-      queue = { state: 'idle', rows: [], offset: 0 };
+      queue = { rows: [], offset: 0, loaded: false, loading: false, error: null };
       lists = { items: [], hasMore: false, loading: false, loaded: false, offset: 0 };
       queueRows.replaceChildren();
       grid.replaceChildren();

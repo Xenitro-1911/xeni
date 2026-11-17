@@ -127,9 +127,18 @@ mediaUi.style.setProperty('--media-accent', MEDIA_ACCENT_FALLBACK);
 
 const MEDIA_SHOWN_STATUSES = new Set(['playing', 'paused', 'stopped']);
 
+// Xeni's own Spotify player (a hidden window whose media session the OS reports) is not "local
+// media": ignored here in case main still reports it, so Spotify's own source shows instead.
+const MEDIA_OWN_TITLE = 'xeni spotify player';
+function localIsXeni(s) {
+  const title = typeof s.title === 'string' ? s.title.trim().toLowerCase() : '';
+  const app = `${typeof s.sourceApp === 'string' ? s.sourceApp : ''} ${typeof s.appName === 'string' ? s.appName : ''}`.toLowerCase();
+  return title === MEDIA_OWN_TITLE || /\bxeni\b/.test(app);
+}
+
 function localShows() {
   const s = mediaState;
-  return Boolean(s && s.active === true && MEDIA_SHOWN_STATUSES.has(s.status) && typeof s.title === 'string' && s.title);
+  return Boolean(s && s.active === true && MEDIA_SHOWN_STATUSES.has(s.status) && typeof s.title === 'string' && s.title && !localIsXeni(s));
 }
 
 // Spotify takes over only when it starts playing; once shown it stays (paused too, so a click

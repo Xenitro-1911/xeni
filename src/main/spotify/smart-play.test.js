@@ -67,7 +67,7 @@ test('idle transfers use recent context or track, with explicit device targeting
     assert.deepEqual(history.query, { limit: 1 });
     const play = f.calls.find((c) => c.endpoint === '/me/player/play');
     assert.deepEqual(play.query, { device_id: 'phone' });
-    assert.deepEqual(play.body, context ? { context_uri: context } : { uris: [URI] }); f.service.stop();
+    assert.deepEqual(play.body, context ? { context_uri: context, ...(!context.includes(':artist:') ? { offset: { uri: URI } } : {}) } : { uris: [URI] }); f.service.stop();
   }
 });
 test('active idle devices seed history, empty history returns EMPTY, and absent devices return NO_DEVICE', async () => {
@@ -176,8 +176,8 @@ test('startup begins visible playback immediately, retries 2/4/8/16/30 seconds, 
   await f.service.restore(); assert.equal(f.calls[0], '/me/player'); assert.equal(f.delay(), 0);
   await f.tick();
   for (const delay of [2000, 4000, 8000, 16000, 30000, 30000]) { assert.equal(f.delay(), delay); await f.tick(); }
-  assert.equal(f.delay(), 10000); assert.equal(f.cleared, 0);
-  f.service.setActive(true); await f.tick(); assert.equal(f.delay(), 3000); f.service.stop();
+  assert.equal(f.delay(), 30000); assert.equal(f.cleared, 0);
+  f.service.setActive(true); await f.tick(); assert.equal(f.delay(), 30000); f.service.stop();
 });
 test('startup retry preserves tokens across offline profile, pauses hidden, and honors Retry-After', async () => {
   let profiles = 0, players = 0;
@@ -190,7 +190,7 @@ test('startup retry preserves tokens across offline profile, pauses hidden, and 
   f.show(false); assert.equal(f.timers.size, 0); const before = f.calls.length;
   f.service.setActive(true); assert.equal(f.calls.length, before);
   f.show(true); assert.equal(f.delay(), 2000); await f.tick(); assert.equal(f.delay(), 45000);
-  await f.tick(); assert.equal(f.delay(), 3000); f.service.stop();
+  await f.tick(); assert.equal(f.delay(), 30000); f.service.stop();
 });
 test('scope migration sets the exact needsReauth prompt without a startup API call', async () => {
   const f = setup(async () => assert.fail('API must not run'), { auth: { load: () => { throw fail('SCOPE'); }, clear() {}, stop() {} } });

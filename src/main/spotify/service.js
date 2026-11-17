@@ -44,9 +44,12 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
   let ticking = false;
   let pendingImmediate = false;
   let lastPlayed = null, persistedPlayback = null;
+  let normalDue = null, endDue = null, endConsumed = false, burstDue = [], lastInterval = null;
   const cache = new Map();
   const likes = new Map();
   const pending = new Map();
+  let queueVersion = 0;
+  function invalidateQueue() { queueVersion++; cache.delete('queue'); pending.delete('queue'); }
   function rememberLike(uri, value) {
     if (likes.size >= 128) likes.delete(likes.keys().next().value);
     likes.set(uri, { value, until: clock() + 60000 });
@@ -62,7 +65,8 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     restoringProfile = false;
     lastPlayed = persistedPlayback = null;
     clearTimeout(timer); timer = null;
-    cache.clear(); pending.clear(); likes.clear();
+    normalDue = endDue = lastInterval = null; endConsumed = false; burstDue = [];
+    queueVersion++; cache.clear(); pending.clear(); likes.clear();
     playback = emptyPlayback(); emit('playback', playback);
   }
   function error(error) {
@@ -78,6 +82,7 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
   }
   function controlError(e) {
     e = e.rollbackError || e;
+    if (e.code === 'RATE' || isConnectionFailure(e)) retryPickup(e);
     if (e.code === 'PREMIUM' && !premiumDenied && status.state === 'ready') {
       premiumDenied = true;
       setStatus({ ...status, state: 'notPremium', message: 'Spotify Premium is required for playback controls.' });
@@ -85,19 +90,44 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     }
     error(e);
   }
+  function localSdkActive() {
+    const adapter = getLocalPlayer();
+    const state = adapter?.getPlaybackState?.();
+    return Boolean(playback.device?.id && adapter?.isLocalDevice?.(playback.device.id)
+      && state && state.stopped !== true);
+  }
+  function pollInterval() {
+    if (localSdkActive()) return 30000; // SDK owns local state; Web API is sanity only.
+    if (playback.isPlaying) return 3000;
+    return playback.uri ? 10000 : 30000;
+  }
   function schedule(immediate = false) {
     clearTimeout(timer); timer = null;
-    if (stopped || (status.state !== 'ready' && !profileNeeded) || !visible()) return;
+    if (stopped || (status.state !== 'ready' && !profileNeeded) || !visible()) {
+      normalDue = endDue = null; burstDue = []; lastInterval = null; return;
+    }
     if (ticking) { pendingImmediate = pendingImmediate || immediate; return; }
+    const now = clock(), interval = pollInterval();
+    if (normalDue === null || lastInterval !== interval) normalDue = now + interval;
+    lastInterval = interval;
+    if (immediate && !localSdkActive()) normalDue = now;
+    if (localSdkActive()) { burstDue = []; endDue = null; }
+    else endDue = !endConsumed && playback.isPlaying && playback.uri && playback.durationMs > 0
+      ? playback.ts + Math.max(0, playback.durationMs - playback.progressMs) + 600 : null;
+    if (nextPollAt > now) normalDue = Math.min(normalDue, nextPollAt);
+    const due = Math.max(nextPollAt, Math.min(normalDue, endDue ?? Infinity, ...burstDue));
     timer = setTimeout(async () => {
-      ticking = true;
-      const currentEpoch = epoch;
+      timer = null; ticking = true;
+      const currentEpoch = epoch, at = clock();
+      burstDue = burstDue.filter(value => value > at);
+      if (endDue !== null && endDue <= at) { endConsumed = true; endDue = null; }
       try {
         if (profileNeeded) { await loadProfile(false); profileNeeded = false; }
         if (currentEpoch !== epoch || stopped || status.state !== 'ready') return;
         await refreshPlayback();
         if (currentEpoch !== epoch || stopped) return;
         startupPending = false; startupBackoff = 2000; nextPollAt = 0;
+        normalDue = clock() + pollInterval(); lastInterval = pollInterval();
       } catch (e) {
         if (currentEpoch !== epoch || stopped) return;
         retryPickup(e);
@@ -106,14 +136,23 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
         const immediately = pendingImmediate; pendingImmediate = false;
         schedule(immediately);
       }
-    }, nextPollAt > clock() ? nextPollAt - clock() : immediate ? 0 : active ? 3000 : 10000);
+    }, Math.max(0, due - now));
   }
   function retryPickup(e) {
-    if (startupPending && e.code === 'NET') {
+    if (isConnectionFailure(e) || (startupPending && e.code === 'NET')) {
       nextPollAt = clock() + startupBackoff;
       startupBackoff = Math.min(startupBackoff * 2, 30000);
-    } else if (e.code === 'RATE') nextPollAt = Math.max(clock() + 1000, e.retryAt || clock() + 30000);
-    else error(e);
+      normalDue = nextPollAt; burstDue = []; endDue = null;
+    } else if (e.code === 'RATE') {
+      nextPollAt = Math.max(clock() + 1000, e.retryAt || clock() + 30000);
+      normalDue = nextPollAt; burstDue = []; endDue = null;
+    } else error(e);
+  }
+  function commandBurst() {
+    const now = clock();
+    burstDue = localSdkActive() ? [] : [400, 1200, 2500].map(delay => now + delay);
+    normalDue = now + pollInterval(); lastInterval = pollInterval();
+    schedule();
   }
   function rememberActive(data) {
     const device = data?.device;
@@ -188,13 +227,15 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
       rememberActive(data);
       const d = data?.device;
       const previousUri = playback.uri;
+      const previousProgress = snapshot().progressMs;
       playback = { ...emptyPlayback(), ...(item || {}), isPlaying: data?.is_playing === true,
         progressMs: Math.max(0, data?.progress_ms || 0), albumName: data?.item?.album?.name || '',
         shuffle: data?.shuffle_state === true, repeat: repeats.includes(data?.repeat_state) ? data.repeat_state : 'off', liked,
         device: d ? { id: d.id || null, name: d.name || '', type: d.type || '', volumePercent: d.volume_percent ?? null,
           canVolume: d.supports_volume === true && !d.is_restricted } : null,
         context: data?.context ? { uri: data.context.uri || '', type: data.context.type || '' } : null, ts: clock() };
-      if (previousUri !== playback.uri) cache.delete('queue');
+      if (previousUri !== playback.uri || Math.abs(playback.progressMs - previousProgress) > 1500) endConsumed = false;
+      if (previousUri !== playback.uri) invalidateQueue();
       playbackStale = false;
       emit('playback', playback);
       if (startupPending) debugPickup('playback-emitted', { playbackEmitted: true, spotifySourceCandidate: Boolean(playback.uri),
@@ -203,6 +244,35 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     polling = task;
     try { await task; } finally { if (polling === task) polling = null; }
     return snapshot();
+  }
+  function observeLocalPlayback(value, id) {
+    if (stopped || status.state !== 'ready' || !deviceOK(id) || !getLocalPlayer()?.isLocalDevice?.(id)) return;
+    const wasLocal = playback.device?.id === id;
+    if (!wasLocal && (value.paused || value.stopped)) return; // Do not replace a playing phone with an idle SDK.
+    if (value.stopped) {
+      playback = { ...emptyPlayback(), ts: clock() }; playbackStale = false;
+      endDue = null; endConsumed = false; burstDue = []; normalDue = null; lastInterval = null;
+      invalidateQueue(); emit('playback', { ...playback }); schedule(true); return;
+    }
+    if (!value.uri) return;
+    const metadata = value.track?.uri === value.uri ? track(value.track) : null;
+    const same = playback.uri === value.uri;
+    const base = same ? playback : emptyPlayback();
+    playback = { ...base, ...(metadata || {}), uri: value.stopped ? '' : value.uri || '',
+      title: value.stopped ? '' : metadata?.title || (same ? playback.title : ''),
+      albumName: value.stopped ? '' : value.track?.album?.name || (same ? playback.albumName : ''),
+      isPlaying: !value.paused && !value.stopped, progressMs: Math.max(0, value.position || 0),
+      durationMs: value.duration || metadata?.durationMs || (same ? playback.durationMs : 0),
+      shuffle: value.shuffle === true, repeat: repeats.includes(value.repeat) ? value.repeat : 'off',
+      context: value.context || null,
+      device: value.stopped ? null : { ...(wasLocal ? playback.device : {}), id, name: 'Xeni', type: 'Computer',
+        volumePercent: typeof value.volume === 'number' ? Math.round(value.volume * 100) : playback.device?.volumePercent ?? null, canVolume: true }, ts: clock() };
+    playbackStale = false; endDue = null; endConsumed = false; burstDue = [];
+    if (!wasLocal || normalDue === null) normalDue = clock() + 30000;
+    lastInterval = 30000;
+    if (!same) invalidateQueue();
+    emit('playback', { ...playback });
+    schedule(value.stopped === true);
   }
   function snapshot() {
     const now = clock();
@@ -270,6 +340,7 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     const task = (async () => {
       const value = await fetcher();
       if (currentEpoch !== epoch) throw fail('AUTH');
+      if (key === 'queue' && pending.get(key) !== task) return getQueue();
       if (cache.size >= 64) cache.delete(cache.keys().next().value);
       cache.set(key, { value, until: clock() + ttl });
       return value;
@@ -286,10 +357,21 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     if (activeDevice) rememberActive({ device: activeDevice });
     return (data?.devices || []).map((d) => ({ id: d.id || null, name: d.name || '', type: d.type || '', isActive: d.is_active === true, volumePercent: d.volume_percent ?? null }));
   }
-  const getQueue = () => cached('queue', 10000, async () => {
-    const data = await api('/me/player/queue');
-    return { current: track(data?.currently_playing), queue: (data?.queue || []).map(track).filter(Boolean) };
-  });
+  async function getQueue() {
+    const currentEpoch = epoch, version = queueVersion;
+    try {
+      return await cached('queue', 10000, async () => {
+        const data = await api('/me/player/queue');
+        const list = Array.isArray(data?.queue) ? data.queue : data?.items;
+        if (!Array.isArray(list)) throw fail('NET', { connection: false, reason: 'Spotify returned an invalid queue response.' });
+        return { current: track(data.currently_playing), queue: list.map(track).filter(Boolean) };
+      });
+    } catch (e) {
+      if (currentEpoch === epoch && version !== queueVersion) return getQueue();
+      if (currentEpoch === epoch) error(e);
+      return controlFailure(e);
+    }
+  }
   function getPlaylists(offset = 0) {
     if (!offsetOK(offset)) throw fail('NET');
     return cached(`playlists:${offset}`, 60000, async () => {
@@ -438,12 +520,13 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
       || (latest.uri === recent?.track?.uri ? recent.context?.uri : null) } } : recent;
     const resume = getLocalPlayer()?.isLocalDevice?.(id) ? known.find(value => value.uri === last?.track?.uri) : null;
     const context = last?.context?.uri;
-    const body = resume && trackOK(last?.track?.uri) ? {
-      ...(contextOK(context) && !context.startsWith('spotify:artist:') ? { context_uri: context, offset: { uri: last.track.uri } } : { uris: [last.track.uri] }),
-      position_ms: Math.min(resume.durationMs > 0 ? resume.durationMs - 1 : 2147483647, resume.positionMs),
-    } : contextOK(context) ? { context_uri: context }
+    const body = contextOK(context) ? { context_uri: context,
+      ...(!context.startsWith('spotify:artist:') && trackOK(last?.track?.uri) ? { offset: { uri: last.track.uri } } : {}) }
       : trackOK(last?.track?.uri) ? { uris: [last.track.uri] } : null;
     if (!body) throw fail('EMPTY');
+    // Artist contexts do not support an offset, so a saved position would apply
+    // to an arbitrary track. Preserve the context without seeking in that case.
+    if (resume && !context?.startsWith('spotify:artist:')) body.position_ms = Math.min(resume.durationMs > 0 ? resume.durationMs - 1 : 2147483647, resume.positionMs);
     await call('/me/player/play', 'PUT', { device_id: id }, body);
   }
   function localResumeBody(current) {
@@ -524,7 +607,13 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     else if (['next', 'previous'].includes(cmd)) await api(`/me/player/${cmd}`, 'POST');
     else if (cmd === 'seek') await api('/me/player/seek', 'PUT', { position_ms: arg });
     else if (cmd === 'volume') await api('/me/player/volume', 'PUT', { volume_percent: arg });
-    else if (cmd === 'shuffle' || cmd === 'repeat') await api(`/me/player/${cmd}`, 'PUT', { state: arg });
+    else if (cmd === 'shuffle') {
+      const current = await api('/me/player');
+      if (currentEpoch !== epoch) throw fail('AUTH');
+      if (!deviceOK(current?.device?.id)) throw fail('NO_DEVICE');
+      await api(`/me/player/${cmd}`, 'PUT', { state: arg, device_id: current.device.id });
+    }
+    else if (cmd === 'repeat') await api('/me/player/repeat', 'PUT', { state: arg });
     else if (cmd === 'transfer') {
       let id = arg;
       const current = await api('/me/player').catch(e => { if (e.code === 'NO_DEVICE') return null; throw e; });
@@ -553,30 +642,23 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
       rememberLike(uri, arg);
       for (const key of cache.keys()) if (key.startsWith('tracks:liked:') || key.startsWith('playlists:')) cache.delete(key);
     } else if (cmd === 'playContext') {
-      let body;
       if (likedContext(arg)) {
-        // Saved songs are not a playback context. Send at most one page as explicit URIs.
-        const saved = await getPlaylistTracks('liked', 0);
-        if (currentEpoch !== epoch) throw fail('AUTH');
-        let uris = saved.items.slice(0, 50).map((item) => item.uri);
-        if (!uris.length) throw fail('EMPTY');
-        if (options?.offsetUri) {
-          const index = uris.indexOf(options.offsetUri);
-          if (index < 0) throw fail('RESTRICTED');
-          // URI-list playback has no documented context offset: rotate the list instead.
-          uris = uris.slice(index).concat(uris.slice(0, index));
-        }
-        body = { uris };
-      } else body = { context_uri: arg, ...(options?.offsetUri ? { offset: { uri: options.offsetUri } } : {}) };
-      await api('/me/player/play', 'PUT', {}, body);
+        throw fail('RESTRICTED', { reason: 'Spotify cannot play Liked Songs as a full context. Open a playlist instead.' });
+      }
+      const body = { context_uri: arg, ...(options?.offsetUri ? { offset: { uri: options.offsetUri } } : {}) };
+      const current = await api('/me/player');
       if (currentEpoch !== epoch) throw fail('AUTH');
-      if (options?.shuffle !== undefined) await api('/me/player/shuffle', 'PUT', { state: options.shuffle });
+      if (!deviceOK(current?.device?.id)) throw fail('NO_DEVICE');
+      const device_id = current.device.id;
+      if (options?.shuffle !== undefined) await api('/me/player/shuffle', 'PUT', { state: options.shuffle, device_id });
+      if (currentEpoch !== epoch) throw fail('AUTH');
+      await api('/me/player/play', 'PUT', { device_id }, body);
     }
     if (currentEpoch !== epoch) throw fail('AUTH');
-    cache.delete('queue');
+    invalidateQueue();
     // Preserve diagnostics for failed follow-up reads as well as failed writes.
     await refreshPlayback(true);
-    schedule();
+    commandBurst();
     return result;
   }
   function control(cmd, arg, options) {
@@ -590,15 +672,15 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
           // reality now and schedule an immediate retry if the network is still down.
           playbackStale = false;
           try { await refreshPlayback(true); } catch (fresh) { if (currentEpoch === epoch) controlError(fresh); }
-          schedule(true);
+          commandBurst();
         }
-        if (currentEpoch === epoch) controlError(e);
+        if (currentEpoch === epoch) { controlError(e); schedule(); }
         return controlFailure(e);
       });
     commands = task;
     return task;
   }
-  return { restore, login, logout, control, getDevices, getQueue, getPlaylists, getPlaylistTracks,
+  return { restore, login, logout, control, getDevices, getQueue, getPlaylists, getPlaylistTracks, observeLocalPlayback,
     getStatus: () => ({ ...status }),
     getSession: () => epoch,
     getPlayback: async () => {

@@ -33,6 +33,12 @@ const fs = require('fs');
 const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const { app } = require('electron');
+const { createOwnSessionFilter } = require('./media-session-filter');
+const packageInfo = require('../../package.json');
+const OWN_APP_ID = packageInfo.build?.appId || 'com.xenitro.xeni';
+const ownSessions = createOwnSessionFilter({ appId: OWN_APP_ID, executablePath: process.execPath,
+  executableName: `${packageInfo.productName || 'Xeni'}.exe`, pid: process.pid });
+let ownSessionSelected = false;
 
 const RESTART_DELAYS_MS = [1000, 3000, 10000];
 const QUIT_GRACE_MS = 1000;
@@ -462,6 +468,8 @@ function friendlyAppName(id) {
 const HELPER_STATUSES = new Set(['closed', 'opened', 'changing', 'stopped', 'playing', 'paused']);
 
 function onHelperState(message) {
+  ownSessionSelected = ownSessions.own(message.session);
+  message = ownSessions.filter(message);
   const session = message.session;
   if (session === null || typeof session !== 'object' || Array.isArray(session)) {
     clearArt();
@@ -587,7 +595,7 @@ function stateForRenderer(withArt = true) {
 // From the renderer (already checked by main's IPC handler, checked again here). Returns
 // whether it was sent.
 function command(name, value) {
-  if (!child || disabled || stopping || !COMMANDS.has(name)) return false;
+  if (!child || disabled || stopping || ownSessionSelected || !COMMANDS.has(name)) return false;
   let secondsValue = null;
   if (name === 'seek') {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > MAX_SECONDS) return false;
@@ -622,4 +630,4 @@ function failPending() {
   pending.clear();
 }
 
-module.exports = { start, stop, killNow, isRunning, command, stateForRenderer, COMMANDS, MAX_SECONDS };
+module.exports = { start, stop, killNow, isRunning, command, stateForRenderer, COMMANDS, MAX_SECONDS, OWN_APP_ID };

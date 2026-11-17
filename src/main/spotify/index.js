@@ -20,7 +20,8 @@ function register({ getWindow, send }) {
   };
   const service = createService({ auth, api, visible, getLocalPlayer,
     emit: (name, value) => send(`xeni:spotify:${name}`, value) });
-  const player = createLocalPlayer({ electron, auth, api, emit: (value) => send('xeni:spotify:playerState', value) });
+  const player = createLocalPlayer({ electron, auth, api, emit: (value) => send('xeni:spotify:playerState', value),
+    onPlayback: (value, id) => service.observeLocalPlayback(value, id) });
   const registerPlayer = () => { if (!getLocalPlayer()) registerLocalPlayer(player); };
   registerPlayer(); // Registers only an adapter; no window, server or SDK is created here.
   const trusted = (event) => {

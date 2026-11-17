@@ -147,6 +147,7 @@ test('Widevine readiness precedes window creation; SDK connects then activates w
     assert.deepEqual(order, ['connect', 'activate']);
     window.onSpotifyWebPlaybackSDKReady(); window.onSpotifyWebPlaybackSDKReady();
     let callbacks = 0;
+    assert.equal(playerOptions.enableMediaSession, false, 'SDK must not opt into OS media sessions');
     playerOptions.getOAuthToken(() => callbacks++); playerOptions.getOAuthToken(() => callbacks++);
     await new Promise(setImmediate);
     assert.equal(constructions, 1); assert.equal(callbacks, 2); assert.deepEqual(order, ['connect', 'activate']);

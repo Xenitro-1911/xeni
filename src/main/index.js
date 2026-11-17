@@ -55,7 +55,12 @@ process.on('exit', () => media.killNow());
   const existing = app.commandLine.getSwitchValue('disable-features');
   const features = new Set(existing ? existing.split(',').filter(Boolean) : []);
   features.add('CalculateNativeWinOcclusion');
+  // Keep Xeni's own Chromium audio out of Windows' local-media selection. The
+  // external XeniMedia helper still reads/controls other applications directly.
+  features.add('MediaSessionService');
+  features.add('HardwareMediaKeyHandling');
   app.commandLine.appendSwitch('disable-features', [...features].join(','));
+  if (process.platform === 'win32') app.setAppUserModelId(media.OWN_APP_ID);
 }
 
 const R = G.radius;

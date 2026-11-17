@@ -66,7 +66,7 @@ test('debug logs are opt-in and record command/endpoint/device/status with crede
     assert(lines.every(line => !/private-access|private-code|aaaaaaaa|Bearer|Authorization/.test(line)));
     const network = createClient({ accessToken: async () => 'private-access' }, createTransport(async () => { throw Error('private-access'); }));
     await assert.rejects(withCommand('play', () => network('/me/player/play', 'PUT', { device_id: 'tv' })));
-    assert.equal(JSON.parse(lines[1].slice(lines[1].indexOf('{'))).status, null);
+    assert.equal(JSON.parse(lines.at(-1).slice(lines.at(-1).indexOf('{'))).status, null);
   } finally { console.log = original; if (saved === undefined) delete process.env.XENI_SPOTIFY_DEBUG; else process.env.XENI_SPOTIFY_DEBUG = saved; }
 });
 
@@ -304,7 +304,7 @@ test('smartPlay with no advertised devices waits for the SDK and preserves false
   } finally { service.stop(); }
 });
 
-test('local recent-track resume uses saved position and the matching context offset; artist contexts use explicit track URIs', async () => {
+test('local recent-track resume preserves contexts and saved positions; artist contexts never collapse to single tracks', async () => {
   for (const context of [CONTEXT, CONTEXT.replace('playlist', 'album'), CONTEXT.replace('playlist', 'artist'), null]) {
     const writes = [];
     // The production adapter identifies by the actual current SDK ID, never its name.
@@ -319,7 +319,7 @@ test('local recent-track resume uses saved position and the matching context off
       } });
     try {
       await localService.login(); assert.equal((await localService.control('smartPlay')).ok, true);
-      assert.deepEqual(writes[0], { ...(context && !context.includes(':artist:') ? { context_uri: context, offset: { uri: URI } } : { uris: [URI] }), position_ms: 12345 });
+      assert.deepEqual(writes[0], context?.includes(':artist:') ? { context_uri: context } : { ...(context ? { context_uri: context, offset: { uri: URI } } : { uris: [URI] }), position_ms: 12345 });
       assert.equal((await localService.getPlayback()).device.id, 'local');
     } finally { localService.stop(); }
   }
@@ -508,46 +508,20 @@ test('restricted playlist contents return a cached note without changing subscri
   service.stop();
 });
 
-test('Liked Songs uses the first saved page as URI-list playback, honoring shuffle and offsets', async () => {
-  const saved = Array.from({ length: 50 }, (_, i) => ({ track: { ...item, uri: `spotify:track:${String(i).padStart(22, '0')}` } }));
+test('Liked Songs never starts a partial saved-page URI pool, including legacy entry IDs', async () => {
   const calls = [];
-  const { service } = fixture(async (endpoint, method, query, body) => {
-    calls.push({ endpoint, method, query, body });
-    if (endpoint === '/me') return {};
-    if (endpoint === '/me/playlists') return { items: [] };
-    if (endpoint === '/me/tracks') return { items: saved, total: 100, next: 'next-page' };
-    return null;
-  });
-  await service.login();
-  const liked = (await service.getPlaylists()).items[0];
-  assert.equal(liked.uri, 'spotify:collection:tracks');
-  for (const shuffle of [true, false]) {
-    calls.length = 0;
-    assert.deepEqual(await service.control('playContext', liked.uri, { shuffle, offsetUri: saved[5].track.uri }), { ok: true });
-    const play = calls.find((c) => c.endpoint === '/me/player/play');
-    assert.equal(play.body.uris.length, 50);
-    assert.equal(play.body.uris[0], saved[5].track.uri);
-    assert.equal(play.body.context_uri, undefined);
-    assert.equal(play.body.offset, undefined);
-    assert.ok(calls.some((c) => c.endpoint === '/me/player/shuffle' && c.query.state === shuffle));
-    assert.ok(calls.filter((c) => c.endpoint === '/me/tracks').every((c) => c.query.limit === 50 && c.query.offset === 0));
-  }
-  assert.deepEqual(await service.control('playContext', liked.uri, { offsetUri: URI }), controlFailure(fail('RESTRICTED')));
-  assert.equal(service.getStatus().state, 'ready');
-  for (const legacy of ['', 'liked']) assert.deepEqual(await service.control('playContext', legacy), { ok: true });
-  service.stop();
-});
-
-test('Liked Songs empty library returns EMPTY and never resumes unrelated playback', async () => {
-  const calls = [];
-  const { service } = fixture(async (endpoint) => {
-    calls.push(endpoint);
-    return endpoint === '/me' ? {} : { items: [{ track: null }, { track: { ...item, is_local: true } }] };
-  });
-  await service.login();
-  assert.deepEqual(await service.control('playContext', 'spotify:collection:tracks'), controlFailure(fail('EMPTY')));
-  assert.equal(calls.includes('/me/player/play'), false);
-  service.stop();
+  const { service } = fixture(async endpoint => { calls.push(endpoint); return endpoint === '/me' ? {} : null; });
+  try {
+    await service.login();
+    for (const uri of ['spotify:collection:tracks', '', 'liked']) {
+      const result = await service.control('playContext', uri, { shuffle: true, offsetUri: URI });
+      assert.equal(result.ok, false); assert.equal(result.code, 'UNKNOWN');
+      assert.match(result.reason, /cannot play Liked Songs as a full context/);
+    }
+    assert.equal(calls.includes('/me/tracks'), false);
+    assert.equal(calls.includes('/me/player/play'), false);
+    assert.equal(calls.includes('/me/player/shuffle'), false);
+  } finally { service.stop(); }
 });
 
 test('playback normalization, local interpolation, on-demand caches and new endpoints', async () => {
@@ -690,7 +664,7 @@ test('wrong or multibyte callback state fails closed without token exchange', as
   finally { auth.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('polling uses 3/10 seconds, stops while hidden, and restarts immediately', async () => {
+test('empty playback polls at 30 seconds, stops hidden, and refreshes immediately on show', async () => {
   const module = { exports: {} };
   const timers = new Map();
   let sequence = 0;
@@ -711,11 +685,11 @@ test('polling uses 3/10 seconds, stops while hidden, and restarts immediately', 
   };
   await service.login();
   assert.equal([...timers.values()][0].delay, 0);
-  await tick(); assert.equal(reads, 1); assert.equal([...timers.values()][0].delay, 10000);
-  service.setActive(true); await tick(); assert.equal([...timers.values()][0].delay, 3000);
+  await tick(); assert.equal(reads, 1); assert.equal([...timers.values()][0].delay, 30000);
+  service.setActive(true); await tick(); assert.equal([...timers.values()][0].delay, 30000);
   visible = false; service.visibilityChanged(); assert.equal(timers.size, 0);
   visible = true; service.visibilityChanged(); assert.equal([...timers.values()][0].delay, 0);
-  await tick(); service.setActive(false); assert.equal([...timers.values()][0].delay, 10000);
+  await tick(); service.setActive(false); assert.equal([...timers.values()][0].delay, 30000);
   service.logout(); assert.equal(timers.size, 0);
   service.stop();
 });
@@ -734,7 +708,7 @@ test('all player controls use documented verbs and parameters, with a follow-up 
     ['previous', undefined, 'POST', '/me/player/previous', {}],
     ['seek', 1234, 'PUT', '/me/player/seek', { position_ms: 1234 }],
     ['volume', 73, 'PUT', '/me/player/volume', { volume_percent: 73 }],
-    ['shuffle', true, 'PUT', '/me/player/shuffle', { state: true }],
+    ['shuffle', true, 'PUT', '/me/player/shuffle', { state: true, device_id: 'phone' }],
     ['repeat', 'track', 'PUT', '/me/player/repeat', { state: 'track' }],
     ['addToQueue', URI, 'POST', '/me/player/queue', { uri: URI }],
     ['transfer', 'device-1', 'PUT', '/me/player', {}, { device_ids: ['device-1'], play: false }],

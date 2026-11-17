@@ -39,6 +39,10 @@ function controlFailure(error) {
 function debugRequest(entry) {
   if (process.env.XENI_SPOTIFY_DEBUG === '1') console.log('[xeni] Spotify request failure', JSON.stringify(entry));
 }
+function debugQueueResponse(status, data) {
+  if (process.env.XENI_SPOTIFY_DEBUG === '1') console.log('[xeni] Spotify queue response', JSON.stringify({ status,
+    currentlyPlaying: Boolean(data?.currently_playing), length: Array.isArray(data?.queue) ? data.queue.length : Array.isArray(data?.items) ? data.items.length : null }));
+}
 function isConnectionFailure(error) {
   return error?.code === 'NET' && !Number.isInteger(error.status) && error.connection !== false;
 }
@@ -115,7 +119,11 @@ function createTransport(fetchImpl = globalThis.fetch, {
         const raw = await response.text();
         let data;
         try { data = raw ? JSON.parse(raw) : null; }
-        catch { if (response.ok) throw fail('NET', { status: response.status, reason: 'Spotify returned an invalid response.', connection: false }); }
+        catch { if (response.ok) {
+          if (apiRequest && method === 'GET' && endpoint === '/me/player/queue') debugQueueResponse(response.status, null);
+          throw fail('NET', { status: response.status, reason: 'Spotify returned an invalid response.', connection: false });
+        } }
+        if (apiRequest && method === 'GET' && endpoint === '/me/player/queue') debugQueueResponse(response.status, data);
         if (!response.ok) {
           const message = safeText(data?.error?.message || data?.error_description, secrets);
           const details = { status: response.status, reason: safeText(data?.error?.reason, secrets) || message || `Spotify returned HTTP ${response.status}.`, spotifyMessage: message };
@@ -138,6 +146,7 @@ function createTransport(fetchImpl = globalThis.fetch, {
             errorName: error.name, errorCode: error.code, causeCode: null, causeMessage: '',
             elapsedMs: Math.round(now() - started), ownTimeout });
         } else {
+          if (apiRequest && method === 'GET' && endpoint === '/me/player/queue') debugQueueResponse(null, null);
           const native = nativeFailure(error, secrets, ownTimeout);
           failure = fail('NET', { connection: true, detail: native.detail, native });
           debugRequest({ ...base, attempt: attempt + 1, status: null, reason: 'Could not reach Spotify.',
@@ -158,6 +167,10 @@ function createClient(auth, request) {
     if (!/^\/(?:me|playlists)(?:\/|$)/.test(endpoint) || /[?#]/.test(endpoint)) throw fail('NET');
     const url = new URL(`https://api.spotify.com/v1${endpoint}`);
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value));
+    if (endpoint === '/me/player/play' && method === 'PUT' && process.env.XENI_SPOTIFY_DEBUG === '1') {
+      console.log('[xeni] Spotify play body', JSON.stringify({ kind: body?.context_uri ? 'context_uri' : Array.isArray(body?.uris) ? 'uris' : 'resume',
+        ...(Array.isArray(body?.uris) ? { count: body.uris.length } : {}) }));
+    }
     const execute = async (force) => {
       const token = await auth.accessToken(force);
       return request(url.href, { method, headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
