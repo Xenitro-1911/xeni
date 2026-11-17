@@ -13,7 +13,8 @@
 // If koffi or user32 is unavailable, nothing is polled and the button reads as up.
 // Snippet delivery additionally binds input, hit-test, control-state and clipboard-sequence APIs.
 // It sends one left click, one Ctrl+V and a cursor restore; never arbitrary keys or text.
-// The drop prompt also reuses the mouse-only sequence for one guarded click inside Xeni.
+// The drop prompt has a guarded Alt down/up foreground handoff and a mouse-only click
+// helper inside Xeni. Neither sends Enter or types text into the external drop target.
 
 const { EventEmitter } = require('events');
 const { describeError } = require('./errors');
@@ -135,14 +136,28 @@ function nativePaste() {
   return pasteNative;
 }
 
-// Check all app windows in DIP, including transparent areas. On uncertainty refuse input.
+// Main can supply its authoritative visible-shape test without exposing layout to IPC.
+// Other visible windows retain their rectangular bounds. On uncertainty refuse input.
+const windowHitTests = new WeakMap();
+function setOwnWindowHitTest(window, containsPoint) {
+  if (!window || typeof containsPoint !== 'function') throw new TypeError('Expected a window and hit test');
+  windowHitTests.set(window, containsPoint);
+}
+
 function isPointInsideXeni(point, onError = true) {
   try {
     const { BrowserWindow } = require('electron');
     return BrowserWindow.getAllWindows().some((window) => {
       if (window.isDestroyed()) return false;
+      if (!(typeof window.isVisible === 'function' ? window.isVisible() : true)) return false;
+      // The Spotify SDK window is never a snippet destination, including before it
+      // has a page or when a test double does not implement isVisible().
+      const preload = window.webContents?.getLastWebPreferences?.()?.preload;
+      if (typeof preload === 'string' && /[\\/]spotify[\\/]localPlayer\.js$/i.test(preload)) return false;
       const b = window.getBounds();
-      return point.x >= b.x && point.x < b.x + b.width && point.y >= b.y && point.y < b.y + b.height;
+      if (!(point.x >= b.x && point.x < b.x + b.width && point.y >= b.y && point.y < b.y + b.height)) return false;
+      const hitTest = windowHitTests.get(window);
+      return hitTest ? Boolean(hitTest(point)) : true;
     });
   } catch {
     return onError;
@@ -342,6 +357,118 @@ function absolutePoint(point, bounds) {
 }
 
 let promptClickRunning = false;
+let promptFocusRunning = false;
+let foregroundNative;
+
+function nativeForeground() {
+  if (foregroundNative !== undefined) return foregroundNative;
+  foregroundNative = null;
+  try {
+    if (process.platform !== 'win32') return null;
+    const koffi = require('koffi');
+    const user = koffi.load(systemDll('user32.dll'));
+    const kernel = koffi.load(systemDll('kernel32.dll'));
+    // Get/SetForegroundWindow and GetWindowThreadProcessId already exist in focus.js.
+    // AttachThreadInput is the one new user32 API: a synchronous last-resort handoff,
+    // always detached in finally. GetCurrentThreadId avoids guessing the caller's queue.
+    foregroundNative = {
+      GetForegroundWindow: user.func('__stdcall', 'GetForegroundWindow', 'void *', []),
+      SetForegroundWindow: user.func('__stdcall', 'SetForegroundWindow', 'int', ['void *']),
+      GetWindowThreadProcessId: user.func('__stdcall', 'GetWindowThreadProcessId', 'uint32', ['void *', koffi.out(koffi.pointer('uint32'))]),
+      AttachThreadInput: user.func('__stdcall', 'AttachThreadInput', 'int', ['uint32', 'uint32', 'int']),
+      GetCurrentThreadId: kernel.func('__stdcall', 'GetCurrentThreadId', 'uint32', []),
+    };
+  } catch { foregroundNative = null; }
+  return foregroundNative;
+}
+
+// Main-only: resolves the handle to a live Electron BrowserWindow before using it.
+// The caller must have made it focusable for its active prompt. This does not change
+// the remembered external target, clipboard, blocklist, or paste validation at all.
+// Result: {ok:true,reason:''} or {ok:false,reason:<stable code>} for caller feedback.
+async function bringOwnWindowToForeground(ownHandle) {
+  if (promptFocusRunning) return { ok: false, reason: 'BUSY' };
+  promptFocusRunning = true;
+  const failed = (reason) => ({ ok: false, reason });
+  const success = () => ({ ok: true, reason: '' });
+  try {
+    const native = nativeForeground(), input = nativePaste();
+    if (!native || !input) return failed('NATIVE_UNAVAILABLE');
+    const { BrowserWindow } = require('electron');
+    if (!Buffer.isBuffer(ownHandle) || ![4, 8].includes(ownHandle.length)) return failed('NOT_XENI_WINDOW');
+    const window = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed()
+      && candidate.getNativeWindowHandle().equals(ownHandle));
+    const handle = () => {
+      if (!window || !BrowserWindow.getAllWindows().includes(window) || window.isDestroyed()
+          || !(typeof window.isVisible === 'function' ? window.isVisible() : true)
+          || !(typeof window.isFocusable === 'function' ? window.isFocusable() : true)) return null;
+      const buffer = window.getNativeWindowHandle();
+      const hwnd = buffer.length >= 8 ? buffer.readBigUInt64LE() : BigInt(buffer.readUInt32LE());
+      const pid = [0];
+      if (!hwnd || !native.GetWindowThreadProcessId(hwnd, pid) || pid[0] !== process.pid) return null;
+      return hwnd;
+    };
+    const own = handle();
+    if (!own) return failed('NOT_XENI_WINDOW');
+    const stillOwn = () => handle() === own;
+    const foreground = () => BigInt(native.GetForegroundWindow() || 0);
+    if (foreground() === own) return success();
+    if (modifiersHeld()) return failed('MODIFIER_HELD');
+
+    // Release only our injected Alt if SendInput accepted its down but not its up.
+    let altMayBeDown = true, count = 0, released = true;
+    try {
+      count = input.SendInput(2, Buffer.concat([keyEvent(0x12, false), keyEvent(0x12, true)]), INPUT_SIZE);
+      altMayBeDown = count !== 0 && count !== 2;
+    } catch { count = 0; }
+    finally {
+      if (altMayBeDown) {
+        released = false;
+        for (let retry = 0; retry < 3 && !released; retry++) {
+          try { released = input.SendInput(1, keyEvent(0x12, true), INPUT_SIZE) === 1; } catch { /* bounded release retry */ }
+        }
+      }
+    }
+    if (!released) return failed('ALT_RELEASE_FAILED');
+    if (count !== 2) return failed('INPUT_BLOCKED');
+    if (!stillOwn()) return failed('WINDOW_CHANGED');
+    native.SetForegroundWindow(own);
+    if (foreground() === own) return success();
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!stillOwn()) return failed('WINDOW_CHANGED');
+    if (modifiersHeld()) return failed('MODIFIER_HELD');
+    if (foreground() === own) return success();
+    native.SetForegroundWindow(own); // One delayed retry, without another Alt injection.
+    if (foreground() === own) return success();
+
+    const current = native.GetCurrentThreadId();
+    const foregroundWindow = foreground();
+    const owner = [0];
+    const other = foregroundWindow ? native.GetWindowThreadProcessId(foregroundWindow, owner) : 0;
+    if (!current || !other || current === other) return failed('FOREGROUND_REFUSED');
+    if (!stillOwn()) return failed('WINDOW_CHANGED');
+    let attempted = false, attached = false, detached = false, failure = null;
+    try {
+      attempted = true;
+      attached = Boolean(native.AttachThreadInput(current, other, 1));
+      if (!attached) failure = 'ATTACH_FAILED';
+      else if (!stillOwn()) failure = 'WINDOW_CHANGED';
+      else native.SetForegroundWindow(own);
+    } catch { failure = 'NATIVE_ERROR'; }
+    finally {
+      // Never await while queues are attached. Attempt detachment even when attach
+      // or SetForegroundWindow throws, since the native call may have partly run.
+      if (attempted) for (let retry = 0; retry < 3 && !detached; retry++) {
+        try { detached = Boolean(native.AttachThreadInput(current, other, 0)); } catch { /* bounded detach retry */ }
+      }
+    }
+    if (!detached && attached) return failed('DETACH_FAILED');
+    if (failure) return failed(failure);
+    return stillOwn() && foreground() === own ? success() : failed('FOREGROUND_REFUSED');
+  } catch { return failed('NATIVE_ERROR'); }
+  finally { promptFocusRunning = false; }
+}
 
 // Only main's token-checked drop prompt handler calls this. No keys, and the inverse
 // window-boundary guard from paste: a prompt click must be inside Xeni.
@@ -456,11 +583,13 @@ module.exports = {
   resume,
   isLeftButtonDown,
   isPointInsideXeni,
+  setOwnWindowHitTest,
   pasteAtPoint,
   capturePasteTarget,
   validatePasteTarget,
   createPasteAttempt,
   clipboardSequence,
   clickSnippetPrompt,
+  bringOwnWindowToForeground,
   on: (name, listener) => events.on(name, listener),
 };

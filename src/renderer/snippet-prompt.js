@@ -28,8 +28,16 @@ const SNIPPET_PROMPT_COLLAPSE_MS = 260; // the panel's collapse (as zip.js)
 const SNIPPET_PROMPT_SLIDE_MS = 250; // the island's slide (styles.css)
 const SNIPPET_PROMPT_HINT_MS = 300; // as the zip prompt's ZIP_FOCUS_HINT_MS
 const SNIPPET_PROMPT_HOLDER = 'snippet';
+const SNIPPET_PROMPT_FOCUS_RETRIES = 6; // the field is focused again this many times (every ..._RETRY_MS)
+const SNIPPET_PROMPT_FOCUS_RETRY_MS = 60; // if document.activeElement still isn't it
+// Safety net (the zip flow's idea: zip.js zipSafetyCheck): while a prompt exists, one check per
+// second resets a stale one, so a stuck prompt can never keep the panel from opening or Xeni from
+// going home.
+const SNIPPET_PROMPT_SAFETY_TICK_MS = 1000;
+const SNIPPET_PROMPT_OPEN_LIMIT_MS = 8000; // from the ask to the field showing (collapse, trip, layout)
+const SNIPPET_PROMPT_CLOSE_LIMIT_MS = 3000; // from Enter / Esc to the prompt being gone
 
-// { token, stage: 'opening' | 'open' | 'closing', visited, hint }
+// { token, stage: 'opening' | 'open' | 'closing', stageAt, visited, hint }
 let snippetAsk = null;
 
 function snippetPromptActive() {
@@ -85,7 +93,7 @@ const snippetPromptHandoff = window.XENI_KEYBOARD_HANDOFF.createKeyboardHandoff(
 });
 
 async function openSnippetPrompt(request) {
-  const ask = { token: request.token, stage: 'opening', visited: false, hint: typeof request.hint === 'string' ? request.hint : '' };
+  const ask = { token: request.token, stage: 'opening', stageAt: performance.now(), visited: false, hint: typeof request.hint === 'string' ? request.hint : '' };
   snippetAsk = ask;
   const current = () => snippetAsk === ask && ask.stage === 'opening';
   if (isExpanded()) {
@@ -118,6 +126,7 @@ async function openSnippetPrompt(request) {
   snippetPromptInput.value = '';
   setSnippetPromptHint(false);
   ask.stage = 'open';
+  ask.stageAt = performance.now();
   setLongIslandPrompt(snippetPrompt);
   snippetPromptHandoff.take();
   if (request.drop === true) {
@@ -126,11 +135,22 @@ async function openSnippetPrompt(request) {
     await snippetPromptWait(SNIPPET_PROMPT_SLIDE_MS);
     if (snippetAsk !== ask || ask.stage !== 'open') return;
     const rect = snippetPromptInput.getBoundingClientRect();
+    // Main takes the keyboard for the window (foreground helper), answering { ok, reason? }; it
+    // shows the reason in a toast when it fails. Either way the field is focused here, again a few
+    // times if the page's focus hasn't moved; when main failed (or Windows still gives the window
+    // no focus) the prompt stays open with "Click to type": a click on it asks again.
     window.xeni.snippets.promptKeyboard(ask.token, {
       x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-    }).catch(() => false).then(() => {
+    }).catch(() => ({ ok: false })).then((result) => {
       if (snippetAsk !== ask || ask.stage !== 'open') return;
-      snippetPromptInput.focus({ preventScroll: true });
+      if (!(result === true || (result && result.ok === true))) setSnippetPromptHint(true);
+      const focusField = (retries) => {
+        if (snippetAsk !== ask || ask.stage !== 'open') return;
+        snippetPromptInput.focus({ preventScroll: true });
+        if (document.activeElement === snippetPromptInput || retries <= 0) return;
+        setTimeout(() => focusField(retries - 1), SNIPPET_PROMPT_FOCUS_RETRY_MS);
+      };
+      focusField(SNIPPET_PROMPT_FOCUS_RETRIES);
       setTimeout(() => {
         if (snippetAsk !== ask || ask.stage !== 'open') return;
         const focused = document.hasFocus();
@@ -153,6 +173,7 @@ async function closeSnippetPrompt(ask) {
   if (snippetAsk !== ask || ask.stage === 'closing') return;
   const shown = ask.stage === 'open';
   ask.stage = 'closing';
+  ask.stageAt = performance.now();
   snippetPromptHandoff.release(); // the hint goes, the field is blurred, the keyboard goes back
   if (shown && longIsland.prompt === snippetPrompt) setLongIslandPrompt(null);
   if (ask.visited && !stage.classList.contains('dragging')) {
@@ -161,7 +182,52 @@ async function closeSnippetPrompt(ask) {
     window.xeni.zipLeaveNotch();
   }
   if (snippetAsk === ask) snippetAsk = null;
+  stopSnippetPromptSafety();
   document.dispatchEvent(new Event('xeni:island-free')); // held reminder alerts may show
+}
+
+// --- Safety net ------------------------------------------------------------------------------------
+
+let snippetSafetyTimer = null;
+
+function startSnippetPromptSafety() {
+  if (snippetSafetyTimer === null) snippetSafetyTimer = setInterval(snippetPromptSafetyCheck, SNIPPET_PROMPT_SAFETY_TICK_MS);
+}
+
+function stopSnippetPromptSafety() {
+  clearInterval(snippetSafetyTimer);
+  snippetSafetyTimer = null;
+}
+
+// Resets a prompt that is stale: it never showed, its field is gone, or it won't finish closing.
+// (A prompt waiting for the user's text is not stale: main's own time limit ends that one.)
+function snippetPromptSafetyCheck() {
+  const ask = snippetAsk;
+  if (!ask) {
+    stopSnippetPromptSafety();
+    return;
+  }
+  const age = performance.now() - ask.stageAt;
+  let stale = null;
+  if (ask.stage === 'opening' && age > SNIPPET_PROMPT_OPEN_LIMIT_MS) stale = 'the prompt did not show';
+  else if (ask.stage === 'open' && longIsland.prompt !== snippetPrompt) stale = 'the prompt is not showing';
+  else if (ask.stage === 'closing' && age > SNIPPET_PROMPT_CLOSE_LIMIT_MS) stale = 'the prompt did not finish closing';
+  if (!stale) return;
+  console.warn(`[xeni] snippet prompt reset: ${stale}`);
+  if (ask.stage !== 'closing') {
+    answerSnippetPrompt(null); // main ends the flow; the visit (if any) goes home
+    shakeMascot();
+    return;
+  }
+  // Stuck closing: let go of everything now.
+  snippetAsk = null;
+  stopSnippetPromptSafety();
+  if (longIsland.prompt === snippetPrompt) setLongIslandPrompt(null);
+  if (ask.visited && !stage.classList.contains('dragging')) {
+    startSettling();
+    window.xeni.zipLeaveNotch();
+  }
+  document.dispatchEvent(new Event('xeni:island-free'));
 }
 
 snippetPromptInput.addEventListener('keydown', (event) => {
@@ -198,6 +264,7 @@ window.xeni.snippets.onAsk((request) => {
     shakeMascot();
     return;
   }
+  startSnippetPromptSafety();
   openSnippetPrompt(request).catch(() => answerSnippetPrompt(null));
 });
 

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, clipboard, ipcMain, powerMonitor, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, Notification, clipboard, ipcMain, powerMonitor, screen, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const G = require('../shared/geometry');
@@ -17,6 +17,7 @@ const skins = require('./skins');
 const snippets = require('./snippets');
 const snippetRules = require('../shared/snippet-text');
 const { createSnippetFlow } = require('./snippet-flow');
+const { createPromptFocus } = require('./snippet-focus');
 const { deliverSnippetText } = require('./paste');
 const { describeError } = require('./errors');
 
@@ -1677,45 +1678,47 @@ const snippetFlow = createSnippetFlow({
   rules: snippetRules,
 });
 
+// Taking the keyboard for a drop prompt: snippet-focus.js has the order of steps (foreground
+// helper in input.js, toast and open prompt if it fails).
+const promptFocus = createPromptFocus({
+  focus: () => focusRestore(),
+  isFocused: () => win.isFocused(),
+  setFocusable: (on) => win.setFocusable(on),
+  clickThroughOff: () => win.setIgnoreMouseEvents(false),
+  reapplyClickThrough: () => reapplyClickThrough(),
+  raise: () => raiseIfCovered(),
+  // input.js's native helper (Alt-key trick + SetForegroundWindow, AttachThreadInput fallback):
+  // async (windowHandle) => { ok, reason? }. Null until it exists: snippet-focus.js then uses win.focus().
+  helper: () => {
+    const fn = require('./input').bringOwnWindowToForeground;
+    return typeof fn === 'function' ? fn : null;
+  },
+  focusWindow: () => win.focus(),
+  clickPrompt: (point) => require('./input').clickSnippetPrompt(point),
+  notify: (message) => {
+    if (Notification.isSupported()) new Notification({ title: 'Xeni: snippet input', body: message }).show();
+  },
+});
+
 const isSnippetToken = (value) => typeof value === 'string' && value.length === 36 && /^[0-9a-f-]{36}$/i.test(value);
 
 // A narrow capability for one live external-drop prompt, never a general input endpoint.
 // rect is the field's client rectangle; convert its centre to screen DIP in main.
+// Answers { ok, reason? }: ok false leaves the prompt open ("Click to type", and a toast says why).
 ipcMain.handle('xeni:snippet-prompt-keyboard', (event, token, rect) => {
+  const denied = { ok: false, reason: 'not allowed' };
   if (!fromXeni(event) || !isSnippetToken(token) || !rect ||
       !['x', 'y', 'width', 'height'].every((key) => Number.isFinite(rect[key])) ||
-      rect.width <= 0 || rect.height <= 0 || !win || win.isDestroyed()) return false;
+      rect.width <= 0 || rect.height <= 0 || !win || win.isDestroyed()) return denied;
   return snippetFlow.takeDropKeyboard(token, async () => {
     const bounds = win.getContentBounds();
     const zoom = win.webContents.getZoomFactor();
     if (rect.x < 0 || rect.y < 0 || (rect.x + rect.width) * zoom > bounds.width ||
-        (rect.y + rect.height) * zoom > bounds.height) return false;
+        (rect.y + rect.height) * zoom > bounds.height) return { ok: false, reason: 'the field is outside the window' };
     const point = { x: bounds.x + (rect.x + rect.width / 2) * zoom,
       y: bounds.y + (rect.y + rect.height / 2) * zoom };
-    const focus = focusRestore();
-    const handle = win.getNativeWindowHandle();
-    try {
-      if (!win.isFocused()) focus.rememberForeground(handle);
-      win.setFocusable(true);
-      win.focus(); // Electron returns void: verify the foreground HWND instead.
-    } catch { /* focus failed: the foreground check below decides */ }
-    reapplyClickThrough();
-    raiseIfCovered();
-    const after = focus.foregroundSnapshot(handle);
-    if (after.isOwn) return true;
-    if (!after.available) return false; // Unknown native state: preserve the click-to-type fallback.
-    try {
-      // Cursor-away hit testing normally makes the overlay click-through. The input move
-      // and button events are queued together, so do not wait for the next hit-test poll.
-      win.setIgnoreMouseEvents(false);
-      const inserted = await require('./input').clickSnippetPrompt(point);
-      return inserted;
-    } catch {
-      return false;
-    } finally {
-      reapplyClickThrough();
-    }
-  });
+    return promptFocus.acquire(win.getNativeWindowHandle(), point);
+  }) || denied;
 });
 
 ipcMain.handle('xeni:snippets-list', (event) => (fromXeni(event) ? snippets.list() : null));
@@ -2066,6 +2069,7 @@ function createWindow() {
     },
   });
 
+  require('./input').setOwnWindowHitTest(win, point => { const b = win.getBounds(); return overVisibleShape(point.x - b.x, point.y - b.y); }); // SNIPPETS: use the visible shape, excluding transparent padding.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   // Reload and DevTools shortcuts never reach the page (while Xeni has the keyboard).
