@@ -12,7 +12,7 @@
 // Cost: nothing runs while closed. The progress ring is interpolated locally from the last push
 // (one 500 ms timer, only while page 1 shows a playing track); the queue is fetched when its
 // page is reached or the track changes while it shows; playlists load a page at a time and only
-// the rows on screen exist, their art lazy-loaded.
+// the rows on screen exist, their covers load immediately.
 // Uses window.XeniMusic.spotify (spotify-api.js, which guards every call and mocks a missing
 // backend) and createSwipe (app.js). Exposes window.XeniMusic.createSpotifyPages().
 
@@ -56,6 +56,7 @@
     back: '<path d="M14.5 6 8.5 12l6 6"/>',
     laptop: '<rect x="5" y="5.5" width="14" height="9.5" rx="1.6"/><path d="M3 18.5h18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    note: '<path d="M9 17.5V6l9-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="15.5" cy="15.5" r="2.5"/>',
   };
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -449,7 +450,10 @@
           const row = el('div', 'mp-row');
           row.classList.toggle('current', current);
           const img = image('mp-row-art');
-          setImage(img, track.artUrl, true);
+          img.addEventListener('error', () => {
+            img.hidden = true; // the row's grey square stays
+          }, { once: true });
+          setImage(img, track.artUrl);
           const label = el('div', 'mp-row-text');
           label.append(el('div', 'mp-row-title', track.title || 'Unknown track'), el('div', 'mp-row-sub', artistsText(track.artists)));
           row.append(img, label);
@@ -554,9 +558,21 @@
           const cover = el('div', 'mp-cover');
           cover.classList.toggle('liked', item.isLikedSongs);
           const img = image('mp-cover-img');
-          setImage(img, item.artUrl, true);
           cover.append(img);
-          if (item.isLikedSongs && !item.artUrl) cover.append(icon('heart'));
+          // The tiles on screen load at once (a chunk is only GRID_CELLS covers: no lazy loading, which
+          // inside the clipped, faded pages may never fire). No art, or art that fails to load: a
+          // placeholder tile (Liked Songs keeps its heart).
+          const placeholder = () => {
+            img.hidden = true;
+            cover.classList.add('placeholder');
+            if (!cover.querySelector(':scope > svg')) cover.prepend(icon(item.isLikedSongs ? 'heart' : 'note'));
+          };
+          if (item.artUrl) {
+            img.addEventListener('error', placeholder, { once: true });
+            setImage(img, item.artUrl);
+          } else {
+            placeholder();
+          }
           const play = iconButton('play', `Play ${item.name}`, 'mp-cover-btn mp-cover-play', (event) => {
             event.stopPropagation();
             playPlaylist(item, false);

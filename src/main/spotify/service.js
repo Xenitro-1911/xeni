@@ -1,4 +1,5 @@
 const { fail } = require('./client');
+const { chooseImage } = require('./images');
 const idOK = (value) => typeof value === 'string' && /^[A-Za-z0-9]{22}$/.test(value);
 const trackOK = (value) => typeof value === 'string' && /^spotify:track:[A-Za-z0-9]{22}$/.test(value);
 const contextOK = (value) => typeof value === 'string' && /^spotify:(album|artist|playlist):[A-Za-z0-9]{22}$/.test(value);
@@ -8,12 +9,7 @@ const repeats = ['off', 'context', 'track'];
 const LIKED_URI = 'spotify:collection:tracks';
 // Accept the old synthetic entry's empty URI and its ID as well.
 const likedContext = (value) => value === LIKED_URI || value === 'liked' || value === '';
-function art(images) {
-  for (const image of images || []) {
-    try { const u = new URL(image.url); if (u.origin === 'https://i.scdn.co' && !u.username && !u.password) return u.href; } catch { /* skip */ }
-  }
-  return '';
-}
+const art = chooseImage;
 function track(item) {
   if (!item || item.is_local || !trackOK(item.uri)) return null;
   return { uri: item.uri, title: item.name || '', artists: (item.artists || []).map((a) => a.name || ''),
@@ -255,10 +251,16 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     if (!offsetOK(offset)) throw fail('NET');
     return cached(`playlists:${offset}`, 60000, async () => {
       const data = await api('/me/playlists', 'GET', { limit: 50, offset });
-      const items = (data?.items || []).filter(Boolean).map((p) => ({ id: p.id, uri: p.uri, name: p.name || '', artUrl: art(p.images), trackCount: p.items?.total ?? p.tracks?.total ?? 0 }));
+      const items = (data?.items || []).filter(Boolean).map((p) => {
+        const artUrl = art(p.images);
+        // TEMP-DIAG: terminal only; JSON keeps untrusted names on one diagnostic line.
+        console.log(`TEMP-DIAG Spotify playlist ${JSON.stringify({ name: p.name || '', images: Array.isArray(p.images) ? p.images.length : 0,
+          artHost: artUrl ? new URL(artUrl).hostname : null })}`);
+        return { id: p.id, uri: p.uri, name: p.name || '', artUrl, trackCount: p.items?.total ?? p.tracks?.total ?? 0 };
+      });
       if (offset === 0) {
         const saved = await api('/me/tracks', 'GET', { limit: 1, offset: 0 });
-        items.unshift({ id: 'liked', uri: LIKED_URI, name: 'Liked Songs', artUrl: '', trackCount: saved?.total || 0, isLikedSongs: true });
+        items.unshift({ id: 'liked', uri: LIKED_URI, name: 'Liked Songs', artUrl: null, trackCount: saved?.total || 0, isLikedSongs: true });
       }
       return { items, next: Boolean(data?.next) };
     });

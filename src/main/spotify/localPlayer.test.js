@@ -91,6 +91,12 @@ test('hidden window, loopback page, navigation, permissions and network allowlis
     for (const [url, cancel] of [['https://api.spotify.com/v1/me', false], ['wss://dealer.spotify.com/', false], ['https://evil.test/', true], ['https://spotify.com.evil.test/', true]]) {
       wc.requestCheck({ url }, (result) => assert.equal(result.cancel, cancel));
     }
+    for (const [url, cancel] of [['https://i.scdn.co/image/a', false], ['https://mosaic.scdn.co/300/a', false],
+      ['https://image-cdn-ak.spotifycdn.com/image/a', false], ['https://image-cdn-fa.spotifycdn.com/image/a', false],
+      ['https://sdk.scdn.co/image/a', true], ['https://unverified.spotifycdn.com/a', true],
+      ['https://mosaic.scdn.co.evil.test/a', true], ['https://api.spotify.com/a', true]]) {
+      wc.requestCheck({ url, resourceType: 'image' }, (result) => assert.equal(result.cancel, cancel, url));
+    }
     const page = await get(wc.url);
     assert.equal(page.status, 200); assert.match(page.headers['content-security-policy'], /default-src 'none'/);
     assert.match(page.body, /sdk.scdn.co\/spotify-player.js/); assert.doesNotMatch(page.body, /private-sdk-token|unsafe-inline|unsafe-eval/);

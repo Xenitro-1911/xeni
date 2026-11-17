@@ -183,7 +183,7 @@ test('playback normalization, local interpolation, on-demand caches and new endp
     assert.deepEqual(await service.control(cmd, arg, options), { ok: false, code: 'NET' });
   }
   assert.throws(() => service.getPlaylistTracks('../bad', 0), { code: 'NET' });
-  assert.equal(art([{ url: 'https://i.scdn.co.evil.test/a' }]), '');
+  assert.equal(art([{ url: 'https://i.scdn.co.evil.test/a' }]), null);
   service.stop();
 });
 

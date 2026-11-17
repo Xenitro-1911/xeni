@@ -697,6 +697,22 @@
   stroke: #fff;
 }
 
+/* No art, or art that failed to load: a plain tile with a small music note. */
+.mp-cover.placeholder {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.mp-cover.placeholder > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.mp-cover.liked.placeholder {
+  background: linear-gradient(135deg, #4b3bd6, #8fb4d9);
+  color: #fff;
+}
+
 .mp-cover-img {
   position: absolute;
   inset: 0;

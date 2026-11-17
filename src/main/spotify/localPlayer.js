@@ -21,13 +21,14 @@ if (process.type === 'renderer') {
   const http = require('node:http');
   const crypto = require('node:crypto');
   const { fail } = require('./client');
+  const { imageSources, imageUrl } = require('./images');
   const ERRORS = { initialization_error: 'PLAYER_INIT', authentication_error: 'PLAYER_AUTH',
     account_error: 'PLAYER_ACCOUNT', playback_error: 'PLAYER_PLAYBACK' };
   const MESSAGES = { PLAYER_UNAVAILABLE: 'The built-in Spotify player requires castLabs Electron with Widevine.',
     PLAYER_DISABLED: 'The built-in Spotify player is disabled.', PLAYER_INIT: 'The Spotify player could not initialize.',
     PLAYER_AUTH: 'The Spotify player could not authorize. Log in again.', PLAYER_ACCOUNT: 'Spotify Premium is required for the built-in player.',
     PLAYER_PLAYBACK: 'The Spotify player could not play this item.' };
-  const CSP = "default-src 'none'; script-src 'self' https://sdk.scdn.co; connect-src https://*.spotify.com wss://*.spotify.com https://*.scdn.co https://*.spotifycdn.com; frame-src https://sdk.scdn.co; media-src blob: https://*.scdn.co https://*.spotifycdn.com; worker-src blob:; img-src https://i.scdn.co; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
+  const CSP = `default-src 'none'; script-src 'self' https://sdk.scdn.co; connect-src https://*.spotify.com wss://*.spotify.com https://*.scdn.co https://*.spotifycdn.com; frame-src https://sdk.scdn.co; media-src blob: https://*.scdn.co https://*.spotifycdn.com; worker-src blob:; img-src ${imageSources.join(' ') || "'none'"}; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'`;
   const PAGE = `<!doctype html><meta charset="utf-8"><title>Xeni Spotify Player</title><script src="page.js" defer></script><script src="https://sdk.scdn.co/spotify-player.js" defer></script>`;
   const SCRIPT = `(() => {
     const bridge = window.xeniPlayer;
@@ -219,6 +220,7 @@ if (process.type === 'renderer') {
           session.setPermissionCheckHandler(() => false);
           session.webRequest.onBeforeRequest((details, callback) => {
             try {
+              if (details.resourceType === 'image') { callback({ cancel: !imageUrl(details.url) }); return; }
               const u = new URL(details.url);
               const local = u.origin === origin && [pagePath, `${pagePath}page.js`].includes(u.pathname);
               const spotify = ['https:', 'wss:'].includes(u.protocol) && ['spotify.com', 'scdn.co', 'spotifycdn.com'].some((host) => u.hostname === host || u.hostname.endsWith(`.${host}`));
