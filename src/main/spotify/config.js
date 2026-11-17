@@ -4,6 +4,6 @@ const REDIRECT_URI = 'http://127.0.0.1:53682/callback';
 const SCOPES = [
   'user-read-playback-state', 'user-modify-playback-state', 'user-read-currently-playing',
   'user-library-read', 'user-library-modify', 'playlist-read-private',
-  'playlist-read-collaborative', 'user-read-private',
+  'playlist-read-collaborative', 'user-read-private', 'user-read-recently-played',
 ];
 module.exports = { CLIENT_ID, REDIRECT_URI, SCOPES };

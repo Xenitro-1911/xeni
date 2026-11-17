@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Xeni Spike</title></head>
+<body>
+<script src="/page.js"></script>
+<script>
+  var s = document.createElement('script');
+  s.src = 'https://sdk.scdn.co/spotify-player.js';
+  s.onerror = function () { window.spikeBridge.report('sdk_script_error', { message: 'failed to load spotify-player.js' }); };
+  document.body.appendChild(s);
+</script>
+</body></html>

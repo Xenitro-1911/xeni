@@ -1,0 +1,14 @@
+{
+  "name": "xeni-spotify-sdk-spike",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated experiment: Spotify Web Playback SDK inside castLabs Electron for Content Security (Widevine). Not part of the Xeni app.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "auto": "electron . --auto"
+  },
+  "devDependencies": {
+    "electron": "https://github.com/castlabs/electron-releases#v45.2.1+wvcus"
+  }
+}

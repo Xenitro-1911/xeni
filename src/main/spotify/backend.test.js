@@ -233,17 +233,42 @@ test('PKCE loopback callback, encrypted persistence, refresh and logout', async 
   } }, request: async (_url, options) => {
     const params = new URLSearchParams(options.body); calls.push(params);
     if (params.has('code_verifier')) assert.equal(require('node:crypto').createHash('sha256').update(params.get('code_verifier')).digest('base64url'), challenge);
-    return { access_token: 'private-access', refresh_token: 'private-refresh', expires_in: 1 };
+    return { access_token: 'private-access', refresh_token: 'private-refresh', expires_in: 1,
+      ...(calls.length === 1 ? { scope: config.SCOPES.join(' ') } : {}) };
   } });
   try {
     await auth.login();
     assert.deepEqual(await callbackTask, { status: 200, body: 'You can close this tab.' });
     const stored = fs.readFileSync(path.join(dir, 'spotify-tokens.bin'));
     assert.equal(stored.includes('private-access'), false);
+    assert.equal(auth.rememberDevice('phone-1'), true);
     await Promise.all([auth.accessToken(), auth.accessToken()]);
     assert.equal(calls.filter((p) => p.get('grant_type') === 'refresh_token').length, 1);
+    assert.equal(auth.getLastDeviceId(), 'phone-1');
+    assert.equal(auth.load(), true); // Refresh without a scope field preserved the grant.
     auth.clear(); assert.equal(fs.existsSync(path.join(dir, 'spotify-tokens.bin')), false);
   } finally { auth.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('scope migration requests one re-login, while a complete encrypted grant restores normally', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xeni-spotify-scope-'));
+  const file = path.join(dir, 'spotify-tokens.bin');
+  const config = { CLIENT_ID: 'a'.repeat(32), SCOPES: ['user-read-private', 'user-read-recently-played'] };
+  const encrypt = (value) => Buffer.from(JSON.stringify(value)).map((byte) => byte ^ 0xaa);
+  const auth = loadAuth(config)({ app: { getPath: () => dir }, shell: {}, request: async () => assert.fail('unneeded refresh'),
+    safeStorage: { isEncryptionAvailable: () => true,
+      decryptString: (value) => Buffer.from(value).map((byte) => byte ^ 0xaa).toString(),
+      encryptString: (value) => Buffer.from(value).map((byte) => byte ^ 0xaa) } });
+  const saved = { access_token: 'private', refresh_token: 'refresh', expiresAt: Date.now() + 3600000 };
+  try {
+    for (const scopes of [undefined, ['user-read-private']]) {
+      fs.writeFileSync(file, encrypt({ ...saved, scopes }));
+      assert.throws(() => auth.load(), { code: 'SCOPE' });
+      assert.equal(fs.existsSync(file), false); assert.equal(auth.load(), false);
+    }
+    fs.writeFileSync(file, encrypt({ ...saved, scopes: config.SCOPES }));
+    assert.equal(auth.load(), true); assert.equal(await auth.accessToken(), 'private');
+  } finally { auth.clear(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('wrong or multibyte callback state fails closed without token exchange', async () => {

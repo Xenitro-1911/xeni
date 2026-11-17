@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld('xeni', {
     getPlaylists: (offset) => ipcRenderer.invoke('xeni:spotify:getPlaylists', offset),
     getPlaylistTracks: (id, offset) => ipcRenderer.invoke('xeni:spotify:getPlaylistTracks', typeof id === 'string' ? id.slice(0, 64) : null, offset),
     setActive: (active) => ipcRenderer.invoke('xeni:spotify:setActive', typeof active === 'boolean' ? active : null),
+    // smartPlay takes no arguments and may return deviceName with the usual {ok, code?}.
     control: (cmd, arg, options) => ipcRenderer.invoke(
       'xeni:spotify:control', typeof cmd === 'string' ? cmd.slice(0, 32) : null,
       typeof arg === 'string' ? arg.slice(0, 512) : typeof arg === 'number' || typeof arg === 'boolean' || arg === undefined ? arg : null,

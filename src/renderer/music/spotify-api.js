@@ -152,6 +152,13 @@
       if (result && result.ok === true) return { ok: true };
       return { ok: false, code: str(result && result.code) || 'ERROR' };
     },
+    // Smart play: the backend picks what to play and where. A backend without it (the answer is
+    // missing altogether) falls back to a plain play.
+    smartPlay: async () => {
+      const raw = await call('control', 'smartPlay');
+      if (raw === undefined) return spotify.control('play');
+      return raw && raw.ok === true ? { ok: true } : { ok: false, code: str(raw && raw.code) || 'ERROR' };
+    },
     // The preload's shape: control(cmd, arg, options), arg the context uri.
     playContext: (contextUri, options) => spotify.control('playContext', contextUri, options),
     getDevices: async () => normalizeDevices(await call('getDevices')),
@@ -190,10 +197,11 @@
     const playbackListeners = [];
     let status = 'loggedOut';
     let index = 0;
+    let started = false; // nothing plays (and getPlayback answers null) until something starts it
     const playback = { isPlaying: false, progressMs: 42000, shuffle: false, repeat: 'off', liked: false, context: 'spotify:playlist:mock0', device: { id: 'd1', name: 'Mock Laptop', type: 'Computer', volumePercent: 60, canVolume: true } };
     const queued = [];
-    const snapshot = () => ({ ...playback, ...tracks[index], durationMs: tracks[index].durationMs, albumName: 'Mock Album', ts: Date.now(), device: { ...playback.device } });
-    const emit = () => playbackListeners.forEach((cb) => cb(snapshot()));
+    const snapshot = () => (!started ? null : { ...playback, ...tracks[index], durationMs: tracks[index].durationMs, albumName: 'Mock Album', ts: Date.now(), device: { ...playback.device } });
+    const emit = () => started && playbackListeners.forEach((cb) => cb(snapshot()));
     const setStatus = (next) => {
       status = next;
       statusListeners.forEach((cb) => cb(next));
@@ -209,7 +217,11 @@
       getPlayback: async () => snapshot(),
       onPlayback: (cb) => playbackListeners.push(cb),
       control: async (cmd, arg, options) => {
-        if (cmd === 'play') playback.isPlaying = true;
+        if (cmd === 'smartPlay') {
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          started = true;
+          playback.isPlaying = true;
+        } else if (cmd === 'play') playback.isPlaying = true;
         else if (cmd === 'pause') playback.isPlaying = false;
         else if (cmd === 'next' || cmd === 'previous') {
           index = (index + (cmd === 'next' ? 1 : tracks.length - 1)) % tracks.length;
@@ -228,6 +240,7 @@
           playback.context = typeof arg === 'string' ? arg : playback.context;
           if (options && typeof options.shuffle === 'boolean') playback.shuffle = options.shuffle;
         } else if (cmd === 'transfer') playback.device = { ...playback.device, id: String(arg), name: String(arg) === 'd2' ? 'Mock Phone' : 'Mock Laptop' };
+        if (cmd === 'play' || cmd === 'playContext' || cmd === 'transfer') started = true;
         emit();
         return { ok: true };
       },

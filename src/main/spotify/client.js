@@ -3,6 +3,7 @@ class SpotifyError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
 const fail = (code) => new SpotifyError(code);
+const rateError = (retryAt) => Object.assign(fail('RATE'), { retryAt });
 
 function createTransport(fetchImpl = globalThis.fetch) {
   const blockedUntil = new Map();
@@ -10,7 +11,7 @@ function createTransport(fetchImpl = globalThis.fetch) {
     const target = new URL(url);
     if (target.protocol !== 'https:' || !['api.spotify.com', 'accounts.spotify.com'].includes(target.hostname)
         || target.port || target.username || target.password) throw fail('NET');
-    if ((blockedUntil.get(target.hostname) || 0) > Date.now()) throw fail('RATE');
+    if ((blockedUntil.get(target.hostname) || 0) > Date.now()) throw rateError(blockedUntil.get(target.hostname));
     let response;
     try {
       response = await fetchImpl(target.href, { ...options, redirect: 'error', signal: AbortSignal.timeout(15000) });
@@ -20,7 +21,7 @@ function createTransport(fetchImpl = globalThis.fetch) {
       const seconds = header === null ? NaN : Number(header);
       const until = Number.isFinite(seconds) ? Date.now() + Math.max(1, seconds) * 1000 : Date.parse(header);
       blockedUntil.set(target.hostname, Number.isFinite(until) ? Math.max(Date.now() + 1000, until) : Date.now() + 30000);
-      throw fail('RATE');
+      throw rateError(blockedUntil.get(target.hostname));
     }
     if (response.status === 401) throw fail('AUTH');
     if (response.status === 403) throw fail('PREMIUM');

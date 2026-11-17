@@ -123,26 +123,35 @@
     setView(null);
   }
 
-  function showMessage(text, retry) {
+  // text, and optionally one button: { label, run }.
+  function showMessage(text, action) {
     const children = [el('div', 'music-message-text', text)];
-    if (retry) {
-      const button = el('button', 'timer-button', 'Retry');
+    if (action) {
+      const button = el('button', 'timer-button', action.label);
       button.type = 'button';
-      button.addEventListener('click', onRetry);
+      button.addEventListener('click', action.run);
       children.push(button);
     }
     message.replaceChildren(...children);
     setView('message');
   }
 
+  const RETRY = { label: 'Retry', run: () => onRetry() };
+  const LOG_IN = { label: 'Log in', run: () => startLogin() };
+
   // --- Spotify ------------------------------------------------------------------------------------
 
   function onGreen() {
     switch (status.state) {
       case 'loggedOut':
-        intent = true;
-        setStatus({ state: 'loggingIn', message: '' });
-        sp.login();
+        // A message (e.g. "Spotify needs a new permission. Log in again.") is shown first, with
+        // the normal login button.
+        if (status.message) {
+          intent = true;
+          applyStatusToView();
+        } else {
+          startLogin();
+        }
         break;
       case 'loggingIn':
         intent = true;
@@ -151,6 +160,12 @@
         intent = true;
         applyStatusToView();
     }
+  }
+
+  function startLogin() {
+    intent = true;
+    setStatus({ state: 'loggingIn', message: '' });
+    sp.login();
   }
 
   // What island 2 should show for the status, for a user who asked for Spotify.
@@ -164,13 +179,17 @@
         if (view !== 'spotify') setView('spotify');
         break;
       case 'notPremium':
-        showMessage('Spotify Premium is required', false);
+        showMessage('Spotify Premium is required');
         break;
       case 'error':
-        showMessage(status.message || 'Something went wrong with Spotify', true);
+        showMessage(status.message || 'Something went wrong with Spotify', RETRY);
         break;
       case 'loggingIn':
-        showMessage('Check your browser', false);
+        showMessage('Check your browser');
+        break;
+      case 'loggedOut':
+        if (status.message) showMessage(status.message, LOG_IN);
+        else if (view === 'spotify' || view === 'message') closeView();
         break;
       default:
         if (view === 'spotify' || view === 'message') closeView();
@@ -181,9 +200,7 @@
     const next = await sp.getStatus();
     setStatus(next);
     if (next.state === 'error' || next.state === 'loggedOut') {
-      intent = true;
-      setStatus({ state: 'loggingIn', message: '' });
-      sp.login();
+      startLogin();
     }
   }
 

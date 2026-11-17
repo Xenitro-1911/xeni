@@ -111,11 +111,7 @@ from System32 user32.dll. `focus.js` binds `GetForegroundWindow`, `IsWindow`,
 `OpenProcess`, `GetProcessTimes`, and `CloseHandle` for exact window/process identity.
 `pasteSettings.js` binds `QueryFullProcessImageNameW`, `GetWindowThreadProcessId`, `OpenProcess`
 and `CloseHandle` to enforce the never-paste list by full executable path. It uses limited
-query rights and always closes process handles. Temporary elevation diagnosis binds
-`OpenProcessToken` and `GetTokenInformation` (query only, with token handles closed).
-`input.js` also binds `GetForegroundWindow`, `SetLastError` and `GetLastError` for temporary
-foreground and native-input diagnostics. Every diagnostic starts `TEMP-DIAG`; no snippet
-text or clipboard contents are logged.
+query rights and always closes process handles.
 The [snippet paste settings](docs/snippet-paste.md) default to **Paste into any app** with an
 empty **Never paste into** list. Turning the switch off restores strict editable-control
 verification. Blocks always win; the old trusted-app data is deleted on migration, never
@@ -133,7 +129,6 @@ click inside Xeni and restores the cursor, with no keys. This reuses `SendInput`
 `SetForegroundWindow` with shared queues can block on another application. The prompt keeps
 its "Click to type" fallback. Enter/Esc releases keyboard focus before answering the flow;
 Enter's existing delivery then clicks the captured release point and pastes. Zip is unchanged.
-Marked `TEMP-DIAG snippet-focus` logs record HWNDs and focus results only, never snippet text.
 
 `npm run check:package` checks a build: layout, fuses, the asar integrity record, the
 `asInvoker` manifest, the helper's hash and what `app.asar` contains (`dist\win-unpacked` by

@@ -5,8 +5,6 @@ const winPath = path.win32;
 const MAX_APPS = 20;
 const APPS_KEY = 'snippets.blockedPasteApps';
 const ANYWHERE_KEY = 'snippets.pasteAnywhere';
-// TEMP-DIAG: paths/identities only; never clipboard or snippet contents.
-const diag = (check, data) => console.log(`TEMP-DIAG paste-app ${check} ${JSON.stringify(data)}`);
 
 function normalizePath(value) {
   if (typeof value !== 'string' || !value || value.length > 1024) return null;
@@ -76,11 +74,9 @@ function createPasteSettings({ settings, disk = fs, env = process.env }) {
       const checked = validatePath(value, disk);
       const entries = apps.map((app) => {
         const canonical = validatePath(app.path, disk);
-        return { path: normalizePath(app.path), canonical: canonical.path || null, key: canonical.error ? null : pathKey(canonical.path) };
+        return canonical.error ? null : pathKey(canonical.path);
       });
-      const matched = !checked.error && entries.some((entry) => entry.key === pathKey(checked.path));
-      diag('comparison', { target: normalizePath(value), canonical: checked.path || null,
-        targetKey: checked.error ? null : pathKey(checked.path), entries, blocked: matched, error: checked.error || null });
+      const matched = !checked.error && entries.some((key) => key === pathKey(checked.path));
       return matched;
     },
     add: (value) => {
@@ -118,8 +114,6 @@ function nativePathReader() {
     const { systemDll } = require('./sysdll');
     const user = koffi.load(systemDll('user32.dll'));
     const kernel = koffi.load(systemDll('kernel32.dll'));
-    // TEMP-DIAG only: querying TokenElevation never authorizes or blocks a paste.
-    const security = koffi.load(systemDll('advapi32.dll'));
     // QueryFullProcessImageNameW enforces blocklisting by full process image path.
     // The other three process/window APIs already exist in focus.js. No injection here.
     native = {
@@ -127,8 +121,6 @@ function nativePathReader() {
       OpenProcess: kernel.func('__stdcall', 'OpenProcess', 'void *', ['uint32', 'int', 'uint32']),
       QueryFullProcessImageNameW: kernel.func('__stdcall', 'QueryFullProcessImageNameW', 'int', ['void *', 'uint32', 'void *', koffi.inout(koffi.pointer('uint32'))]),
       CloseHandle: kernel.func('__stdcall', 'CloseHandle', 'int', ['void *']),
-      OpenProcessToken: security.func('__stdcall', 'OpenProcessToken', 'int', ['void *', 'uint32', koffi.out(koffi.pointer('void *'))]),
-      GetTokenInformation: security.func('__stdcall', 'GetTokenInformation', 'int', ['void *', 'int', 'void *', 'uint32', koffi.out(koffi.pointer('uint32'))]),
     };
   } catch { native = null; }
   return native;
@@ -137,44 +129,25 @@ function windowExecutable(hwnd, expectedPid) {
   let handle;
   const api = nativePathReader();
   try {
-    if (!api || !hwnd || !Number.isInteger(expectedPid) || expectedPid <= 0) {
-      diag('path-reader', { available: Boolean(api), hwnd: String(hwnd || 0), expectedPid, ok: false }); return null;
-    }
+    if (!api || !hwnd || !Number.isInteger(expectedPid) || expectedPid <= 0) return null;
     const pid = [0];
     const tid = api.GetWindowThreadProcessId(hwnd, pid);
-    diag('window-owner', { hwnd: String(hwnd), pid: pid[0], tid, expectedPid });
     if (!tid || pid[0] !== expectedPid) return null;
     handle = api.OpenProcess(0x1000, 0, pid[0]); // PROCESS_QUERY_LIMITED_INFORMATION only.
-    diag('open-process', { pid: pid[0], ok: Boolean(handle), rights: 'QUERY_LIMITED_INFORMATION' });
-    if (!handle) { diag('elevation', { pid: pid[0], elevated: null, unknown: true }); return null; }
-    let token;
-    try {
-      const out = [null];
-      let elevated = null;
-      if (api.OpenProcessToken?.(handle, 0x0008, out)) {
-        token = out[0];
-        const elevation = Buffer.alloc(4), length = [0];
-        if (api.GetTokenInformation(token, 20, elevation, elevation.length, length)) elevated = elevation.readUInt32LE() !== 0;
-      }
-      diag('elevation', { pid: pid[0], elevated, unknown: elevated === null });
-    } catch { diag('elevation', { pid: pid[0], elevated: null, unknown: true }); }
-    finally { if (token) { try { api.CloseHandle(token); } catch { /* Diagnostic failure must not affect path reading. */ } } }
+    if (!handle) return null;
     const buffer = Buffer.alloc(32768 * 2), size = [32768];
     const queried = api.QueryFullProcessImageNameW(handle, 0, buffer, size);
-    diag('query-process-path', { result: queried, characters: size[0] });
     if (!queried || size[0] <= 0 || size[0] >= 32768) return null;
     const again = [0];
     const againTid = api.GetWindowThreadProcessId(hwnd, again);
     const sameOwner = againTid === tid && again[0] === expectedPid;
-    diag('window-owner-recheck', { ok: sameOwner, pid: again[0], tid: againTid });
     if (!sameOwner) return null;
     const normalized = normalizePath(buffer.toString('utf16le', 0, size[0] * 2));
     // Resolve 8.3 names/junctions before comparing drop and paste identities too,
     // rather than comparing a raw process path with an already canonical stored path.
     const canonical = normalized ? validatePath(normalized).path : null;
-    diag('process-path', { hwnd: String(hwnd), pid: expectedPid, normalized, canonical: canonical || null });
     return canonical || normalized;
-  } catch { diag('process-path-failed', { hwnd: String(hwnd), pid: expectedPid }); return null; }
+  } catch { return null; }
   finally { if (handle) { try { api.CloseHandle(handle); } catch { /* fail closed */ } } }
 }
 
@@ -223,6 +196,6 @@ function init(settings) {
 module.exports = { init, normalizePath, pathKey, validatePath, discover, createPasteSettings, windowExecutable,
   get: () => current ? current.get() : { anywhere: false, blocked: [] }, // Before initialization, fail closed.
   isBlocked: (value) => {
-    if (!current) { diag('comparison', { target: normalizePath(value), entries: [], blocked: false, initialized: false }); return false; }
+    if (!current) return false;
     return current.isBlocked(value);
   } };

@@ -11,6 +11,12 @@ function createAuth({ app, safeStorage, shell, request }) {
   let generation = 0;
   let refreshing = null;
   let cancelLogin = null;
+  const hasScopes = (value) => Array.isArray(value) && SCOPES.every((scope) => value.includes(scope));
+  function persist(value) {
+    if (!safeStorage.isEncryptionAvailable()) throw fail('AUTH');
+    try { fs.writeFileSync(file, safeStorage.encryptString(JSON.stringify(value)), { mode: 0o600 }); }
+    catch { throw fail('AUTH'); }
+  }
   function clear() {
     generation++;
     tokens = null;
@@ -23,9 +29,10 @@ function createAuth({ app, safeStorage, shell, request }) {
       if (!safeStorage.isEncryptionAvailable()) throw fail('AUTH');
       const saved = JSON.parse(safeStorage.decryptString(fs.readFileSync(file)));
       if (typeof saved.access_token !== 'string' || typeof saved.refresh_token !== 'string' || !Number.isFinite(saved.expiresAt)) throw fail('AUTH');
+      if (!hasScopes(saved.scopes)) throw fail('SCOPE');
       tokens = saved;
       return true;
-    } catch { clear(); return false; }
+    } catch (error) { clear(); if (error.code === 'SCOPE') throw error; return false; }
   }
   async function exchange(params, epoch) {
     const data = await request('https://accounts.spotify.com/api/token', {
@@ -35,10 +42,12 @@ function createAuth({ app, safeStorage, shell, request }) {
     if (epoch !== generation) throw fail('AUTH');
     if (!data || typeof data.access_token !== 'string' || !(data.expires_in > 0)) throw fail('AUTH');
     const next = { access_token: data.access_token, refresh_token: data.refresh_token || tokens?.refresh_token,
-      expiresAt: Date.now() + data.expires_in * 1000 };
+      expiresAt: Date.now() + data.expires_in * 1000,
+      scopes: typeof data.scope === 'string' ? [...new Set(data.scope.split(/\s+/).filter(Boolean))] : tokens?.scopes || [],
+      ...(tokens?.lastDeviceId ? { lastDeviceId: tokens.lastDeviceId } : {}) };
     if (!next.refresh_token || !safeStorage.isEncryptionAvailable()) throw fail('AUTH');
-    try { fs.writeFileSync(file, safeStorage.encryptString(JSON.stringify(next)), { mode: 0o600 }); }
-    catch { throw fail('AUTH'); }
+    if (!hasScopes(next.scopes)) throw fail('SCOPE');
+    persist(next);
     tokens = next;
     return next.access_token;
   }
@@ -48,7 +57,7 @@ function createAuth({ app, safeStorage, shell, request }) {
     if (!refreshing) {
       const epoch = generation;
       refreshing = exchange({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token }, epoch)
-        .catch((error) => { if (epoch === generation && error.code === 'AUTH') clear(); throw error; })
+        .catch((error) => { if (epoch === generation && ['AUTH', 'SCOPE'].includes(error.code)) clear(); throw error; })
         .finally(() => { refreshing = null; });
     }
     return refreshing;
@@ -103,6 +112,14 @@ function createAuth({ app, safeStorage, shell, request }) {
     });
     return exchange({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT_URI, code_verifier: verifier }, epoch);
   }
-  return { load, login, clear, accessToken, stop: () => { generation++; cancelLogin?.(); tokens = null; } };
+  return { load, login, clear, accessToken,
+    getLastDeviceId: () => tokens?.lastDeviceId || null,
+    rememberDevice: (id) => {
+      if (!tokens || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(id)) return false;
+      if (tokens.lastDeviceId === id) return true;
+      const next = { ...tokens, lastDeviceId: id };
+      try { persist(next); tokens = next; return true; } catch { return false; }
+    },
+    stop: () => { generation++; cancelLogin?.(); tokens = null; } };
 }
 module.exports = { createAuth };

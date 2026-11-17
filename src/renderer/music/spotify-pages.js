@@ -29,7 +29,7 @@
   const TRACK_ROWS = 4;
 
   const NOTES = {
-    NO_DEVICE: 'Open Spotify on a device',
+    NO_DEVICE: 'No Spotify device is online. Open Spotify on your phone or TV.',
     PREMIUM: 'Spotify Premium is required',
     RATE: 'Spotify is busy, try again in a moment',
     ERROR: 'Something went wrong, try again',
@@ -47,6 +47,7 @@
     up: '<path d="M7 14l5-5 5 5"/>',
     down: '<path d="M7 10l5 5 5-5"/>',
     back: '<path d="M14.5 6 8.5 12l6 6"/>',
+    laptop: '<rect x="5" y="5.5" width="14" height="9.5" rx="1.6"/><path d="M3 18.5h18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
   };
 
@@ -131,6 +132,7 @@
     let noteTimer = null;
     let volumeTimer = null;
     let volumeDragging = false;
+    let starting = false; // a smartPlay is pending
     let queueTimer = null;
     let lastUri = '';
 
@@ -194,7 +196,11 @@
     ringArc.setAttribute('stroke-dasharray', RING_LEN.toFixed(2));
     ringArc.setAttribute('stroke-dashoffset', RING_LEN.toFixed(2));
     ring.append(ringTrack, ringArc);
-    const playBtn = iconButton('play', 'Play', 'mp-play', () => pb && send(pb.isPlaying ? 'pause' : 'play', undefined, { isPlaying: !pb.isPlaying }));
+    const playBtn = iconButton('play', 'Play', 'mp-play', () => {
+      if (!pb) return;
+      if (pb.isPlaying) send('pause', undefined, { isPlaying: false });
+      else smartPlay({ isPlaying: true });
+    });
     playWrap.append(ring, playBtn);
     const nextBtn = iconButton('next', 'Next', 'mp-skip', () => send('next'));
     const repeatBtn = iconButton('repeat', 'Repeat', 'mp-small mp-repeat', () => {
@@ -229,7 +235,13 @@
     const devicesList = el('div', 'mp-devices-list');
     devices.append(devicesList);
 
-    now.append(bg, top, controls, bottom, devices);
+    // Nothing playing and no device: a large Play button starts smart play.
+    const startBox = el('div', 'mp-start');
+    const startBtn = iconButton('play', 'Play', 'mp-start-btn', () => smartPlay());
+    const startText = el('div', 'mp-start-text', 'Nothing playing');
+    startBox.append(startBtn, startText);
+
+    now.append(bg, top, controls, bottom, devices, startBox);
 
     // Controls disabled while there is no device to control.
     const needDevice = [shuffleBtn, prevBtn, playBtn, nextBtn, repeatBtn, likeBtn];
@@ -239,12 +251,16 @@
       const p = pb;
       const hasDevice = Boolean(p && p.device);
       const hasTrack = Boolean(p && p.title);
+      now.classList.toggle('empty', !(p && (p.device || p.title)));
+      startBtn.disabled = starting;
+      startText.textContent = starting ? 'Starting playback...' : 'Nothing playing';
       titleEl.textContent = hasTrack ? p.title : 'Nothing playing';
       artistEl.textContent = hasTrack ? artistsText(p.artists) : hasDevice ? '' : NOTES.NO_DEVICE;
       artBox.classList.toggle('empty', !(p && p.artUrl));
       setImage(artImg, p && p.artUrl);
       setImage(bgImg, p && p.artUrl);
       for (const button of needDevice) button.disabled = !hasDevice;
+      if (starting) playBtn.disabled = true;
       const wantIcon = p && p.isPlaying ? 'pause' : 'play';
       if (wantIcon !== playIcon) {
         playIcon = wantIcon;
@@ -285,6 +301,17 @@
       }
     }
 
+    // Smart play (the backend picks what and where). One at a time: the buttons are disabled
+    // while it is pending.
+    async function smartPlay(optimistic) {
+      if (starting) return;
+      starting = true;
+      renderNow();
+      await send('smartPlay', undefined, optimistic);
+      starting = false;
+      if (isOpen) renderNow();
+    }
+
     // A command: `optimistic` is shown at once and put back if Spotify refuses it.
     async function send(cmd, arg, optimistic) {
       const before = pb;
@@ -296,7 +323,7 @@
         after = pb;
         renderNow();
       }
-      const result = await sp.control(cmd, arg);
+      const result = cmd === 'smartPlay' ? await sp.smartPlay() : await sp.control(cmd, arg);
       if (!result.ok) {
         if (after && pb === after) {
           pb = before;
@@ -338,7 +365,11 @@
           const row = el('button', 'mp-device-row');
           row.type = 'button';
           row.classList.toggle('on', device.active || device.id === activeId);
-          row.append(el('span', 'mp-device-row-name', device.name), el('span', 'mp-device-row-type', device.type));
+          const isThis = device.active || device.id === activeId;
+          const computer = /xeni/i.test(device.name) || /computer/i.test(device.type);
+          if (computer) row.append(icon('laptop'));
+          row.append(el('span', 'mp-device-row-name', device.name));
+          if (isThis) row.append(el('span', 'mp-device-dot'));
           row.addEventListener('click', () => {
             closeDevices();
             if (!row.classList.contains('on')) send('transfer', device.id);
@@ -673,6 +704,7 @@
     function close() {
       if (!isOpen) return;
       isOpen = false;
+      starting = false;
       sp.setActive(false);
       root.hidden = true;
       clearInterval(tickTimer);

@@ -22,8 +22,6 @@ const { performance } = require('perf_hooks');
 const MAX_TEXT_CHARS = 10000;
 let delivering = false;
 let lastDelivery = -Infinity;
-// TEMP-DIAG: never log snippet text, clipboard formats or clipboard contents.
-const diag = (check, data) => console.log(`TEMP-DIAG delivery ${check} ${JSON.stringify(data)}`);
 
 async function snapshotClipboard() {
   const result = [];
@@ -62,7 +60,6 @@ function clipboardFeedback(point, attempt = {}) {
     ? `Paste blocked for ${program}. Press Ctrl+V yourself.`
     : `Automatic paste into ${program} was skipped: ${reason}.`;
   const detail = `${attempt.reason === 'BLOCKLIST' ? `${reason}. ` : ''}The snippet is copied: press Ctrl+V.`;
-  diag('fallback', { program, reason: attempt.reason || 'UNAVAILABLE', anywhere: attempt.anywhere, blocked: attempt.blocked === true });
   const showDialog = () => {
     dialog.showMessageBox({ type: 'info', title: 'Xeni: snippet copied', message, detail }).catch(() => {});
   };
@@ -87,7 +84,6 @@ async function deliverSnippetText(text, point) {
   try {
     const input = require('./input');
     attempt = input.createPasteAttempt?.(point.target) || {};
-    diag('start', { capturedTarget: Boolean(point.target) });
     if (input.isPointInsideXeni(point)) return { ok: false, method: 'clipboard' };
     lastDelivery = performance.now();
     let previous = null;
@@ -100,10 +96,8 @@ async function deliverSnippetText(text, point) {
       try {
         previous = await snapshotClipboard();
         if (input.clipboardSequence() !== sequence) { previous = null; if (!attempt.reason) attempt.reason = 'CLIPBOARD_CHANGED'; }
-        diag('clipboard-snapshot', { ok: previous !== null });
       } catch {
         if (!attempt.reason) attempt.reason = 'CLIPBOARD_SNAPSHOT';
-        diag('clipboard-snapshot', { ok: false, reason: 'CLIPBOARD_SNAPSHOT' });
         previous = null; // Cannot promise restoration: use manual paste instead.
       }
     }
@@ -113,7 +107,6 @@ async function deliverSnippetText(text, point) {
     if (!ownSequence && !attempt.reason) attempt.reason = 'CLIPBOARD_UNAVAILABLE';
     const pasted = previous !== null && ownSequence &&
       await input.pasteAtPoint({ x: point.x, y: point.y }, point.target, ownSequence, attempt);
-    diag('paste-result', { pasted: Boolean(pasted), reason: attempt.reason || null });
     if (pasted) {
       // SendInput queues the shortcut; allow the recipient to consume the clipboard first.
       await new Promise((resolve) => setTimeout(resolve, 350));

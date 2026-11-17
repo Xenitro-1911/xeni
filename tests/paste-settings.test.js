@@ -105,12 +105,10 @@ test('native path query uses limited rights and closes process handles on succes
 
 function inputFixture() {
   const state = { executable: CODE, anywhere: true, blocked: false, cls: 'Chrome_WidgetWin_1', enabled: true, visible: true,
-    style: 1, modifiers: false, matches: true, foreground: true, focus: 10n, hwnd: 10n, root: 20n, sequence: 7, calls: [], block: false, logs: [], lastError: 0, foregroundHwnd: 42n,
+    style: 1, modifiers: false, matches: true, foreground: true, focus: 10n, hwnd: 10n, root: 20n, sequence: 7, calls: [], block: false, logs: [],
     focusPid: 99, focusTid: 5, focusRoot: 20n, ownHwnd: null, elapsed: 0, waits: [] };
   const native = {
     GetAsyncKeyState: () => state.modifiers ? 0x8000 : 0,
-    GetForegroundWindow: () => state.foregroundHwnd,
-    GetLastError: () => state.lastError, SetLastError: (value) => { state.lastError = value; },
     WindowFromPoint: () => state.hwnd, GetAncestor: (hwnd, flag) => {
       if (flag === 1 && hwnd === 31n) return 10n;
       if (flag === 2 && hwnd !== state.hwnd && hwnd !== state.root) return state.focusRoot;
@@ -121,7 +119,7 @@ function inputFixture() {
     GetWindowLongW: () => state.style, GetClipboardSequenceNumber: () => state.sequence,
     GetGUIThreadInfo: (_tid, info) => { info.writeBigUInt64LE(state.focus, 16); return 1; },
     GetCursorPos: (p) => { Object.assign(p, { x: 5, y: 5 }); return 1; },
-    SendInput: (count, bytes) => { state.calls.push(Buffer.from(bytes)); if (state.block) state.lastError = 5; return state.block ? 0 : count; },
+    SendInput: (count, bytes) => { state.calls.push(Buffer.from(bytes)); return state.block ? 0 : count; },
   };
   const input = load('input.js', {
     electron: { BrowserWindow: { getAllWindows: () => state.ownHwnd ? [{ isDestroyed: () => false,
@@ -196,7 +194,7 @@ test('post-click Chromium root focus is accepted with same root, process and thr
   for (const cls of ['Chrome_RenderWidgetHostHWND', 'Chrome_WidgetWin_1']) {
     const f = inputFixture(); f.state.cls = cls; f.state.focus = f.target.root.hwnd;
     assert.equal(f.input.validatePasteTarget(f.target, f.point, true), true);
-    assert.ok(f.state.logs.some((line) => line.includes('focus-accepted') && line.includes('chromium-root')));
+    assert.equal(f.state.logs.length, 0);
   }
   const other = inputFixture(); other.state.cls = 'CustomControl'; other.state.focus = other.target.root.hwnd;
   const attempt = other.input.createPasteAttempt(other.target);
@@ -253,18 +251,20 @@ test('canonical blocklist matching resolves 8.3 executable aliases', () => {
 });
 
 test('temporary foreground ownership before the target click is not a target change', () => {
-  const f = inputFixture(); f.state.foregroundHwnd = 20n;
+  const f = inputFixture(); f.state.foreground = false;
+  assert.equal(f.input.validatePasteTarget(f.target, f.point, false), true);
+  f.state.foreground = true;
   assert.equal(f.input.validatePasteTarget(f.target, f.point, true), true);
-  assert.ok(f.state.logs.some((line) => line.includes('"changedSinceDrop":true')));
-  assert.ok(f.state.logs.every((line) => line.startsWith('TEMP-DIAG')));
+  assert.equal(f.state.logs.length, 0);
 });
 
-test('native input failures record return count and Win32 last error', async () => {
+test('native input failures retain BLOCKED reason without sending paste keys', async () => {
   const f = inputFixture(); f.state.block = true;
   const attempt = f.input.createPasteAttempt(f.target);
   assert.equal(await f.input.pasteAtPoint(f.point, f.target, 7, attempt), false);
   assert.equal(attempt.reason, 'BLOCKED');
-  assert.ok(f.state.logs.some((line) => line.includes('SendInput') && line.includes('"inserted":0') && line.includes('"lastError":5')));
+  assert.deepEqual(f.state.calls.map((bytes) => bytes.length / 40), [3, 1]);
+  assert.equal(f.state.logs.length, 0);
 });
 
 test('strict fallback gives its single reason and preserves exact text/size limit', async () => {
