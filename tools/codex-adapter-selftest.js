@@ -204,7 +204,7 @@ async function main() {
     for (const event of EVENTS) {
       const handler = config.hooks[event].at(-1).hooks[0];
       assert.equal(handler.command, `"${relayPath}" codex ${profileId} ${event}`);
-      assert.equal(handler.timeout, event === 'PermissionRequest' ? 600 : 1);
+      assert.equal(handler.timeout, event === 'PermissionRequest' ? 86400 : 1);
       assert.notEqual(handler.async, true);
     }
     const backupNames = (await fs.readdir(folder)).filter(name => name.includes('.xeni-backup-'));

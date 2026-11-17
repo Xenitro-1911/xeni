@@ -86,7 +86,7 @@ function runRelay(args, input, env = {}) {
   check(r.ok, 'adapter: connect ok', r.error);
   let settings = JSON.parse(fs.readFileSync(path.join(folder, 'settings.json'), 'utf8'));
   check(settings.model === 'x' && settings.hooks.Custom.length === 1 && settings.hooks.Stop[0].hooks[0].command === 'echo mine', 'adapter: existing settings and unrelated hooks preserved');
-  check(settings.hooks.Stop.length === 2 && settings.hooks.PermissionRequest[0].hooks[0].timeout === 600 && !settings.hooks.PermissionRequest[0].hooks[0].async, 'adapter: PermissionRequest blocks with timeout 600');
+  check(settings.hooks.Stop.length === 2 && settings.hooks.PermissionRequest[0].hooks[0].timeout === 86400 && !settings.hooks.PermissionRequest[0].hooks[0].async, 'adapter: PermissionRequest blocks with timeout 86400');
   check(settings.hooks.PreToolUse[0].hooks[0].async === true && settings.hooks.PreToolUse[0].hooks[0].onFailure === 'continue', 'adapter: status hooks async with onFailure continue');
   check(settings.hooks.PostToolUse[0].matcher === 'AskUserQuestion', 'adapter: PostToolUse only for AskUserQuestion');
   check(settings.hooks.SessionStart[0].hooks[0].command === relayCopy && JSON.stringify(settings.hooks.SessionStart[0].hooks[0].args) === JSON.stringify(['claude', profileId, 'SessionStart']), 'adapter: exec form, path with spaces not quoted');
@@ -185,6 +185,19 @@ function runRelay(args, input, env = {}) {
   });
   check(await until(() => hub.snapshot().pending.length === 0 && sess()[0].state === 'working'), 'permission: dropped connection cancels the request');
 
+  // Several held requests in one session (subagents share the parent session id).
+  const multi = [1, 2, 3].map((n) => request(port, token, hook('PermissionRequest', { tool_name: 'Bash', tool_input: { command: `multi ${n}` } }, 1650 + n)));
+  check(await until(() => hub.snapshot().pending.length === 3), 'multi: three held requests in one session, each with its own requestId');
+  snap = hub.snapshot();
+  check(new Set(snap.pending.map((p) => p.requestId)).size === 3 && snap.sessions[0].pendingRequestId === snap.pending[0].requestId && snap.pending[0].summary === 'multi 1', 'multi: pendingRequestId points to the oldest');
+  hub.resolve({ requestId: snap.pending[0].requestId, decision: 'allow' });
+  check((await multi[0]).status === 200 && sess()[0].state === 'attention' && sess()[0].pendingRequestId === snap.pending[1].requestId && hub.snapshot().pending.length === 2, 'multi: resolving one keeps the session in attention, pointing to the next oldest');
+  hub.resolve({ requestId: snap.pending[1].requestId, decision: 'deny' });
+  check(sess()[0].state === 'attention' && sess()[0].pendingRequestId === snap.pending[2].requestId, 'multi: still attention while one is left');
+  await send(hook('UserPromptSubmit', {}, 1690));
+  check((await multi[2]).status === 204 && hub.snapshot().pending.length === 0 && sess()[0].state === 'working', 'multi: UserPromptSubmit closes the rest with 204');
+  await multi[1];
+
   // Stale held request: a Stop ends it with 204.
   heldPromise = request(port, token, hook('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'x' } }, 1700));
   await until(() => hub.snapshot().pending.length === 1);
@@ -270,6 +283,44 @@ function runRelay(args, input, env = {}) {
   const permCode = await permExit;
   const permJson = JSON.parse(permOut);
   check(permCode === 0 && permJson.hookSpecificOutput.decision.behavior === 'deny', 'relay: prints the hub answer on stdout and exits with its code');
+
+  // The Codex adapter's command form: cmd.exe /d /c call "<relay>" codex <profileId> <hook>.
+  // The relay is a Windows-subsystem program: cmd must still wait for it and pass stdout through.
+  const codexAdapter = (() => { try { return require('../src/main/agents/adapters/codex'); } catch { return null; } })();
+  if (codexAdapter) {
+    const codexFolder = path.join(temp, 'codex-home');
+    fs.mkdirSync(codexFolder);
+    const codexId = profileIdFor('codex', codexFolder);
+    const made = await codexAdapter.connect({ folder: codexFolder, profileId: codexId, relayPath: relayCopy });
+    const files = fs.readdirSync(codexFolder);
+    const hooksFile = files.find((n) => /hooks\.json$/.test(n));
+    const text = hooksFile ? fs.readFileSync(path.join(codexFolder, hooksFile), 'utf8') : '';
+    const cmdLine = (JSON.parse(text || '{}').hooks?.PermissionRequest?.[0]?.hooks?.[0]) || {};
+    check(made.ok && cmdLine.command === `"${relayCopy}" codex ${codexId} PermissionRequest`, 'codex adapter: command is "<relay>" codex <profileId> <hook>', made.error || cmdLine.command);
+    check(cmdLine.commandWindows === `cmd.exe /d /c call ${cmdLine.command}`, 'codex adapter: Windows command is cmd.exe /d /c call <command>');
+    check(JSON.stringify(cmdLine.command?.match(/^"(.+)" (\w+) (\S+) (\w+)$/)?.slice(2)) === JSON.stringify(['codex', codexId, 'PermissionRequest']), 'adapters agree: relay arguments are (agent, profileId, hook)');
+  }
+  const viaCmd = spawn('cmd.exe', ['/d', '/s', '/c', `call "${relayCopy}" claude ${profileId} PermissionRequest`], { env: { ...process.env, APPDATA: appData }, windowsHide: true, windowsVerbatimArguments: true });
+  let cmdOut = '';
+  viaCmd.stdout.on('data', (d) => { cmdOut += d; });
+  const cmdExit = new Promise((resolve) => viaCmd.on('close', resolve));
+  viaCmd.stdin.end(JSON.stringify({ session_id: 'relay-cmd', cwd: 'C:\\r', tool_name: 'Bash', tool_input: { command: 'via cmd' } }));
+  check(await until(() => hub.snapshot().pending.some((p) => p.sessionId === 'relay-cmd'), 5000), 'cmd call: PermissionRequest held through cmd.exe /c call');
+  await sleep(1200); // cmd must still be waiting for the relay
+  check(viaCmd.exitCode === null, 'cmd call: cmd waits for the relay (does not return early)');
+  hub.resolve({ requestId: hub.snapshot().pending.find((p) => p.sessionId === 'relay-cmd').requestId, decision: 'allow' });
+  const cmdCode = await cmdExit;
+  check(cmdCode === 0 && cmdOut.includes('"behavior":"allow"'), 'cmd call: answer printed on stdout through cmd', cmdOut);
+
+  // Scan marks folders already added.
+  const scanHub = createHub({ adapters: { claude: { ...claude, scan: async () => [
+    { agent: 'claude', folder: folder.toUpperCase() + path.sep, suggestedName: 'Added', alreadyAdded: false },
+    { agent: 'claude', folder: path.join(temp, 'not-added'), suggestedName: 'New', alreadyAdded: true },
+  ] } }, store: { load: () => profiles, save() {} }, relayPath: relayCopy, hubFile: path.join(temp, 'scan', 'h.json'), onUpdate() {} });
+  await scanHub.init();
+  const scanned = await scanHub.scan();
+  await scanHub.stop();
+  check(scanned.length === 2 && scanned[0].alreadyAdded === true && scanned[1].alreadyAdded === false, 'scan: alreadyAdded set on each found profile (case and trailing slash ignored)');
 
   // Cancel through the relay: the agent kills it.
   const relayKill = spawn(relayCopy, ['claude', profileId, 'PermissionRequest'], { env: { ...process.env, APPDATA: appData }, windowsHide: true });

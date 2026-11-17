@@ -8,9 +8,10 @@ const { isDeepStrictEqual } = require('node:util');
 
 // Release behavior checked at developers.openai.com/codex/hooks and
 // developers.openai.com/codex/config-advanced on 2026-11-18 (now redirected
-// to learn.chatgpt.com). No PermissionRequest maximum is documented: 600
-// seconds is the documented default, not a maximum or an unlimited wait.
-const PERMISSION_TIMEOUT = 600;
+// to learn.chatgpt.com). No PermissionRequest maximum is documented. The
+// 86400-second setting passes Codex 0.169.0-alpha.11.1 config validation;
+// 600 seconds remains the documented default, not a maximum.
+const PERMISSION_TIMEOUT = 86400;
 const TRUST_NOTE = "Run /hooks once in Codex to review and trust Xeni's hooks.";
 const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse',
   'PermissionRequest', 'Stop', 'PreModelRequest', 'PostModelRequest', 'SessionEnd'];
@@ -191,7 +192,7 @@ async function connect({ folder, profileId, relayPath }) {
     return await serialized(folder, async () => {
       if (!(await fs.stat(folder)).isDirectory()) throw new Error('Config folder is not a directory.');
       const notes = [TRUST_NOTE,
-        'Permission hooks wait up to 600 seconds (the documented default; no maximum is documented).'];
+        `Permission hooks wait up to ${PERMISSION_TIMEOUT} seconds (24 hours; no maximum is documented).`];
       let toml = '';
       try { toml = await fs.readFile(path.join(folder, 'config.toml'), 'utf8'); }
       catch (error) { if (error.code !== 'ENOENT') throw error; }

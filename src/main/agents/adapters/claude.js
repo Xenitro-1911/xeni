@@ -10,7 +10,7 @@
 //   - Every handler gets onFailure: 'continue', so a relay that was moved or deleted can never
 //     block a tool.
 //   - Only PermissionRequest blocks (it holds until the user answers in Xeni). Its timeout is
-//     600 seconds, the documented default for command hooks; the docs state no maximum.
+//     86400 seconds (a day; the docs state no maximum, the documented default is 600).
 //   - The other hooks run with async: true (they cannot block or decide anything).
 //   - Permission answer: { hookSpecificOutput: { hookEventName: 'PermissionRequest',
 //     decision: { behavior: 'allow' | 'deny', message?, interrupt? } } }, exit code 0.
@@ -34,7 +34,7 @@ const { readJson, writeJson } = require('../config-file');
 const { oneLine, multiLine, baseName } = require('../text');
 
 const agent = 'claude';
-const PERMISSION_TIMEOUT_SECONDS = 600;
+const PERMISSION_TIMEOUT_SECONDS = 86400; // one day: the user may be away; the docs state no maximum (see the real-run check in the report)
 const STATUS_TIMEOUT_SECONDS = 5;
 const ANSWER_PROVEN = false; // see the note above: flip only after it is proven end to end
 
