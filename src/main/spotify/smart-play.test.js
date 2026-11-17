@@ -83,7 +83,7 @@ test('a registered adapter is used only when no device exists, and adapter ids a
     const f = setup(async (endpoint, method) => {
       if (method === 'PUT') { transferred = true; return null; }
       if (endpoint === '/me/player') return transferred ? { device: { id, name: 'Local' }, is_playing: true } : null;
-      return null;
+      return endpoint === '/me/player/devices' ? { devices: [] } : null;
     }, { getLocalPlayer: () => ({ ensureDevice: async () => { ensured++; return id; }, dispose() {} }) });
     await f.service.login(); const result = await f.service.control('smartPlay');
     assert.equal(result.ok, id === 'local-player'); assert.equal(ensured, 1);
@@ -103,7 +103,7 @@ test('adapter registration never starts playback and disposal is idempotent', as
 test('logout during device creation cancels subsequent transfers', async () => {
   let release, entered;
   const started = new Promise((resolve) => { entered = resolve; });
-  const f = setup(async () => null, { getLocalPlayer: () => ({ ensureDevice: () => { entered(); return new Promise((resolve) => { release = resolve; }); }, dispose() {} }) });
+  const f = setup(async (endpoint) => endpoint === '/me/player/devices' ? { devices: [] } : null, { getLocalPlayer: () => ({ ensureDevice: () => { entered(); return new Promise((resolve) => { release = resolve; }); }, dispose() {} }) });
   await f.service.login(); const command = f.service.control('smartPlay'); await started;
   f.service.logout(); release('local-player');
   assert.deepEqual(await command, { ok: false, code: 'AUTH' });

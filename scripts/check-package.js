@@ -22,6 +22,10 @@ const EXPECTED_FUSES = {
   OnlyLoadAppFromAsar: true,
   GrantFileProtocolExtraPrivileges: true,
 };
+// castLabs EVS signs only binaries whose fuses are this exact set (docs/electron-castlabs.md); any
+// other fuse must stay at its default, and LoadBrowserProcessSpecificV8Snapshot must be off.
+const CASTLABS_REQUIRED_OFF = { LoadBrowserProcessSpecificV8Snapshot: false };
+const CASTLABS_TAG = /\+wvcus$/;
 const FILE_PROTOCOL_REASON = 'must stay on while the page loads via file:// from app.asar';
 const ALLOWED = [
   /^package\.json$/,
@@ -66,6 +70,11 @@ function configChecks() {
   const { build, scripts } = packageJson;
   report(JSON.stringify(build.win.target) === JSON.stringify([{ target: 'zip', arch: ['x64'] }]), 'config: Windows x64 ZIP target');
   report(scripts.dist === 'npm run build:helper && electron-builder --win --x64', 'config: helper precedes Windows x64 packaging');
+  report(CASTLABS_TAG.test(String(build.electronVersion)), 'config: build uses the castLabs Electron release (+wvcus)', String(build.electronVersion));
+  report(String(packageJson.devDependencies?.electron).endsWith('castlabs/electron-releases' + (String(packageJson.devDependencies?.electron).includes('.git#') ? '.git' : '') + '#v' + String(build.electronVersion).replace(/^v/, '')), 'config: electron devDependency is the same castLabs release');
+  report(build.electronDownload?.mirror === 'https://github.com/castlabs/electron-releases/releases/download/v', 'config: castLabs download mirror');
+  report(typeof build.afterSign === 'string' && fs.existsSync(path.resolve(repo, build.afterSign)), 'config: VMP signing hook (afterSign)');
+  report(scripts.postinstall === 'node scripts/ensure-electron.js' && /castlabs_evs\.vmp/.test(scripts['sign:dev'] || ''), 'config: postinstall download and sign:dev scripts');
   report(build.asar === true, 'config: ASAR enabled');
   report(build.asarUnpack?.includes('node_modules/@koromix/koffi-win32-x64/**/*'), 'config: Koffi x64 explicitly unpacked');
   report(build.win.requestedExecutionLevel === 'asInvoker', 'config: asInvoker');
@@ -103,6 +112,15 @@ async function checkFolder(root) {
   for (const [name, wanted] of Object.entries(EXPECTED_FUSES)) {
     report(wire[FuseV1Options[name]] === (wanted ? 49 : 48), `fuse ${name} ${wanted ? 'on' : 'off'}`,
       name === 'GrantFileProtocolExtraPrivileges' ? FILE_PROTOCOL_REASON : '');
+  }
+  // castLabs Electron, VMP-signed (afterSign hook: scripts/vmp-sign.js). `version` is Electron's own
+  // version file; the .sig is what Widevine's Verified Media Path checks.
+  const versionFile = path.join(root, 'version');
+  report(fs.existsSync(versionFile) && CASTLABS_TAG.test(fs.readFileSync(versionFile, 'utf8').trim()), 'runtime is the castLabs Electron build (+wvcus)');
+  const sig = path.join(root, 'Xeni.exe.sig');
+  report(fs.existsSync(sig) && fs.statSync(sig).size > 0, 'Xeni.exe.sig (VMP signature) is present');
+  for (const [name, wanted] of Object.entries(CASTLABS_REQUIRED_OFF)) {
+    report(wire[FuseV1Options[name]] === (wanted ? 49 : 48), `fuse ${name} ${wanted ? 'on' : 'off'}`, 'castLabs EVS only signs this value');
   }
   const integrity = entries.filter((entry) => entry.type === 'INTEGRITY').map((entry) => Buffer.from(entry.bin).toString('utf8')).join('\n');
   const headerHash = hash(asar.getRawHeader(archive).headerString);

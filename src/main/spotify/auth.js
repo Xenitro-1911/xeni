@@ -7,6 +7,26 @@ const { fail } = require('./client');
 
 function createAuth({ app, safeStorage, shell, request }) {
   const file = path.join(app.getPath('userData'), 'spotify-tokens.bin');
+  const preferencesFile = path.join(app.getPath('userData'), 'spotify-preferences.bin');
+  let playerEnabled;
+  function getPlayerEnabled() {
+    if (playerEnabled !== undefined) return playerEnabled;
+    playerEnabled = true;
+    try {
+      if (safeStorage.isEncryptionAvailable() && fs.existsSync(preferencesFile)) {
+        const preferences = JSON.parse(safeStorage.decryptString(fs.readFileSync(preferencesFile)));
+        if (typeof preferences.builtInPlayer === 'boolean') playerEnabled = preferences.builtInPlayer;
+      }
+    } catch { /* Missing/unreadable preferences use the default. No credentials here. */ }
+    return playerEnabled;
+  }
+  function setPlayerEnabled(value) {
+    if (typeof value !== 'boolean' || !safeStorage.isEncryptionAvailable()) return false;
+    try {
+      fs.writeFileSync(preferencesFile, safeStorage.encryptString(JSON.stringify({ builtInPlayer: value })), { mode: 0o600 });
+      playerEnabled = value; return true;
+    } catch { return false; }
+  }
   let tokens = null;
   let generation = 0;
   let refreshing = null;
@@ -112,7 +132,7 @@ function createAuth({ app, safeStorage, shell, request }) {
     });
     return exchange({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT_URI, code_verifier: verifier }, epoch);
   }
-  return { load, login, clear, accessToken,
+  return { load, login, clear, accessToken, getPlayerEnabled, setPlayerEnabled,
     getLastDeviceId: () => tokens?.lastDeviceId || null,
     rememberDevice: (id) => {
       if (!tokens || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(id)) return false;

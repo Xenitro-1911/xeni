@@ -3,7 +3,8 @@
 // window.xeni.spotify is undefined (the backend isn't built yet) a small in-memory mock answers
 // instead, so the pages can be tried: it starts logged out, "logs in" after a moment, then plays
 // nothing for real. Everything is normalised here: callers only see clean, fully-filled values.
-// Namespace: window.XeniMusic.spotify. No timers except the mock's fake login delay.
+// Namespace: window.XeniMusic.spotify. No timers except the mock's fake login delay and its fake
+// player start (about 2 s).
 
 (function () {
   const ns = (window.XeniMusic = window.XeniMusic || {});
@@ -32,6 +33,19 @@
     }
     const key = typeof state === 'string' ? state.toLowerCase().replace(/[^a-z]/g, '') : '';
     return { state: STATES[key] || 'loggedOut', message };
+  }
+
+  // The built-in player's state: a string or { state | status, code }. Unknown values read as idle.
+  const PLAYER_STATES = { starting: 'starting', ready: 'ready', idle: 'idle', error: 'error' };
+  function normalizePlayerState(raw) {
+    let state = raw;
+    let code = '';
+    if (raw && typeof raw === 'object') {
+      state = raw.state ?? raw.status;
+      code = str(raw.code) || str(raw.error);
+    }
+    const key = typeof state === 'string' ? state.toLowerCase().trim() : '';
+    return { state: PLAYER_STATES[key] || 'idle', code };
   }
 
   function normalizeTrack(raw) {
@@ -111,9 +125,16 @@
     return real && typeof real === 'object' ? real : getMock();
   }
 
+  // The built-in player functions: a real backend without them is answered by the mock.
+  const PLAYER_FNS = ['getPlayerEnabled', 'setPlayerEnabled', 'onPlayerState'];
+  function pick(name) {
+    const target = backend();
+    return typeof target[name] === 'function' || !PLAYER_FNS.includes(name) ? target : getMock();
+  }
+
   async function call(name, ...args) {
     try {
-      const target = backend();
+      const target = pick(name);
       if (typeof target[name] !== 'function') return undefined;
       return await target[name](...args);
     } catch (err) {
@@ -124,7 +145,7 @@
 
   function subscribe(name, callback, normalize) {
     try {
-      const target = backend();
+      const target = pick(name);
       if (typeof target[name] !== 'function') return;
       target[name]((value) => {
         try {
@@ -166,6 +187,20 @@
     getPlaylists: async (offset) => normalizePage(await call('getPlaylists', offset), normalizePlaylist),
     getPlaylistTracks: async (id, offset) => normalizePage(await call('getPlaylistTracks', id, offset), normalizeTrack),
     setActive: (active) => call('setActive', active === true),
+    // The built-in player. getPlayerEnabled: true | false, or null when unknown.
+    // setPlayerEnabled: { ok, enabled? } and never throws.
+    onPlayerState: (callback) => subscribe('onPlayerState', callback, normalizePlayerState),
+    getPlayerEnabled: async () => {
+      const value = await call('getPlayerEnabled');
+      if (typeof value === 'boolean') return value;
+      return value && typeof value.enabled === 'boolean' ? value.enabled : null;
+    },
+    setPlayerEnabled: async (enabled) => {
+      const result = await call('setPlayerEnabled', enabled === true);
+      if (typeof result === 'boolean') return { ok: result === (enabled === true), enabled: result };
+      if (result && result.ok === true) return { ok: true, enabled: typeof result.enabled === 'boolean' ? result.enabled : enabled === true };
+      return { ok: false };
+    },
   };
 
   // --- The mock ---------------------------------------------------------------------------------
@@ -195,6 +230,10 @@
     ];
     const statusListeners = [];
     const playbackListeners = [];
+    const playerListeners = [];
+    let playerEnabled = true;
+    let playerStart = null;
+    const setPlayerState = (state) => playerListeners.forEach((cb) => cb(state));
     let status = 'loggedOut';
     let index = 0;
     let started = false; // nothing plays (and getPlayback answers null) until something starts it
@@ -218,7 +257,12 @@
       onPlayback: (cb) => playbackListeners.push(cb),
       control: async (cmd, arg, options) => {
         if (cmd === 'smartPlay') {
-          await new Promise((resolve) => setTimeout(resolve, 700));
+          if (playerEnabled) {
+            setPlayerState('starting');
+            clearTimeout(playerStart);
+            playerStart = setTimeout(() => setPlayerState('ready'), 2000);
+          }
+          await new Promise((resolve) => setTimeout(resolve, playerEnabled ? 2000 : 700));
           started = true;
           playback.isPlaying = true;
         } else if (cmd === 'play') playback.isPlaying = true;
@@ -239,7 +283,7 @@
           playback.isPlaying = true;
           playback.context = typeof arg === 'string' ? arg : playback.context;
           if (options && typeof options.shuffle === 'boolean') playback.shuffle = options.shuffle;
-        } else if (cmd === 'transfer') playback.device = { ...playback.device, id: String(arg), name: String(arg) === 'd2' ? 'Mock Phone' : 'Mock Laptop' };
+        } else if (cmd === 'transfer') playback.device = { ...playback.device, id: String(arg), name: { d2: 'Mock Phone', d3: 'Xeni' }[String(arg)] || 'Mock Laptop' };
         if (cmd === 'play' || cmd === 'playContext' || cmd === 'transfer') started = true;
         emit();
         return { ok: true };
@@ -247,7 +291,14 @@
       getDevices: async () => [
         { id: 'd1', name: 'Mock Laptop', type: 'Computer', active: playback.device.id === 'd1' },
         { id: 'd2', name: 'Mock Phone', type: 'Smartphone', active: playback.device.id === 'd2' },
+        { id: 'd3', name: 'Xeni', type: 'Computer', active: playback.device.id === 'd3' },
       ],
+      getPlayerEnabled: async () => playerEnabled,
+      setPlayerEnabled: async (value) => {
+        playerEnabled = value === true;
+        return { ok: true, enabled: playerEnabled };
+      },
+      onPlayerState: (cb) => playerListeners.push(cb),
       getQueue: async () => ({ current: tracks[index], items: [...queued, ...tracks.slice(index + 1, index + 12)] }),
       getPlaylists: async (offset = 0) => ({ items: playlists.slice(offset, offset + 8), next: offset + 8 < playlists.length ? 'more' : null }),
       getPlaylistTracks: async (_id, offset = 0) => ({ items: tracks.slice(offset, offset + 10), next: offset + 10 < tracks.length ? 'more' : null }),

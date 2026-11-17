@@ -71,6 +71,14 @@ ipcRenderer.on('xeni:media-state', (_event, state) => {
 contextBridge.exposeInMainWorld('xeni', {
   // BEGIN SPOTIFY BACKEND — narrow sandbox-safe IPC wrappers; main validates all inputs.
   spotify: {
+    getPlayerEnabled: () => ipcRenderer.invoke('xeni:spotify:getPlayerEnabled'),
+    setPlayerEnabled: (enabled) => ipcRenderer.invoke('xeni:spotify:setPlayerEnabled', typeof enabled === 'boolean' ? enabled : null),
+    onPlayerState: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, value) => callback(value);
+      ipcRenderer.on('xeni:spotify:playerState', listener);
+      return () => ipcRenderer.removeListener('xeni:spotify:playerState', listener);
+    },
     getStatus: () => ipcRenderer.invoke('xeni:spotify:getStatus'),
     login: () => ipcRenderer.invoke('xeni:spotify:login'),
     logout: () => ipcRenderer.invoke('xeni:spotify:logout'),

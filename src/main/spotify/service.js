@@ -64,10 +64,12 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
   }
   function error(error) {
     if (error.code === 'SCOPE') {
+      void getLocalPlayer()?.dispose?.();
       reset(); auth.clear(); setStatus({ state: 'loggedOut', message: 'Spotify needs a new permission. Log in again.' });
       return;
     }
     if (error.code === 'AUTH') {
+      void getLocalPlayer()?.dispose?.();
       reset(); auth.clear(); setStatus({ state: 'error', message: 'Spotify authorization expired. Log in again.' });
     }
   }
@@ -147,6 +149,7 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
         }
       }
       if (currentEpoch !== epoch || stopped) return;
+      getLocalPlayer()?.observePlayback?.(data);
       rememberActive(data);
       const d = data?.device;
       const previousUri = playback.uri;
@@ -289,11 +292,20 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
       && (options.shuffle === undefined || typeof options.shuffle === 'boolean')
       && (options.offsetUri === undefined || (trackOK(options.offsetUri) && !arg.startsWith('spotify:artist:')));
   }
+  async function guardLocalTransfer(id, explicit = false) {
+    const adapter = getLocalPlayer();
+    if (!adapter?.isLocalDevice?.(id)) return;
+    const result = await api('/me/player/devices');
+    if (!Array.isArray(result?.devices)) throw fail('NO_DEVICE');
+    if (!explicit && (result?.devices || []).some((device) => !adapter.isLocalDevice(device.id))) {
+      await adapter.dispose(); throw fail('NO_DEVICE');
+    }
+  }
   async function smartPlay(currentEpoch) {
     const check = () => { if (currentEpoch !== epoch || stopped) throw fail('AUTH'); requireReady(); };
     const call = async (...args) => { check(); const value = await api(...args); check(); return value; };
     const readPlayer = async () => {
-      try { const value = await call('/me/player'); rememberActive(value); return value; }
+      try { const value = await call('/me/player'); getLocalPlayer()?.observePlayback?.(value); rememberActive(value); return value; }
       catch (e) { if (e.code === 'NO_DEVICE') return null; throw e; }
     };
     const startRecent = async (id) => {
@@ -307,6 +319,7 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     const current = await readPlayer();
     if (current?.device?.is_active === true && deviceOK(current.device.id)) {
       const device = current.device;
+      if (!current.is_playing) { await guardLocalTransfer(device.id); check(); }
       if (!current.is_playing) {
         if (!current.item && !current.context) await startRecent(device.id);
         else await call('/me/player/play', 'PUT', { device_id: device.id });
@@ -314,7 +327,10 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
       return { ok: true, deviceName: device.name || '' };
     }
     const available = await call('/me/player/devices');
-    const devices = (available?.devices || []).filter((d) => deviceOK(d.id) && d.is_restricted !== true);
+    const adapter = getLocalPlayer();
+    const hasOther = (available?.devices || []).some((d) => !adapter?.isLocalDevice?.(d.id));
+    const devices = (available?.devices || []).filter((d) => deviceOK(d.id) && d.is_restricted !== true
+      && !(hasOther && adapter?.isLocalDevice?.(d.id)));
     const activeDevice = devices.find((d) => d.is_active === true);
     if (activeDevice) rememberActive({ device: activeDevice });
     const lastId = auth.getLastDeviceId?.();
@@ -322,15 +338,16 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
       || devices.find((d) => String(d.type).toLowerCase() !== 'computer') || devices[0];
     if (!device) {
       // An advertised but restricted device is not a missing local player.
-      if (available?.devices?.length) throw fail('NO_DEVICE');
+      if (!Array.isArray(available?.devices) || available.devices.length) throw fail('NO_DEVICE');
       const adapter = getLocalPlayer();
       if (!adapter) throw fail('NO_DEVICE');
       let id;
-      try { id = await adapter.ensureDevice(); } catch { check(); throw fail('NO_DEVICE'); }
+      try { id = await adapter.ensureDevice(); } catch (e) { check(); throw fail(e.code === 'PLAYER_DISABLED' ? 'NO_DEVICE' : ['PLAYER_UNAVAILABLE', 'PLAYER_INIT', 'PLAYER_AUTH', 'PLAYER_ACCOUNT', 'PLAYER_PLAYBACK'].includes(e.code) ? e.code : 'NO_DEVICE'); }
       check();
       if (!deviceOK(id)) throw fail('NO_DEVICE');
       device = { id, name: '' };
     }
+    await guardLocalTransfer(device.id); check();
     await call('/me/player', 'PUT', {}, { device_ids: [device.id], play: true });
     // Connect transfers are asynchronous; give the new target time to report itself.
     await wait(350); check();
@@ -350,7 +367,20 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     else if (cmd === 'seek') await api('/me/player/seek', 'PUT', { position_ms: arg });
     else if (cmd === 'volume') await api('/me/player/volume', 'PUT', { volume_percent: arg });
     else if (cmd === 'shuffle' || cmd === 'repeat') await api(`/me/player/${cmd}`, 'PUT', { state: arg });
-    else if (cmd === 'transfer') await api('/me/player', 'PUT', {}, { device_ids: [arg] });
+    else if (cmd === 'transfer') {
+      let id = arg;
+      if (arg === 'xeni-local') {
+        const adapter = getLocalPlayer();
+        if (!adapter) throw fail('NO_DEVICE');
+        id = await adapter.ensureDevice({ explicit: true });
+        if (!deviceOK(id)) throw fail('NO_DEVICE');
+      }
+      if (currentEpoch !== epoch) throw fail('AUTH');
+      // transfer is the explicit device-picker action, including a real Xeni device ID.
+      await guardLocalTransfer(id, true);
+      if (currentEpoch !== epoch) throw fail('AUTH');
+      await api('/me/player', 'PUT', {}, { device_ids: [id], ...(arg === 'xeni-local' ? { play: true } : {}) });
+    }
     else if (cmd === 'addToQueue') await api('/me/player/queue', 'POST', { uri: arg });
     else if (cmd === 'like') {
       if (!trackOK(playback.uri)) throw fail('NO_DEVICE');
@@ -390,7 +420,7 @@ function createService({ auth, api, emit, visible, clock = () => Date.now(), get
     if (typeof cmd !== 'string' || !validateCommand(cmd, arg, options)) return Promise.resolve({ ok: false, code: 'NET' });
     const currentEpoch = epoch;
     const task = commands.then(() => { if (currentEpoch !== epoch) throw fail('AUTH'); return execute(cmd, arg, options); })
-      .catch((e) => { if (currentEpoch === epoch) controlError(e); return { ok: false, code: e.code === 'SCOPE' ? 'AUTH' : ['NO_DEVICE', 'PREMIUM', 'RATE', 'AUTH', 'NET', 'EMPTY', 'RESTRICTED'].includes(e.code) ? e.code : 'NET' }; });
+      .catch((e) => { if (currentEpoch === epoch) controlError(e); return { ok: false, code: e.code === 'SCOPE' ? 'AUTH' : ['NO_DEVICE', 'PREMIUM', 'RATE', 'AUTH', 'NET', 'EMPTY', 'RESTRICTED', 'PLAYER_UNAVAILABLE', 'PLAYER_DISABLED', 'PLAYER_INIT', 'PLAYER_AUTH', 'PLAYER_ACCOUNT', 'PLAYER_PLAYBACK'].includes(e.code) ? e.code : 'NET' }; });
     commands = task;
     return task;
   }

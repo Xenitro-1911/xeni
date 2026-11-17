@@ -6,6 +6,8 @@
   "main": "src/main/index.js",
   "scripts": {
     "start": "electron .",
+    "postinstall": "node scripts/ensure-electron.js",
+    "sign:dev": "python -m castlabs_evs.vmp -n sign-pkg -H electron node_modules/electron/dist",
     "build:helper": "node scripts/build-helper.js",
     "dist": "npm run build:helper && electron-builder --win --x64",
     "check:package": "node scripts/check-package.js",
@@ -14,6 +16,11 @@
   "build": {
     "appId": "com.xenitro.xeni",
     "productName": "Xeni",
+    "electronVersion": "45.2.1+wvcus",
+    "electronDownload": {
+      "mirror": "https://github.com/castlabs/electron-releases/releases/download/v"
+    },
+    "afterSign": "scripts/vmp-sign.js",
     "asar": true,
     "asarUnpack": ["node_modules/@koromix/koffi-win32-x64/**/*"],
     "files": [
@@ -51,7 +58,7 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "electron": "^44.5.1",
+    "electron": "git+https://github.com/castlabs/electron-releases.git#v45.2.1+wvcus",
     "electron-builder": "^26.15.3"
   },
   "dependencies": {

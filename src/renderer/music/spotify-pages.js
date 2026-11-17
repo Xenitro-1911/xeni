@@ -30,6 +30,13 @@
 
   const NOTES = {
     NO_DEVICE: 'No Spotify device is online. Open Spotify on your phone or TV.',
+    NO_DEVICE_PLAYER_OFF: 'Turn on the built-in player in Settings > Music or open Spotify on a device.',
+    PLAYER_UNAVAILABLE: "The built-in player isn't available in this build.",
+    PLAYER_DISABLED: 'The built-in player is turned off in Settings > Music.',
+    PLAYER_INIT: "Xeni's player couldn't start. Try again.",
+    PLAYER_AUTH: "Xeni's player couldn't sign in. Try again.",
+    PLAYER_PLAYBACK: "Xeni's player couldn't play. Try again.",
+    PLAYER_ACCOUNT: 'Spotify Premium is required.',
     PREMIUM: 'Spotify Premium is required',
     RATE: 'Spotify is busy, try again in a moment',
     ERROR: 'Something went wrong, try again',
@@ -133,6 +140,8 @@
     let volumeTimer = null;
     let volumeDragging = false;
     let starting = false; // a smartPlay is pending
+    let player = { state: 'idle', code: '' }; // the built-in player (onPlayerState)
+    let playerEnabled = null; // getPlayerEnabled: true | false | null (unknown); read when opened
     let queueTimer = null;
     let lastUri = '';
 
@@ -252,15 +261,24 @@
       const hasDevice = Boolean(p && p.device);
       const hasTrack = Boolean(p && p.title);
       now.classList.toggle('empty', !(p && (p.device || p.title)));
-      startBtn.disabled = starting;
-      startText.textContent = starting ? 'Starting playback...' : 'Nothing playing';
+      const playerStarting = player.state === 'starting';
+      const busyStarting = starting || playerStarting;
+      const noDeviceNote = playerEnabled === false ? NOTES.NO_DEVICE_PLAYER_OFF : NOTES.NO_DEVICE;
+      startBtn.disabled = busyStarting;
+      startText.textContent = playerStarting
+        ? 'Starting Xeni player...'
+        : starting
+          ? 'Starting playback...'
+          : player.state === 'error'
+            ? NOTES[player.code] || NOTES.ERROR
+            : 'Nothing playing';
       titleEl.textContent = hasTrack ? p.title : 'Nothing playing';
-      artistEl.textContent = hasTrack ? artistsText(p.artists) : hasDevice ? '' : NOTES.NO_DEVICE;
+      artistEl.textContent = hasTrack ? artistsText(p.artists) : hasDevice ? '' : noDeviceNote;
       artBox.classList.toggle('empty', !(p && p.artUrl));
       setImage(artImg, p && p.artUrl);
       setImage(bgImg, p && p.artUrl);
       for (const button of needDevice) button.disabled = !hasDevice;
-      if (starting) playBtn.disabled = true;
+      if (busyStarting) playBtn.disabled = true;
       const wantIcon = p && p.isPlaying ? 'pause' : 'play';
       if (wantIcon !== playIcon) {
         playIcon = wantIcon;
@@ -356,7 +374,7 @@
       const list = await sp.getDevices();
       if (devices.hidden) return;
       if (!list.length) {
-        devicesList.replaceChildren(el('div', 'mp-empty', NOTES.NO_DEVICE));
+        devicesList.replaceChildren(el('div', 'mp-empty', playerEnabled === false ? NOTES.NO_DEVICE_PLAYER_OFF : NOTES.NO_DEVICE));
         return;
       }
       const activeId = pb && pb.device ? pb.device.id : '';
@@ -366,9 +384,10 @@
           row.type = 'button';
           row.classList.toggle('on', device.active || device.id === activeId);
           const isThis = device.active || device.id === activeId;
-          const computer = /xeni/i.test(device.name) || /computer/i.test(device.type);
+          const builtIn = device.name === 'Xeni';
+          const computer = builtIn || /computer/i.test(device.type);
           if (computer) row.append(icon('laptop'));
-          row.append(el('span', 'mp-device-row-name', device.name));
+          row.append(el('span', 'mp-device-row-name', builtIn ? 'This PC (Xeni)' : device.name));
           if (isThis) row.append(el('span', 'mp-device-dot'));
           row.addEventListener('click', () => {
             closeDevices();
@@ -670,6 +689,13 @@
       if (!devices.hidden && !event.target.closest('.mp-devices, .mp-device')) closeDevices();
     });
 
+    // The built-in player's state: 'starting' disables Play, 'error' shows a friendly line.
+    sp.onPlayerState((next) => {
+      player = next;
+      if (next.state === 'error' && next.code === 'PLAYER_DISABLED') playerEnabled = false;
+      if (isOpen) renderNow();
+    });
+
     // ===== Playback pushes ====================================================================
 
     sp.onPlayback((next) => {
@@ -692,6 +718,10 @@
       showPage(0);
       renderNow();
       sp.setActive(true);
+      sp.getPlayerEnabled().then((value) => {
+        playerEnabled = value;
+        if (isOpen) renderNow();
+      });
       sp.getPlayback().then((next) => {
         if (!isOpen || !next) return;
         pb = next;

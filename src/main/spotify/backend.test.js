@@ -246,11 +246,18 @@ test('PKCE loopback callback, encrypted persistence, refresh and logout', async 
     assert.equal(calls.filter((p) => p.get('grant_type') === 'refresh_token').length, 1);
     assert.equal(auth.getLastDeviceId(), 'phone-1');
     assert.equal(auth.load(), true); // Refresh without a scope field preserved the grant.
+    assert.equal(auth.getPlayerEnabled(), true);
+    assert.equal(auth.setPlayerEnabled(false), true);
+    assert.equal(auth.setPlayerEnabled('true'), false);
+    const preferenceBytes = fs.readFileSync(path.join(dir, 'spotify-preferences.bin'));
+    assert.equal(preferenceBytes.includes('builtInPlayer'), false);
     auth.clear(); assert.equal(fs.existsSync(path.join(dir, 'spotify-tokens.bin')), false);
+    assert.equal(auth.getPlayerEnabled(), false); // Logout preserves the encrypted preference.
   } finally { auth.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('scope migration requests one re-login, while a complete encrypted grant restores normally', async () => {
+  for (const scope of ['streaming', 'user-read-email', 'user-read-private']) assert.ok(require('./config').SCOPES.includes(scope));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xeni-spotify-scope-'));
   const file = path.join(dir, 'spotify-tokens.bin');
   const config = { CLIENT_ID: 'a'.repeat(32), SCOPES: ['user-read-private', 'user-read-recently-played'] };
