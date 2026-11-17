@@ -29,7 +29,7 @@ test('cover selection chooses the smallest suitable image, otherwise the first v
   for (const images of [[], null, undefined, {}, [null], [{ url: 'https://evil.test/a' }]]) assert.equal(chooseImage(images), null);
 });
 
-test('playlist mapping preserves images[].url, both count schemas, null covers and safe TEMP-DIAG lines', async () => {
+test('playlist mapping preserves images[].url, both count schemas, null covers without diagnostics', async () => {
   const lines = [];
   const original = console.log;
   console.log = (...args) => lines.push(args.join(' '));
@@ -54,11 +54,6 @@ test('playlist mapping preserves images[].url, both count schemas, null covers a
     assert.equal(items[2].artUrl, 'https://image-cdn-ak.spotifycdn.com/image/cover');
     assert.equal(items[2].trackCount, 3);
     assert.equal(items[3].artUrl, null);
-    assert.equal(lines.length, 3);
-    assert(lines.every(line => line.startsWith('TEMP-DIAG ') && !line.includes('\n')));
-    const entries = lines.map(line => JSON.parse(line.slice(line.indexOf('{'))));
-    assert.deepEqual(entries[0], { name: 'Mosaic\nline', images: 1, artHost: 'mosaic.scdn.co' });
-    assert.deepEqual(entries[2], { name: 'Empty', images: 0, artHost: null });
-    assert(lines.every(line => !line.includes('/300/cover') && !line.includes('/image/cover')), 'Log hosts only, not complete image URLs');
+    assert.deepEqual(lines, [], 'Playlist reads must not print diagnostics');
   } finally { console.log = original; service.stop(); }
 });

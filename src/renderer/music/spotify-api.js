@@ -21,15 +21,21 @@
 
   // --- Normalisers -------------------------------------------------------------------------
 
-  const STATES = { loggedout: 'loggedOut', loggingin: 'loggingIn', notpremium: 'notPremium', error: 'error', ready: 'ready' };
+  const STATES = { loggedout: 'loggedOut', loggingin: 'loggingIn', notpremium: 'notPremium', needsreauth: 'needsReauth', error: 'error', ready: 'ready' };
 
-  // A status may be a string or an object ({ state | status, message | error }).
+  // The built-in player's own device id, from the status (getStatus and every onStatus push pass
+  // through normalizeStatus, which keeps it fresh); '' when there is none.
+  let localDeviceId = '';
+
+  // A status may be a string or an object ({ state | status, message | error, localDeviceId }).
   function normalizeStatus(raw) {
     let state = raw;
     let message = '';
+    localDeviceId = '';
     if (raw && typeof raw === 'object') {
       state = raw.state ?? raw.status ?? raw.kind;
       message = str(raw.message) || str(raw.error);
+      localDeviceId = str(raw.localDeviceId);
     }
     const key = typeof state === 'string' ? state.toLowerCase().replace(/[^a-z]/g, '') : '';
     return { state: STATES[key] || 'loggedOut', message };
@@ -40,12 +46,27 @@
   function normalizePlayerState(raw) {
     let state = raw;
     let code = '';
+    let deviceId = '';
     if (raw && typeof raw === 'object') {
       state = raw.state ?? raw.status;
       code = str(raw.code) || str(raw.error);
+      deviceId = str(raw.deviceId);
     }
     const key = typeof state === 'string' ? state.toLowerCase().trim() : '';
-    return { state: PLAYER_STATES[key] || 'idle', code };
+    return { state: PLAYER_STATES[key] || 'idle', code, deviceId };
+  }
+
+  // A failed command: { ok:false, code, status: number|null, reason }. The backend's codes are kept
+  // as they are; anything else (an old 'ERROR', nothing at all) reads as UNKNOWN.
+  const ERROR_CODES = ['NO_ACTIVE_DEVICE', 'PREMIUM_REQUIRED', 'INSUFFICIENT_SCOPE', 'RATE_LIMITED', 'NETWORK', 'UNKNOWN', 'BUILTIN_PLAYER_UNAVAILABLE'];
+  function normalizeFailure(raw) {
+    const given = raw && typeof raw === 'object' ? raw : {};
+    return {
+      ok: false,
+      code: ERROR_CODES.includes(given.code) ? given.code : 'UNKNOWN',
+      status: typeof given.status === 'number' && Number.isFinite(given.status) ? given.status : null,
+      reason: str(given.reason).slice(0, 160),
+    };
   }
 
   function normalizeTrack(raw) {
@@ -160,6 +181,11 @@
   }
 
   const spotify = {
+    // Mock only (to try the error messages from the console): the next command fails with `code`.
+    mockFail: (code, reason) => {
+      const target = backend();
+      if (spotify.isMock() && typeof target.mockFail === 'function') target.mockFail(code, reason);
+    },
     isMock: () => !(window.xeni && window.xeni.spotify && typeof window.xeni.spotify === 'object'),
     getStatus: async () => normalizeStatus(await call('getStatus')),
     onStatus: (callback) => subscribe('onStatus', callback, normalizeStatus),
@@ -167,22 +193,30 @@
     logout: () => call('logout'),
     getPlayback: async () => normalizePlayback(await call('getPlayback')),
     onPlayback: (callback) => subscribe('onPlayback', callback, normalizePlayback),
-    // {ok, code?}: never throws. A missing answer counts as a failure.
+    // { ok:true } or { ok:false, code, status, reason }: never throws. A missing answer counts as
+    // a failure (UNKNOWN).
     control: async (cmd, arg, options) => {
       const result = await call('control', cmd, arg, options);
       if (result && result.ok === true) return { ok: true };
-      return { ok: false, code: str(result && result.code) || 'ERROR' };
+      return normalizeFailure(result);
     },
     // Smart play: the backend picks what to play and where. A backend without it (the answer is
     // missing altogether) falls back to a plain play.
     smartPlay: async () => {
       const raw = await call('control', 'smartPlay');
       if (raw === undefined) return spotify.control('play');
-      return raw && raw.ok === true ? { ok: true } : { ok: false, code: str(raw && raw.code) || 'ERROR' };
+      return raw && raw.ok === true ? { ok: true } : normalizeFailure(raw);
     },
     // The preload's shape: control(cmd, arg, options), arg the context uri.
     playContext: (contextUri, options) => spotify.control('playContext', contextUri, options),
     getDevices: async () => normalizeDevices(await call('getDevices')),
+    // The built-in player's device id (status.localDeviceId), or '' (not started, or no backend).
+    // localDeviceId() is the last one seen; getLocalDeviceId() reads the status again first.
+    localDeviceId: () => localDeviceId,
+    getLocalDeviceId: async () => {
+      await spotify.getStatus();
+      return localDeviceId;
+    },
     getQueue: async () => normalizeQueue(await call('getQueue')),
     getPlaylists: async (offset) => normalizePage(await call('getPlaylists', offset), normalizePlaylist),
     getPlaylistTracks: async (id, offset) => normalizePage(await call('getPlaylistTracks', id, offset), normalizeTrack),
@@ -235,6 +269,9 @@
     let playerStart = null;
     const setPlayerState = (state) => playerListeners.forEach((cb) => cb(state));
     let status = 'loggedOut';
+    const statusValue = () => ({ state: status, localDeviceId: localStarted ? 'd3' : '' });
+    let failNext = null; // mockFail(): the next control() fails with this
+    let localStarted = false; // the built-in player's device only exists once it was started
     let index = 0;
     let started = false; // nothing plays (and getPlayback answers null) until something starts it
     const playback = { isPlaying: false, progressMs: 42000, shuffle: false, repeat: 'off', liked: false, context: 'spotify:playlist:mock0', device: { id: 'd1', name: 'Mock Laptop', type: 'Computer', volumePercent: 60, canVolume: true } };
@@ -243,10 +280,10 @@
     const emit = () => started && playbackListeners.forEach((cb) => cb(snapshot()));
     const setStatus = (next) => {
       status = next;
-      statusListeners.forEach((cb) => cb(next));
+      statusListeners.forEach((cb) => cb(statusValue()));
     };
     mock = {
-      getStatus: async () => status,
+      getStatus: async () => statusValue(),
       onStatus: (cb) => statusListeners.push(cb),
       login: async () => {
         setStatus('loggingIn');
@@ -255,7 +292,20 @@
       logout: async () => setStatus('loggedOut'),
       getPlayback: async () => snapshot(),
       onPlayback: (cb) => playbackListeners.push(cb),
+      mockFail: (code, reason) => {
+        failNext = { ok: false, code, status: null, reason: reason || '' };
+      },
       control: async (cmd, arg, options) => {
+        if (failNext) {
+          const failure = failNext;
+          failNext = null;
+          return failure;
+        }
+        if (cmd === 'transfer' && arg === 'xeni-local') {
+          await new Promise((resolve) => setTimeout(resolve, 1200)); // the player starting
+          localStarted = true;
+          statusListeners.forEach((cb) => cb(statusValue())); // the status now carries the local device id
+        }
         if (cmd === 'smartPlay') {
           if (playerEnabled) {
             setPlayerState('starting');
@@ -283,7 +333,7 @@
           playback.isPlaying = true;
           playback.context = typeof arg === 'string' ? arg : playback.context;
           if (options && typeof options.shuffle === 'boolean') playback.shuffle = options.shuffle;
-        } else if (cmd === 'transfer') playback.device = { ...playback.device, id: String(arg), name: { d2: 'Mock Phone', d3: 'Xeni' }[String(arg)] || 'Mock Laptop' };
+        } else if (cmd === 'transfer') playback.device = { ...playback.device, id: arg === 'xeni-local' ? 'd3' : String(arg), name: { d2: 'Mock Phone', d3: 'Xeni', 'xeni-local': 'Xeni' }[String(arg)] || 'Mock Laptop' };
         if (cmd === 'play' || cmd === 'playContext' || cmd === 'transfer') started = true;
         emit();
         return { ok: true };
@@ -291,7 +341,7 @@
       getDevices: async () => [
         { id: 'd1', name: 'Mock Laptop', type: 'Computer', active: playback.device.id === 'd1' },
         { id: 'd2', name: 'Mock Phone', type: 'Smartphone', active: playback.device.id === 'd2' },
-        { id: 'd3', name: 'Xeni', type: 'Computer', active: playback.device.id === 'd3' },
+        ...(localStarted ? [{ id: 'd3', name: 'Xeni', type: 'Computer', active: playback.device.id === 'd3' }] : []),
       ],
       getPlayerEnabled: async () => playerEnabled,
       setPlayerEnabled: async (value) => {

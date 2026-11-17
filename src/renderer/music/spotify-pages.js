@@ -10,7 +10,7 @@
 // an open playlist's track list the wheel steps the list instead (its back arrow leaves it).
 //
 // Cost: nothing runs while closed. The progress ring is interpolated locally from the last push
-// (one 500 ms timer, only while page 1 shows a playing track); the queue is fetched when its
+// (one requestAnimationFrame loop, only while page 1 shows a playing track); the queue is fetched when its
 // page is reached or the track changes while it shows; playlists load a page at a time and only
 // the rows on screen exist, their covers load immediately.
 // Uses window.XeniMusic.spotify (spotify-api.js, which guards every call and mocks a missing
@@ -21,7 +21,7 @@
   const sp = ns.spotify;
 
   const PAGE_COUNT = 3;
-  const TICK_MS = 500;
+  const COMMAND_GRACE_MS = 1200; // after a user command, events that contradict it are ignored
   const NOTE_MS = 2600;
   const VOLUME_SEND_MS = 120;
   const QUEUE_ROWS = 5;
@@ -39,8 +39,15 @@
     PLAYER_ACCOUNT: 'Spotify Premium is required.',
     PREMIUM: 'Spotify Premium is required',
     RATE: 'Spotify is busy, try again in a moment',
-    ERROR: 'Something went wrong, try again',
+    ERROR: "Spotify couldn't do that, try again",
+    NO_ACTIVE_DEVICE: 'No device is playing',
+    PREMIUM_REQUIRED: 'Spotify Premium is required',
+    INSUFFICIENT_SCOPE: 'Spotify needs a new permission',
+    RATE_LIMITED: 'Spotify is busy, try again in a moment',
+    NETWORK: 'No connection',
+    BUILTIN_PLAYER_UNAVAILABLE: "The built-in player isn't available",
   };
+  const NOTE_ACTION_MS = 6000; // a note with a button stays a little longer
 
   const ICONS = {
     play: '<path d="M8.5 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
@@ -114,6 +121,10 @@
     }
   }
 
+  const setText = (node, text) => {
+    if (node.textContent !== text) node.textContent = text;
+  };
+
   const artistsText = (artists) => (artists && artists.length ? artists.join(', ') : '');
 
   // A pair of small arrows that step a list a chunk at a time.
@@ -136,11 +147,18 @@
     let page = 0;
     let pb = null; // the last playback (normalised), and when it arrived
     let pbAt = 0;
-    let tickTimer = null;
+    let rafId = 0;
+    let pending = {}; // field -> { value, until }: what the user just set, kept over contradicting events
+    let chain = Promise.resolve(); // commands go out in click order
+    let playerDeviceId = ''; // the built-in player's device id from onPlayerState
+    // This PC's device id: status.localDeviceId (spotify-api.js keeps it fresh), then the player state's.
+    const localId = () => sp.localDeviceId() || playerDeviceId;
     let noteTimer = null;
     let volumeTimer = null;
     let volumeDragging = false;
     let starting = false; // a smartPlay is pending
+    let localStarting = false; // a transfer to this PC (the built-in player) is pending
+    let deviceList = []; // the last getDevices answer, drawn by renderDevices
     let player = { state: 'idle', code: '' }; // the built-in player (onPlayerState)
     let playerEnabled = null; // getPlayerEnabled: true | false | null (unknown); read when opened
     let queueTimer = null;
@@ -155,14 +173,47 @@
     noteEl.setAttribute('role', 'status');
     root.append(...pages, dots, noteEl);
 
-    function note(text) {
-      noteEl.textContent = text;
+    // A short line that clears itself; `action` ({ label, run }) adds one button.
+    function note(text, action) {
+      const children = [el('span', 'mp-note-text', text)];
+      if (action) {
+        const button = el('button', 'mp-note-btn', action.label);
+        button.type = 'button';
+        button.addEventListener('click', () => {
+          clearNote();
+          action.run();
+        });
+        children.push(button);
+      }
+      noteEl.replaceChildren(...children);
+      noteEl.classList.toggle('has-action', Boolean(action));
       noteEl.classList.add('show');
       clearTimeout(noteTimer);
-      noteTimer = setTimeout(() => noteEl.classList.remove('show'), NOTE_MS);
+      noteTimer = setTimeout(clearNote, action ? NOTE_ACTION_MS : NOTE_MS);
     }
 
-    const noteCode = (code) => note(NOTES[code] || NOTES.ERROR);
+    function clearNote() {
+      clearTimeout(noteTimer);
+      noteEl.classList.remove('show', 'has-action');
+    }
+
+    // A failed command (spotify-api.js: { code, status, reason }) as a note. Never the raw code.
+    function noteFailure(result) {
+      const code = result && result.code;
+      const reason = result && result.reason ? result.reason : '';
+      switch (code) {
+        case 'NO_ACTIVE_DEVICE':
+          return note(NOTES.NO_ACTIVE_DEVICE, { label: 'Play on this PC', run: () => transferToThisPc() });
+        case 'INSUFFICIENT_SCOPE':
+          return note(NOTES.INSUFFICIENT_SCOPE, { label: 'Reconnect Spotify', run: () => sp.login() });
+        case 'BUILTIN_PLAYER_UNAVAILABLE':
+          return note(reason ? `${NOTES.BUILTIN_PLAYER_UNAVAILABLE}. ${reason}` : NOTES.BUILTIN_PLAYER_UNAVAILABLE);
+        case 'UNKNOWN':
+          return note(reason || NOTES.ERROR);
+        default:
+          return note(NOTES[code] || reason || NOTES.ERROR);
+      }
+    }
 
     // ===== Page 1: Now Playing ================================================================
 
@@ -263,23 +314,26 @@
       const hasTrack = Boolean(p && p.title);
       now.classList.toggle('empty', !(p && (p.device || p.title)));
       const playerStarting = player.state === 'starting';
-      const busyStarting = starting || playerStarting;
+      const busyStarting = starting || playerStarting || localStarting;
       const noDeviceNote = playerEnabled === false ? NOTES.NO_DEVICE_PLAYER_OFF : NOTES.NO_DEVICE;
       startBtn.disabled = busyStarting;
-      startText.textContent = playerStarting
-        ? 'Starting Xeni player...'
-        : starting
-          ? 'Starting playback...'
-          : player.state === 'error'
-            ? NOTES[player.code] || NOTES.ERROR
-            : 'Nothing playing';
-      titleEl.textContent = hasTrack ? p.title : 'Nothing playing';
-      artistEl.textContent = hasTrack ? artistsText(p.artists) : hasDevice ? '' : noDeviceNote;
+      setText(
+        startText,
+        playerStarting || localStarting
+          ? 'Starting Xeni player...'
+          : starting
+            ? 'Starting playback...'
+            : player.state === 'error'
+              ? NOTES[player.code] || NOTES.ERROR
+              : 'Nothing playing',
+      );
+      setText(titleEl, hasTrack ? p.title : 'Nothing playing');
+      setText(artistEl, hasTrack ? artistsText(p.artists) : hasDevice ? '' : noDeviceNote);
       artBox.classList.toggle('empty', !(p && p.artUrl));
       setImage(artImg, p && p.artUrl);
       setImage(bgImg, p && p.artUrl);
       for (const button of needDevice) button.disabled = !hasDevice;
-      if (busyStarting) playBtn.disabled = true;
+      if (busyStarting && !hasTrack) playBtn.disabled = true; // resuming a track is never locked: a second click pauses
       const wantIcon = p && p.isPlaying ? 'pause' : 'play';
       if (wantIcon !== playIcon) {
         playIcon = wantIcon;
@@ -290,12 +344,12 @@
       repeatBtn.classList.toggle('on', Boolean(p && p.repeat !== 'off'));
       repeatBtn.dataset.mode = p ? p.repeat : 'off';
       likeBtn.classList.toggle('on', Boolean(p && p.liked));
-      deviceName.textContent = hasDevice ? p.device.name : 'No device';
+      setText(deviceName, hasDevice ? p.device.name : 'No device');
       const canVolume = hasDevice && p.device.canVolume;
       volumeInput.disabled = !canVolume;
       if (!volumeDragging) volumeInput.value = String(canVolume ? p.device.volumePercent : 0);
       updateRing();
-      syncTick();
+      syncProgress();
     }
 
     function liveProgress() {
@@ -305,18 +359,27 @@
       return pb.durationMs ? Math.min(pb.durationMs, value) : value;
     }
 
+    let lastOffset = '';
     function updateRing() {
       const fraction = pb && pb.durationMs ? Math.min(1, Math.max(0, liveProgress() / pb.durationMs)) : 0;
-      ringArc.setAttribute('stroke-dashoffset', (RING_LEN * (1 - fraction)).toFixed(2));
+      const offset = (RING_LEN * (1 - fraction)).toFixed(2);
+      if (offset === lastOffset) return; // the arc only moves when it really moved
+      lastOffset = offset;
+      ringArc.setAttribute('stroke-dashoffset', offset);
     }
 
-    // The one timer: only while page 1 shows a playing track.
-    function syncTick() {
+    // The one loop: only while the island is open on page 1 with a playing track.
+    function frame() {
+      updateRing();
+      rafId = requestAnimationFrame(frame);
+    }
+
+    function syncProgress() {
       const want = isOpen && page === 0 && pb && pb.isPlaying && pb.durationMs > 0;
-      if (want && tickTimer === null) tickTimer = setInterval(updateRing, TICK_MS);
-      else if (!want && tickTimer !== null) {
-        clearInterval(tickTimer);
-        tickTimer = null;
+      if (want && !rafId) rafId = requestAnimationFrame(frame);
+      else if (!want && rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
       }
     }
 
@@ -331,25 +394,70 @@
       if (isOpen) renderNow();
     }
 
-    // A command: `optimistic` is shown at once and put back if Spotify refuses it.
+    // --- Instant controls ---------------------------------------------------------------------
+    // A click changes the screen at once (`optimistic`: isPlaying, shuffle, repeat, liked), the
+    // command follows in click order, a refusal puts the field back (unless the user changed it
+    // again) and shows the note. For COMMAND_GRACE_MS the fields the user set also win over incoming
+    // playback events, so a push that was already on its way cannot flip the control back.
+    const readField = (key) => (key === 'volumePercent' ? pb && pb.device && pb.device.volumePercent : pb && pb[key]);
+
+    function writeField(key, value) {
+      if (!pb) return;
+      pb = key === 'volumePercent' ? (pb.device ? { ...pb, device: { ...pb.device, volumePercent: value } } : pb) : { ...pb, [key]: value };
+    }
+
+    function holdFields(fields) {
+      const until = performance.now() + COMMAND_GRACE_MS;
+      for (const key of Object.keys(fields)) pending[key] = { value: fields[key], until };
+    }
+
+    // An incoming playback with the user's recent changes laid over it.
+    function reconcile(next) {
+      if (!next) return next;
+      const t = performance.now();
+      let out = next;
+      for (const key of Object.keys(pending)) {
+        const held = pending[key];
+        if (held.until < t) {
+          delete pending[key];
+          continue;
+        }
+        if (key === 'volumePercent') {
+          if (out.device) out = { ...out, device: { ...out.device, volumePercent: held.value } };
+        } else if (out[key] !== held.value) {
+          out = { ...out, [key]: held.value };
+        }
+      }
+      return out;
+    }
+
     async function send(cmd, arg, optimistic) {
-      const before = pb;
-      const beforeAt = pbAt;
-      let after = null;
+      const before = {};
       if (optimistic && pb) {
-        pb = { ...pb, ...optimistic, progressMs: liveProgress() };
-        pbAt = performance.now();
-        after = pb;
+        if ('isPlaying' in optimistic) {
+          pb = { ...pb, progressMs: liveProgress() }; // the ring keeps its place across the switch
+          pbAt = performance.now();
+        }
+        for (const key of Object.keys(optimistic)) {
+          before[key] = readField(key);
+          writeField(key, optimistic[key]);
+        }
+        holdFields(optimistic);
         renderNow();
       }
-      const result = cmd === 'smartPlay' ? await sp.smartPlay() : await sp.control(cmd, arg);
+      const run = () => (cmd === 'smartPlay' ? sp.smartPlay() : sp.control(cmd, arg));
+      const task = chain.then(run, run);
+      chain = task.then(() => {}, () => {});
+      const result = await task;
       if (!result.ok) {
-        if (after && pb === after) {
-          pb = before;
-          pbAt = beforeAt;
-          if (isOpen) renderNow();
+        for (const key of Object.keys(before)) {
+          delete pending[key];
+          if (readField(key) === optimistic[key]) writeField(key, before[key]);
         }
-        if (isOpen) noteCode(result.code);
+        if (isOpen) {
+          renderNow();
+          noteFailure(result);
+        }
       }
       return result;
     }
@@ -364,44 +472,104 @@
     volumeInput.addEventListener('pointercancel', endVolumeDrag);
     volumeInput.addEventListener('input', () => {
       const value = Number(volumeInput.value);
-      if (pb && pb.device) pb = { ...pb, device: { ...pb.device, volumePercent: value } };
+      writeField('volumePercent', value);
+      holdFields({ volumePercent: value });
       clearTimeout(volumeTimer);
-      volumeTimer = setTimeout(() => send('volume', value), VOLUME_SEND_MS);
+      volumeTimer = setTimeout(async () => {
+        const result = await send('volume', value);
+        if (!result.ok) delete pending.volumePercent; // the next push shows the real volume
+      }, VOLUME_SEND_MS);
     });
+
+    // Always "This PC (Xeni)" first (the built-in player, even before it has started), then the
+    // other devices. Only a click on that row (or "Play on this PC") may start the built-in player.
+    // The row for this PC: by the backend's local device id (or the device's own local flag);
+    // only without either, by the name 'Xeni'.
+    const isBuiltIn = (device) => (localId() ? device.id === localId() : device.name === 'Xeni');
+    // Exactly one dot: the device playback is on (playback.device.id), never the list's active flags.
+    const playingOn = (id) => Boolean(id && pb && pb.device && pb.device.id === id);
+    const playingHere = () =>
+      Boolean(pb && pb.device && (localId() ? pb.device.id === localId() : pb.device.id === (deviceList.find(isBuiltIn) || {}).id || pb.device.name === 'Xeni'));
+
+    function renderDevices() {
+      if (devices.hidden) return;
+      const others = deviceList.filter((device) => !isBuiltIn(device)).slice(0, 4);
+      const rows = [];
+
+      const localRow = el('button', 'mp-device-row mp-device-local');
+      localRow.type = 'button';
+      localRow.classList.toggle('on', playingHere());
+      localRow.classList.toggle('busy', localStarting);
+      localRow.disabled = localStarting;
+      localRow.append(icon('laptop'), el('span', 'mp-device-row-name', localStarting ? 'Starting...' : 'This PC (Xeni)'));
+      if (localRow.classList.contains('on') && !localStarting) localRow.append(el('span', 'mp-device-dot'));
+      localRow.addEventListener('click', () => {
+        if (!localRow.classList.contains('on')) transferToThisPc();
+        else closeDevices();
+      });
+      rows.push(localRow);
+
+      for (const device of others) {
+        const row = el('button', 'mp-device-row');
+        row.type = 'button';
+        const on = !playingHere() && playingOn(device.id);
+        row.classList.toggle('on', on);
+        row.disabled = localStarting;
+        if (/computer/i.test(device.type)) row.append(icon('laptop'));
+        row.append(el('span', 'mp-device-row-name', device.name));
+        if (on) row.append(el('span', 'mp-device-dot'));
+        row.addEventListener('click', () => {
+          closeDevices();
+          if (!on) send('transfer', device.id); // controls that device; nothing is started here
+        });
+        rows.push(row);
+      }
+      devicesList.replaceChildren(...rows);
+    }
 
     async function openDevices() {
       devices.hidden = false;
-      devicesList.replaceChildren(el('div', 'mp-empty', 'Looking for devices…'));
-      const list = await sp.getDevices();
+      renderDevices(); // This PC shows at once; the others follow
+      const [list] = await Promise.all([sp.getDevices(), sp.getLocalDeviceId()]); // the id is read fresh
       if (devices.hidden) return;
-      if (!list.length) {
-        devicesList.replaceChildren(el('div', 'mp-empty', playerEnabled === false ? NOTES.NO_DEVICE_PLAYER_OFF : NOTES.NO_DEVICE));
-        return;
+      deviceList = list;
+      renderDevices();
+    }
+
+    // The explicit "use this PC": transfer to the built-in player, a "Starting..." state until it
+    // resolves, then devices and playback are read again. One at a time; never leaves it stuck.
+    async function transferToThisPc() {
+      if (localStarting) return;
+      localStarting = true;
+      renderDevices();
+      renderNow();
+      let result;
+      try {
+        result = await sp.control('transfer', 'xeni-local');
+      } finally {
+        localStarting = false;
       }
-      const activeId = pb && pb.device ? pb.device.id : '';
-      devicesList.replaceChildren(
-        ...list.slice(0, 5).map((device) => {
-          const row = el('button', 'mp-device-row');
-          row.type = 'button';
-          row.classList.toggle('on', device.active || device.id === activeId);
-          const isThis = device.active || device.id === activeId;
-          const builtIn = device.name === 'Xeni';
-          const computer = builtIn || /computer/i.test(device.type);
-          if (computer) row.append(icon('laptop'));
-          row.append(el('span', 'mp-device-row-name', builtIn ? 'This PC (Xeni)' : device.name));
-          if (isThis) row.append(el('span', 'mp-device-dot'));
-          row.addEventListener('click', () => {
-            closeDevices();
-            if (!row.classList.contains('on')) send('transfer', device.id);
-          });
-          return row;
-        }),
-      );
+      if (!isOpen) return;
+      if (!result.ok) noteFailure(result);
+      renderNow();
+      renderDevices();
+      const [list, next] = await Promise.all([sp.getDevices(), sp.getPlayback(), sp.getLocalDeviceId()]);
+      if (!isOpen) return;
+      deviceList = list;
+      if (next) {
+        pb = reconcile(next);
+        pbAt = performance.now();
+        lastUri = next.uri;
+      }
+      renderNow();
+      if (result.ok) closeDevices();
+      else renderDevices();
     }
 
     function closeDevices() {
       devices.hidden = true;
       devicesList.replaceChildren();
+      deviceList = [];
     }
 
     // ===== Page 2: Queue ======================================================================
@@ -462,7 +630,7 @@
             row.classList.add('clickable');
             row.addEventListener('click', async () => {
               const result = await sp.playContext(pb.context, { offsetUri: track.uri });
-              if (!result.ok) noteCode(result.code);
+              if (!result.ok) noteFailure(result);
             });
           }
           return row;
@@ -539,7 +707,7 @@
 
     function playPlaylist(item, shuffle) {
       sp.playContext(item.uri, shuffle ? { shuffle: true } : {}).then((result) => {
-        if (!result.ok && isOpen) noteCode(result.code);
+        if (!result.ok && isOpen) noteFailure(result);
       });
     }
 
@@ -650,7 +818,7 @@
           label.append(el('div', 'mp-row-title', track.title || 'Unknown track'), el('div', 'mp-row-sub', artistsText(track.artists)));
           const play = iconButton('play', 'Play', 'mp-row-btn', async () => {
             const result = await sp.playContext(current.playlist.uri, { offsetUri: track.uri });
-            if (!result.ok) noteCode(result.code);
+            if (!result.ok) noteFailure(result);
           });
           const add = iconButton('plus', 'Add to queue', 'mp-row-btn', async () => {
             const result = await send('addToQueue', track.uri);
@@ -680,7 +848,7 @@
       showPage(page);
       if (page === 1) loadQueue();
       if (page === 2 && !lists.loaded) loadPlaylists();
-      syncTick();
+      syncProgress();
       if (page === 0) renderNow();
     }
 
@@ -708,6 +876,7 @@
     // The built-in player's state: 'starting' disables Play, 'error' shows a friendly line.
     sp.onPlayerState((next) => {
       player = next;
+      if (next.deviceId) playerDeviceId = next.deviceId;
       if (next.state === 'error' && next.code === 'PLAYER_DISABLED') playerEnabled = false;
       if (isOpen) renderNow();
     });
@@ -717,7 +886,7 @@
     sp.onPlayback((next) => {
       const trackChanged = (next && next.uri) !== lastUri;
       lastUri = next ? next.uri : '';
-      pb = next;
+      pb = reconcile(next);
       pbAt = performance.now();
       if (!isOpen) return;
       renderNow();
@@ -740,7 +909,7 @@
       });
       sp.getPlayback().then((next) => {
         if (!isOpen || !next) return;
-        pb = next;
+        pb = reconcile(next);
         pbAt = performance.now();
         lastUri = next.uri;
         renderNow();
@@ -751,14 +920,16 @@
       if (!isOpen) return;
       isOpen = false;
       starting = false;
+      localStarting = false;
       sp.setActive(false);
       root.hidden = true;
-      clearInterval(tickTimer);
-      tickTimer = null;
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+      pending = {};
       clearTimeout(noteTimer);
       clearTimeout(volumeTimer);
       clearTimeout(queueTimer);
-      noteEl.classList.remove('show');
+      clearNote();
       closeDevices();
       closeTracks();
       // Drop what was loaded (art included): the next opening starts fresh and light.

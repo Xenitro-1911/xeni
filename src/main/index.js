@@ -14,6 +14,7 @@ const privacy = require('./privacy');
 const startup = require('./startup');
 const settings = require('./settings');
 const skins = require('./skins');
+const skinModes = require('./skin-modes');
 const snippets = require('./snippets');
 const snippetRules = require('../shared/snippet-text');
 const { createSnippetFlow } = require('./snippet-flow');
@@ -138,6 +139,7 @@ if (!app.requestSingleInstanceLock()) {
     settings.init();
     // Mascot skins (skins.js): loaded from assets/skins once, before the page asks for one.
     skins.init((skin) => sendToXeni('xeni:skin-changed', skin));
+    skinModes.init((value) => sendToXeni('xeni:skin-modes-changed', value));
     defineSettings();
     // Start with Windows (startup.js): on by default the first time, then the saved choice.
     startup.init();
@@ -1766,7 +1768,24 @@ ipcMain.on('xeni:snippet-answer', (event, token, typed) => {
 // cleaned SVG and colours), and changes it by id (the same as setting mascot.skin).
 ipcMain.handle('xeni:skins-list', (event) => (fromXeni(event) ? skins.list() : null));
 
-ipcMain.handle('xeni:skins-get', (event) => (fromXeni(event) ? skins.current() : null));
+// With an id: that skin (the page shows the skin of the current mode); without: the chosen one.
+ipcMain.handle('xeni:skins-get', (event, id) => {
+  if (!fromXeni(event)) return null;
+  return id === undefined || id === null ? skins.current() : skins.byId(id);
+});
+
+// Skins per mode (skin-modes.js; the rules are src/shared/skin-modes.js): the config
+// { mode, single, default, zip, holding }, setting it (validated here: { ok, value, errors }), and
+// xeni:skin-modes-changed whenever it changes.
+ipcMain.handle('xeni:skin-modes-get', (event) => (fromXeni(event) ? skinModes.get() : null));
+
+ipcMain.handle('xeni:skin-modes-set', (event, candidate) => {
+  if (!fromXeni(event) || candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    return { ok: false, value: skinModes.get(), errors: ['invalid request'] };
+  }
+  const { mode, single, default: base, zip, holding } = candidate; // only these are read
+  return skinModes.set({ mode, single, default: base, zip, holding });
+});
 
 ipcMain.handle('xeni:skins-set', (event, id) => {
   if (!fromXeni(event) || !skins.isId(id) || !skins.has(id)) return { ok: false };

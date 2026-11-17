@@ -138,6 +138,7 @@
 
   const RETRY = { label: 'Retry', run: () => onRetry() };
   const LOG_IN = { label: 'Log in', run: () => startLogin() };
+  const RECONNECT = { label: 'Reconnect Spotify', run: () => startLogin() };
 
   // --- Spotify ------------------------------------------------------------------------------------
 
@@ -181,8 +182,11 @@
       case 'notPremium':
         showMessage('Spotify Premium is required');
         break;
+      case 'needsReauth':
+        showMessage(status.message || 'Spotify needs a new permission', RECONNECT);
+        break;
       case 'error':
-        showMessage(status.message || 'Something went wrong with Spotify', RETRY);
+        showMessage(status.message || "Spotify isn't responding", RETRY);
         break;
       case 'loggingIn':
         showMessage('Check your browser');
@@ -199,7 +203,7 @@
   async function onRetry() {
     const next = await sp.getStatus();
     setStatus(next);
-    if (next.state === 'error' || next.state === 'loggedOut') {
+    if (next.state === 'error' || next.state === 'loggedOut' || next.state === 'needsReauth') {
       startLogin();
     }
   }
@@ -218,7 +222,7 @@
 
   // --- Logging out (the mascot's menu, with only this item) -----------------------------------------
 
-  const loggedIn = () => status.state === 'ready' || status.state === 'notPremium' || status.state === 'error';
+  const loggedIn = () => status.state === 'ready' || status.state === 'notPremium' || status.state === 'needsReauth' || status.state === 'error';
 
   function maybeLogoutMenu(event) {
     event.preventDefault();

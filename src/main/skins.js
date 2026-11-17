@@ -43,6 +43,7 @@ const REQUIRED_CLASSES = ['eyes', 'eye', 'yawn-mouth', 'drop-mouth', 'status-lig
 let skins = new Map(); // id -> skin
 let currentId = null;
 let onChange = () => {};
+const selectListeners = new Set(); // fn(id): after select() took a skin (skin-modes.js keeps `single` equal)
 
 // --- Checks -----------------------------------------------------------------------------------
 
@@ -227,10 +228,26 @@ function list() {
   }));
 }
 
+const shape = (s) => ({ id: s.id, name: s.name, svg: s.svg, glow: s.glow, accent: s.accent, tintHolding: s.tintHolding, tintZip: s.tintZip, tintTarget: s.tintTarget });
+
+// The chosen skin, as the page needs it to show it.
 function current() {
   const s = currentId ? skins.get(currentId) : null;
-  if (!s) return null;
-  return { id: s.id, name: s.name, svg: s.svg, glow: s.glow, accent: s.accent, tintHolding: s.tintHolding, tintZip: s.tintZip, tintTarget: s.tintTarget };
+  return s ? shape(s) : null;
+}
+
+// Any loaded skin, same shape (the page shows the skin of the current mode: skin-modes.js), or null.
+function byId(id) {
+  return has(id) ? shape(skins.get(id)) : null;
+}
+
+// The ids of the loaded skins, in list order.
+function ids() {
+  return [...skins.keys()];
+}
+
+function onSelect(fn) {
+  if (typeof fn === 'function') selectListeners.add(fn);
 }
 
 function currentIdOf() {
@@ -241,14 +258,23 @@ function currentIdOf() {
 function select(id) {
   if (!has(id)) return false;
   store.write(SETTING_KEY, id);
-  if (id === currentId) return true;
+  const changed = id !== currentId;
   currentId = id;
-  try {
-    onChange(current());
-  } catch (err) {
-    console.error('[xeni] skins: a change listener failed:', describeError(err));
+  if (changed) {
+    try {
+      onChange(current());
+    } catch (err) {
+      console.error('[xeni] skins: a change listener failed:', describeError(err));
+    }
+  }
+  for (const fn of selectListeners) {
+    try {
+      fn(id);
+    } catch (err) {
+      console.error('[xeni] skins: a select listener failed:', describeError(err));
+    }
   }
   return true;
 }
 
-module.exports = { init, isId, has, list, current, currentId: currentIdOf, select, sanitizeSvg, checkManifest, checkMascot, checkTintTarget, tintTargetIdsInSvg };
+module.exports = { init, isId, has, list, current, byId, ids, onSelect, currentId: currentIdOf, select, sanitizeSvg, checkManifest, checkMascot, checkTintTarget, tintTargetIdsInSvg };

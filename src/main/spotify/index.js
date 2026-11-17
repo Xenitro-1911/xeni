@@ -8,7 +8,9 @@ const { createLocalPlayer } = require('./localPlayer');
 
 // A single registration owns IPC, window visibility, power events and shutdown.
 function register({ getWindow, send }) {
-  const request = createTransport();
+  const chromiumFetch = typeof electron.net?.fetch === 'function' ? electron.net.fetch.bind(electron.net) : undefined;
+  const request = createTransport(undefined, { apiFetch: chromiumFetch,
+    apiTransport: chromiumFetch ? 'electron.net.fetch' : 'globalThis.fetch' });
   const auth = createAuth({ app, safeStorage, shell, request });
   const api = createClient(auth, request);
   const paused = new Set();
@@ -18,8 +20,7 @@ function register({ getWindow, send }) {
   };
   const service = createService({ auth, api, visible, getLocalPlayer,
     emit: (name, value) => send(`xeni:spotify:${name}`, value) });
-  const player = createLocalPlayer({ electron, auth, api, emit: (value) => send('xeni:spotify:playerState', value),
-    onRecovered: () => service.control('smartPlay') });
+  const player = createLocalPlayer({ electron, auth, api, emit: (value) => send('xeni:spotify:playerState', value) });
   const registerPlayer = () => { if (!getLocalPlayer()) registerLocalPlayer(player); };
   registerPlayer(); // Registers only an adapter; no window, server or SDK is created here.
   const trusted = (event) => {
@@ -27,8 +28,9 @@ function register({ getWindow, send }) {
     return win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame;
   };
   const handlers = {
-    getStatus: () => service.getStatus(), login: () => { registerPlayer(); return service.login(); },
-    logout: async () => { const status = service.logout(); await disposeLocalPlayer(); return status; },
+    getStatus: () => ({ ...service.getStatus(), localDeviceId: player.getDeviceId?.() || null }),
+    login: async () => { await player.dispose(false, 'new-login'); player.beginSession?.(); registerPlayer(); return service.login(); },
+    logout: async () => { const status = service.logout(); await disposeLocalPlayer('logout'); return status; },
     getPlayback: () => service.getPlayback(), control: (...args) => service.control(...args),
     getDevices: () => service.getDevices(), getQueue: () => service.getQueue(),
     getPlaylists: (...args) => service.getPlaylists(...args), getPlaylistTracks: (...args) => service.getPlaylistTracks(...args),
@@ -63,7 +65,7 @@ function register({ getWindow, send }) {
     if (disposed) return;
     disposed = true;
     service.stop();
-    void disposeLocalPlayer();
+    void disposeLocalPlayer('app-quit');
     for (const name of Object.keys(handlers)) ipcMain.removeHandler(`xeni:spotify:${name}`);
     for (const [name, listener] of powerListeners) powerMonitor.removeListener(name, listener);
     win.removeListener('show', changed); win.removeListener('hide', changed);

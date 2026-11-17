@@ -184,3 +184,39 @@ blue accent and has a check badge. Its controls are in `docs/settings-contract.m
 
 `package.json` `build.files` includes `assets/skins/**/*`. `scripts/check-package.js` allows
 `assets/skins/<id>/` with `.json` and `.svg` files only, and nothing else under `assets/`.
+
+---
+
+## Skins per mode
+
+Setting `skinModes` (main-only, `src/main/skin-modes.js`; not in the generic settings IPC):
+
+```json
+{ "mode": "single", "single": "classic", "default": "classic", "zip": "lime", "holding": "frost" }
+```
+
+- `single` (default): one skin everywhere, exactly as before: blue tint while the shelf holds items,
+  pink tint in zip mode, `tintTarget` respected. `single` is the same skin as `mascot.skin`; the two
+  are kept equal.
+- `perMode`: `default`, `zip` (scroll down over the mascot) and `holding` (shelf not empty) each have
+  their own skin, no two the same, and the tints are off (class `skin-per-mode`). Priority when states
+  overlap: zip > holding > default.
+
+Rules live in `src/shared/skin-modes.js` (`window.XENI_SKIN_MODES` in the page):
+
+- `resolveSkin(skinModes, { zipMode, holdingItems }) -> { skinId, tint: 'none' | 'blue' | 'pink' }`
+- `validateSkinModes(skinModes, availableSkinIds) -> { ok, value, errors }`; `value` is the repaired
+  config. An absent field is filled in (first switch to per mode: Default = `single`, Zip and Holding =
+  the first two other available skins), unknown skins, unknown modes and duplicates are errors, and
+  fewer than 3 skins cannot do `perMode`.
+
+Main validates every change (`xeni:skin-modes-set`), not only the UI: a rejected one changes nothing and
+answers the config in force. On load a skin that is gone or a duplicate is replaced and the fix saved.
+
+IPC (`window.xeni.skinModes`): `get()`, `set(config) -> { ok, value, errors }`, `onChanged(cb)`
+(`xeni:skin-modes-get`, `xeni:skin-modes-set`, `xeni:skin-modes-changed`); `window.xeni.skins.get(id?)`
+returns any loaded skin (the chosen one without an id).
+
+A change of mode cross-fades the skin in 300 ms inside the mascot's SVG (so it stays vector at every
+size); reduced motion swaps instantly. A skin needs nothing new: the blink, glance, yawn and status
+light work on any skin that follows section 2.

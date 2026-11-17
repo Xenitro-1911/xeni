@@ -9,18 +9,45 @@
 //     per COOLDOWN_MS: carousel-math.js createGate); a click on a side card; a drag of DRAG_PX or
 //     more. The wheel never leaves the carousel. Up / Down and Esc are the panel's, untouched
 //   - applying: a click on the centre card, or Enter / Space with the carousel focused, sets the
-//     skin (window.xeni.skins.set); the mascot changes at once (skins.js), whatever it is doing.
+//     skin through skins.setModes (xeni:skin-modes-set). Main owns mode selection and rendering.
 //     The applied card has the blue outline and a check badge
-//   - it opens centred on the rendered skin, and follows successful renderer skin changes
+//   - it opens centred on the saved skin for the selected mode and follows IPC changes
 //   - a preview that doesn't load: a neutral placeholder with the skin's initial
 // Motion (settings.css, the Web Animations API): moving ~350 ms (transform and opacity only), the
 // centre card's small pop as it settles, the apply glow pulse and the badge's spring, the cards'
 // staggered entrance. Reduced motion: short opacity fades only. will-change only while a move
 // runs. Nothing runs at rest: no loops, no timers but the one that ends a move's will-change.
-// Everything is cancelled when the category is hidden (api.onHide); its listeners are all on its
-// own elements, which go with it.
+// Motion and the mode subscription stop when the category is hidden (api.onHide).
 // Loaded after carousel-math.js (window.XENI_CAROUSEL_MATH) and app.js (createSwipe,
 // reducedMotion).
+
+(function () {
+  function modeBridge() {
+    const skins = window.xeni.skins;
+    if (typeof skins.getModes === 'function' && typeof skins.setModes === 'function'
+        && typeof skins.onModesChanged === 'function') {
+      return { get: () => skins.getModes(), set: value => skins.setModes(value),
+        onChanged: callback => skins.onModesChanged(callback) };
+    }
+    // Compatibility while the parallel backend still exposes its original namespace.
+    return window.xeni.skinModes;
+  }
+  // Older preload listeners do not return an unsubscribe function. Keep one bridge
+  // listener for the page and remove category subscribers on hide instead.
+  const modeSubscribers = new Set();
+  let listening = false;
+  function subscribeModes(callback) {
+    const bridge = modeBridge();
+    if (!bridge || typeof bridge.onChanged !== 'function') return () => {};
+    if (!listening) {
+      bridge.onChanged(value => {
+        for (const subscriber of modeSubscribers) subscriber(value);
+      });
+      listening = true;
+    }
+    modeSubscribers.add(callback);
+    return () => modeSubscribers.delete(callback);
+  }
 
 window.XeniSettings.registerCategory({
   id: 'appearance',
@@ -60,6 +87,15 @@ window.XeniSettings.registerCategory({
     let alive = true; // false once the category is hidden
     let movingTimer = null;
     let applying = false;
+    let loading = true;
+    let revision = 0;
+    let editing = 'default';
+    let modes = { mode: 'single', single: window.XeniSkins.currentId(), default: null, zip: null, holding: null };
+    const modeNames = { default: 'Default', zip: 'Zip mode', holding: 'Holding items' };
+    const modeRows = new Map();
+    const selectedSlot = () => modes.mode === 'perMode' ? editing : 'single';
+    const usedBy = (id) => modes.mode === 'perMode'
+      ? Object.keys(modeNames).find(key => key !== editing && modes[key] === id) : null;
     let drag = null; // { pointerId, x, card, moved }
     const cards = []; // { root, inner, glow, badge, label, offset }
     const gate = math.createGate(COOLDOWN_MS);
@@ -68,6 +104,42 @@ window.XeniSettings.registerCategory({
     // --- The DOM -------------------------------------------------------------------------------
 
     const picker = el('div', 'skin-picker');
+    const modeSwitch = ui.selectRow({ label: 'Skin selection', value: 'single',
+      options: [{ value: 'single', label: 'Same skin everywhere' }, { value: 'perMode', label: 'Different skin per mode' }],
+      onChange: changeMode });
+    modeSwitch.el.classList.add('skin-mode-switch');
+    const modeGroup = el('div', 'skin-mode-rows');
+    modeGroup.setAttribute('role', 'radiogroup');
+    modeGroup.setAttribute('aria-label', 'Choose a mode to style');
+    for (const [key, title] of Object.entries(modeNames)) {
+      const row = el('button', 'skin-mode-row');
+      row.type = 'button';
+      row.setAttribute('role', 'radio');
+      const preview = el('span', 'skin-mode-preview');
+      preview.setAttribute('aria-hidden', 'true');
+      const text = el('span', 'skin-mode-text');
+      const name = el('span', 'skin-mode-name');
+      text.append(el('span', 'skin-mode-title', title), name);
+      row.append(preview, text);
+      row.addEventListener('mousedown', event => event.preventDefault());
+      row.addEventListener('click', () => selectMode(key));
+      row.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const keys = Object.keys(modeNames), at = keys.indexOf(editing);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? keys.length - 1
+          : (at + (event.key === 'ArrowRight' ? 1 : -1) + keys.length) % keys.length;
+        selectMode(keys[next]);
+        modeRows.get(keys[next]).row.focus({ preventScroll: true });
+      });
+      modeRows.set(key, { row, preview, name, previewId: null });
+      modeGroup.append(row);
+    }
+    const errors = el('div', 'skin-mode-errors');
+    errors.setAttribute('role', 'status');
+    errors.setAttribute('aria-live', 'polite');
+    errors.hidden = true;
+    const pickerHeading = ui.heading('Mascot style');
     const carousel = el('div', 'skin-carousel');
     carousel.tabIndex = 0;
     carousel.setAttribute('role', 'region');
@@ -90,8 +162,105 @@ window.XeniSettings.registerCategory({
     const live = el('div', 'skin-live');
     live.setAttribute('aria-live', 'polite');
     carousel.append(stage, prevButton, nextButton, foot, live);
-    picker.append(ui.heading('Mascot style'), carousel);
+    picker.append(modeSwitch.el, modeGroup, errors, pickerHeading, carousel);
     container.append(picker);
+
+    function showErrors(value) {
+      const messages = [];
+      function collect(item, key = '') {
+        if (typeof item === 'string' && item) messages.push(`${modeNames[key] ? modeNames[key] + ': ' : ''}${item}`);
+        else if (Array.isArray(item)) item.forEach(entry => collect(entry, key));
+        else if (item && typeof item === 'object') Object.entries(item).forEach(([field, entry]) => collect(entry, field));
+      }
+      collect(value);
+      errors.textContent = messages.join(' ');
+      errors.hidden = messages.length === 0;
+    }
+
+    function syncModes(center = false) {
+      applied = modes[selectedSlot()];
+      modeSwitch.set(modes.mode);
+      modeSwitch.el.querySelectorAll('button').forEach(button => { button.disabled = loading || applying; });
+      modeGroup.hidden = modes.mode !== 'perMode';
+      picker.classList.toggle('per-mode', modes.mode === 'perMode');
+      pickerHeading.textContent = modes.mode === 'perMode' ? `Mascot style · ${modeNames[editing]}` : 'Mascot style';
+      carousel.setAttribute('aria-label', pickerHeading.textContent);
+      carousel.setAttribute('aria-busy', String(loading || applying));
+      for (const [key, item] of modeRows) {
+        const skin = skins.find(entry => entry.id === modes[key]);
+        item.row.classList.toggle('selected', key === editing);
+        item.row.setAttribute('aria-checked', String(key === editing));
+        item.row.setAttribute('aria-label', `${modeNames[key]}: ${skin?.name || 'No skin selected'}`);
+        item.row.tabIndex = key === editing ? 0 : -1;
+        item.row.disabled = loading || applying;
+        item.name.textContent = skin?.name || 'No skin selected';
+        if (item.previewId !== (skin?.id || null)) {
+          item.previewId = skin?.id || null;
+          item.preview.replaceChildren();
+          const fallback = el('span', 'skin-mode-initial', Array.from(skin?.name || '?')[0]);
+          item.preview.append(fallback);
+          if (skin && typeof skin.preview === 'string' && PREVIEW.test(skin.preview)) {
+            const img = el('img', 'skin-mode-img');
+            img.alt = ''; img.draggable = false;
+            img.addEventListener('load', () => { fallback.hidden = true; });
+            img.addEventListener('error', () => { img.remove(); fallback.hidden = false; });
+            img.src = skin.preview;
+            item.preview.append(img);
+          }
+        }
+      }
+      if (center && skins.length) {
+        const index = skins.findIndex(skin => skin.id === applied);
+        if (index >= 0 && index !== current) { goTo(index); return; }
+      }
+      renderApplied();
+    }
+
+    function receiveModes(value, center = true) {
+      const next = value?.value || value;
+      if (!next || !['single', 'perMode'].includes(next.mode)) return false;
+      const clean = { mode: next.mode };
+      for (const key of ['single', ...Object.keys(modeNames)]) {
+        if (next[key] !== null && !(typeof next[key] === 'string' && SKIN_ID.test(next[key]))) return false;
+        clean[key] = next[key];
+      }
+      modes = clean;
+      syncModes(center);
+      return true;
+    }
+
+    async function saveModes(patch) {
+      if (!alive || loading || applying) { syncModes(); return false; }
+      applying = true;
+      const before = revision;
+      syncModes();
+      showErrors(null);
+      let answer;
+      try { answer = await modeBridge().set({ ...modes, ...patch }); } catch { /* inline error below */ }
+      if (!alive) return false;
+      applying = false;
+      const valid = answer?.value && (revision === before ? receiveModes(answer.value) : true);
+      syncModes();
+      if (!answer || answer.ok !== true || !valid) {
+        showErrors(answer?.errors && Object.keys(answer.errors).length ? answer.errors : "Couldn't save skin selection. Try again.");
+        return false;
+      }
+      showErrors(answer.errors);
+      return true;
+    }
+
+    function selectMode(key) {
+      if (loading || applying || !modeNames[key]) return;
+      editing = key;
+      showErrors(null);
+      syncModes(true);
+    }
+
+    function changeMode(mode) {
+      if (mode === modes.mode || loading || applying) { syncModes(); return; }
+      void saveModes({ mode });
+    }
+    syncModes();
 
     // --- Cards ---------------------------------------------------------------------------------
 
@@ -150,7 +319,6 @@ window.XeniSettings.registerCategory({
         const shift = Math.max(-2, Math.min(2, offset));
         if (jump) card.root.classList.add('instant');
         card.root.style.transform = `translate(-50%, -50%) translateX(calc(var(--skin-step) * ${shift})) scale(${scale}) rotateY(${reduced() ? 0 : tilt}deg)`;
-        card.root.style.opacity = distance === 0 ? '1' : distance === 1 ? '0.5' : '0';
         card.root.style.zIndex = String(3 - Math.min(distance, 2));
         card.root.classList.toggle('center', distance === 0);
         card.root.classList.toggle('side', distance === 1);
@@ -172,9 +340,15 @@ window.XeniSettings.registerCategory({
     function renderApplied() {
       cards.forEach((card, index) => {
         const on = skins[index].id === applied;
+        const owner = usedBy(skins[index].id);
+        const distance = Math.abs(card.offset ?? 0);
+        card.root.style.opacity = distance === 0 ? (owner ? '0.42' : '1') : distance === 1 ? (owner ? '0.25' : '0.5') : '0';
         card.root.classList.toggle('applied', on);
+        card.root.classList.toggle('unavailable', Boolean(owner));
+        card.root.setAttribute('aria-disabled', String(Boolean(owner) || loading || applying));
+        card.root.setAttribute('aria-label', owner ? `${skins[index].name}, used by ${modeNames[owner]}` : skins[index].name);
         card.root.setAttribute('aria-pressed', String(on));
-        card.label.textContent = on ? 'Applied' : 'Use this skin';
+        card.label.textContent = owner ? modeNames[owner] : on ? 'Applied' : 'Use this skin';
       });
     }
 
@@ -247,33 +421,17 @@ window.XeniSettings.registerCategory({
     }
 
     async function applyCurrent() {
-      if (!alive || applying || !skins.length) return;
+      if (!alive || loading || applying || !skins.length) return;
       const skin = skins[current];
       const card = cards[current];
+      const owner = usedBy(skin.id);
+      if (owner) { showErrors(`${skin.name} is already used by ${modeNames[owner]}. Choose another skin.`); return; }
       if (skin.id === applied) {
         applyFeedback(card);
         return;
       }
-      applying = true;
-      const answer = await window.xeni.skins.set(skin.id).catch(() => null);
-      if (!alive) { applying = false; return; }
-      if (!answer || answer.ok !== true) {
-        applying = false;
-        shakeMascot();
-        return;
-      }
-      // IPC confirms the selection, not that its SVG survived renderer validation.
-      const selected = await window.xeni.skins.get().catch(() => null);
-      if (!alive) { applying = false; return; }
-      const rendered = window.XeniSkins.apply(selected);
-      applying = false;
-      applied = window.XeniSkins.currentId();
-      renderApplied();
-      if (!rendered || applied !== skin.id) {
-        shakeMascot();
-        announce(`Couldn't apply ${skin.name}; showing ${skins.find((s) => s.id === applied)?.name || 'Classic'}`);
-        return;
-      }
+      const slot = selectedSlot();
+      if (!(await saveModes({ [slot]: skin.id })) || !alive || modes[slot] !== skin.id) return;
       applyFeedback(card);
       announce(`${skin.name} applied`);
     }
@@ -376,38 +534,36 @@ window.XeniSettings.registerCategory({
       entrance();
     }
 
-    window.xeni.skins.list()
-      .then((list) => {
+    const initialRevision = revision;
+    const unsubscribeModes = subscribeModes(value => {
+      if (!alive) return;
+      if (receiveModes(value)) { revision++; showErrors(null); }
+    });
+    Promise.all([window.xeni.skins.list(), Promise.resolve().then(() => modeBridge().get()).catch(() => null)])
+      .then(([list, value]) => {
         if (!alive) return;
         const clean = Array.isArray(list)
           ? list.filter((s) => s && typeof s.id === 'string' && SKIN_ID.test(s.id) && typeof s.name === 'string' && s.name)
           : [];
         if (!clean.length) {
-          picker.replaceChildren(ui.heading('Mascot style'), ui.note('No skins found'));
+          loading = false;
+          showErrors('No skins found');
+          syncModes();
           return;
         }
-        build(clean, window.XeniSkins.currentId());
+        if (revision === initialRevision && !receiveModes(value, false)) showErrors("Couldn't load skin selections. Close Appearance and try again.");
+        else loading = false;
+        build(clean, modes[selectedSlot()]);
+        syncModes();
       })
       .catch(() => {
-        if (alive) picker.replaceChildren(ui.heading('Mascot style'), ui.note('No skins found'));
+        if (alive) showErrors("Couldn't load skins. Close Appearance and try again.");
       });
-
-    // Only actual SVG application moves the badge; a saved setting is not confirmation.
-    const onSkinApplied = () => {
-      if (!alive) return;
-      const id = window.XeniSkins.currentId();
-      if (id === applied) return;
-      applied = id;
-      const index = skins.findIndex((skin) => skin.id === applied);
-      if (!applying && index >= 0 && index !== current) goTo(index);
-      else renderApplied();
-    };
-    document.addEventListener('xeni:mascot-skin', onSkinApplied);
 
     // Hidden (another category, or Settings closing): everything stops; the elements go with it.
     api.onHide(() => {
       alive = false;
-      document.removeEventListener('xeni:mascot-skin', onSkinApplied);
+      if (typeof unsubscribeModes === 'function') unsubscribeModes();
       clearTimeout(movingTimer);
       movingTimer = null;
       drag = null;
@@ -417,3 +573,4 @@ window.XeniSettings.registerCategory({
     });
   },
 });
+})();

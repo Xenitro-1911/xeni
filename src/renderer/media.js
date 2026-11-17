@@ -215,16 +215,45 @@ function spotifyText(value) {
   return out.trim().slice(0, 300);
 }
 
+// TEMP-DIAG (remove with the lines marked TEMP-DIAG below): one line per hop of the Spotify path.
+const spotifyDiag = (hop, detail) => console.debug(`[xeni] TEMP-DIAG notch spotify: ${hop}`, detail === undefined ? '' : detail);
+
+// The backend's status is { state: 'ready' | ... } (older shapes: a string, or { status }).
 function onSpotifyStatus(value) {
-  const status = typeof value === 'string' ? value : value && typeof value === 'object' ? value.status : null;
+  const status = typeof value === 'string' ? value : value && typeof value === 'object' ? value.state ?? value.status : null;
   const ready = status === 'ready';
+  spotifyDiag('status', { status, ready, was: spotifyReady }); // TEMP-DIAG
   if (ready === spotifyReady) return;
   spotifyReady = ready;
-  if (!ready) spotifyTrack = null;
+  if (!ready) {
+    spotifyTrack = null; // nothing frozen once Spotify is not ready (logged out, reconnect, error)
+    renderMedia();
+    return;
+  }
+  readSpotifyPlayback(); // a playback event may have come before ready: read it once
   renderMedia();
 }
 
+// One read (no polling): covers an event that fired before this module subscribed or before the
+// status was ready. A failed read leaves what the events say.
+function readSpotifyPlayback() {
+  const api = spotifyApi();
+  if (!api || typeof api.getPlayback !== 'function') return;
+  try {
+    Promise.resolve(api.getPlayback()).then(
+      (value) => {
+        spotifyDiag('getPlayback', { title: value && value.title, isPlaying: value && value.isPlaying }); // TEMP-DIAG
+        if (spotifyReady) onSpotifyPlayback(value);
+      },
+      () => {},
+    );
+  } catch {
+    // no Spotify in the capsule
+  }
+}
+
 function onSpotifyPlayback(value) {
+  spotifyDiag('playback', { title: value && value.title, isPlaying: value && value.isPlaying, ready: spotifyReady }); // TEMP-DIAG
   let next = null;
   if (value && typeof value === 'object') {
     const title = spotifyText(value.title);
@@ -243,6 +272,7 @@ function onSpotifyPlayback(value) {
   if (same) return;
   spotifyTrack = next;
   renderMedia();
+  spotifyDiag('render', { source: mediaSource, shown: mediaShown }); // TEMP-DIAG
 }
 
 (function connectSpotify() {
@@ -251,6 +281,7 @@ function onSpotifyPlayback(value) {
   try {
     if (typeof api.onStatus === 'function') api.onStatus(onSpotifyStatus);
     if (typeof api.onPlayback === 'function') api.onPlayback(onSpotifyPlayback);
+    // At boot, independent of the Music pages: the status first (its "ready" then reads playback once).
     if (typeof api.getStatus === 'function') Promise.resolve(api.getStatus()).then(onSpotifyStatus, () => {});
   } catch {
     // A broken Spotify module only means no Spotify in the capsule.

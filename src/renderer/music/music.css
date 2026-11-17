@@ -176,6 +176,7 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
   text-align: center;
   line-height: 14px;
+  z-index: 3; /* above the device picker */
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease-out;
@@ -183,6 +184,41 @@
 
 .mp-note.show {
   opacity: 1;
+}
+
+/* A note with one button ("Play on this PC", "Reconnect Spotify"). */
+.mp-note.has-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.mp-note.has-action.show {
+  pointer-events: auto;
+}
+
+.mp-note-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mp-note-btn {
+  flex: none;
+  height: 18px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: #1ed760;
+  color: #111;
+  font: inherit;
+  cursor: default;
+}
+
+.mp-note-btn:hover {
+  background: #3be477;
 }
 
 .mp-empty {
@@ -495,6 +531,15 @@
 
 .mp-device-row.on {
   color: #1ed760;
+}
+
+.mp-device-row:disabled {
+  opacity: 0.55;
+}
+
+.mp-device-row.busy {
+  opacity: 1;
+  color: rgba(255, 255, 255, 0.75);
 }
 
 .mp-device-row-name {

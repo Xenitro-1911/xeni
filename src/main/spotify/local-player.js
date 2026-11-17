@@ -6,16 +6,16 @@ function registerLocalPlayer(adapter) {
   let disposed = false;
   const registration = {
     adapter,
-    dispose: () => {
+    dispose: (reason = 'adapter-unregistered') => {
       if (disposed) return Promise.resolve();
       disposed = true;
       if (current === registration) current = null;
-      try { return Promise.resolve(adapter.dispose()).catch(() => {}); } catch { return Promise.resolve(); }
+      try { return Promise.resolve(adapter.dispose(false, reason)).catch(() => {}); } catch { return Promise.resolve(); }
     },
   };
   current = registration;
   return registration.dispose;
 }
 const getLocalPlayer = () => current?.adapter || null;
-const disposeLocalPlayer = () => current ? current.dispose() : Promise.resolve();
+const disposeLocalPlayer = (reason) => current ? current.dispose(reason) : Promise.resolve();
 module.exports = { registerLocalPlayer, getLocalPlayer, disposeLocalPlayer };

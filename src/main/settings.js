@@ -33,6 +33,9 @@ const STORED = {
   'snippets.pasteAnywhere': { type: 'boolean', default: true },
   'snippets.blockedPasteApps': { type: 'blockedApps', default: [] }, // Main-only structured blocklist.
   'mascot.skin': { type: 'string', default: 'classic' }, // skins.js: the chosen skin's id
+  // skin-modes.js: { mode, single, default, zip, holding } (src/shared/skin-modes.js). Main-only: the
+  // renderer reaches it through xeni:skin-modes-get / -set, never the generic settings IPC.
+  skinModes: { type: 'skinModes', default: { mode: 'single', single: 'classic', default: 'classic', zip: 'classic', holding: 'classic' } },
 };
 
 let data = defaults();
@@ -46,11 +49,16 @@ const listeners = new Set();
 
 function defaults() {
   const out = {};
-  for (const [key, spec] of Object.entries(STORED)) out[key] = spec.default;
+  for (const [key, spec] of Object.entries(STORED)) out[key] = spec.default && typeof spec.default === 'object' ? JSON.parse(JSON.stringify(spec.default)) : spec.default;
   return out;
 }
 
-const isType = (value, type) => type === 'blockedApps'
+const SKIN_ID = /^[a-z0-9-]{1,24}$/;
+const isSkinModes = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  && (value.mode === 'single' || value.mode === 'perMode')
+  && ['single', 'default', 'zip', 'holding'].every((key) => typeof value[key] === 'string' && SKIN_ID.test(value[key]));
+
+const isType = (value, type) => type === 'skinModes' ? isSkinModes(value) : type === 'blockedApps'
   ? Array.isArray(value) && value.length <= 20 && value.every((entry) => entry && typeof entry === 'object'
     && typeof entry.path === 'string' && entry.path.length <= 1024 && typeof entry.name === 'string' && entry.name.length <= 260)
     && Buffer.byteLength(JSON.stringify(value), 'utf8') <= 48 * 1024

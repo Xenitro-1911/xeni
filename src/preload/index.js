@@ -68,6 +68,19 @@ ipcRenderer.on('xeni:media-state', (_event, state) => {
   }
 });
 
+// Skins per mode (src/main/skin-modes.js validates again): shared by window.xeni.skins and skinModes.
+const skinModesSet = (config) => {
+  const c = config && typeof config === 'object' ? config : {};
+  const text = (value) => (typeof value === 'string' ? value.slice(0, 24) : undefined);
+  return ipcRenderer.invoke('xeni:skin-modes-set', { mode: text(c.mode), single: text(c.single), default: text(c.default), zip: text(c.zip), holding: text(c.holding) });
+};
+const skinModesOnChanged = (callback) => {
+  if (typeof callback !== 'function') return () => {};
+  const listener = (_event, value) => callback(value);
+  ipcRenderer.on('xeni:skin-modes-changed', listener);
+  return () => ipcRenderer.removeListener('xeni:skin-modes-changed', listener);
+};
+
 contextBridge.exposeInMainWorld('xeni', {
   // BEGIN SPOTIFY BACKEND — narrow sandbox-safe IPC wrappers; main validates all inputs.
   spotify: {
@@ -290,11 +303,25 @@ contextBridge.exposeInMainWorld('xeni', {
   // one by id ({ ok, id }), and every change of skin (the new one, as get() returns it).
   skins: {
     list: () => ipcRenderer.invoke('xeni:skins-list'),
-    get: () => ipcRenderer.invoke('xeni:skins-get'),
+    get: (id) => ipcRenderer.invoke('xeni:skins-get', typeof id === 'string' ? id.slice(0, 24) : undefined),
     set: (id) => ipcRenderer.invoke('xeni:skins-set', String(id).slice(0, 24)),
     onChanged: (callback) => {
       ipcRenderer.on('xeni:skin-changed', (_event, skin) => callback(skin));
     },
+    // Skins per mode: the config { mode, single, default, zip, holding }; setModes(value) answers
+    // { ok, value, errors }; onModesChanged(cb) returns an unsubscribe function.
+    getModes: () => ipcRenderer.invoke('xeni:skin-modes-get'),
+    setModes: (value) => skinModesSet(value),
+    onModesChanged: (callback) => skinModesOnChanged(callback),
+  },
+  // Skins per mode (src/shared/skin-modes.js, src/main/skin-modes.js): the config
+  // { mode: 'single' | 'perMode', single, default, zip, holding }; set(config) is validated in main and
+  // answers { ok, value, errors } (a rejected one changes nothing; value is then the config in force);
+  // onChanged(callback) on every change.
+  skinModes: {
+    get: () => ipcRenderer.invoke('xeni:skin-modes-get'),
+    set: (config) => skinModesSet(config),
+    onChanged: (callback) => skinModesOnChanged(callback),
   },
   // The Settings panel's window (settings/panel.js only): the big layout and back (true once the
   // window has its bounds).

@@ -1,0 +1,31 @@
+/* Skins per mode (skins.js, src/shared/skin-modes.js). Loaded after styles.css. */
+
+/* The cross-fade: the previous skin's artwork, copied on top of the new one, fades out. It is part of
+   the mascot's SVG, so it stays vector at the docked dot's scale and through the eating growth. */
+.skin-ghost {
+  opacity: 1;
+  pointer-events: none;
+  transition: opacity 300ms ease-in-out;
+}
+
+.skin-ghost.fading {
+  opacity: 0;
+}
+
+/* "Different skin per mode": the skin itself shows the mode, so the blue and pink tints stay off
+   (the same specificity as their rules in styles.css, which this file follows), and the sticks'
+   nubs keep the skin's body colour. */
+.skin-per-mode .shelf-tint,
+.skin-per-mode .zip-tint {
+  opacity: 0;
+}
+
+.skin-per-mode .stick-nub {
+  fill: var(--skin-accent, #eceef3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skin-ghost {
+    transition: none;
+  }
+}

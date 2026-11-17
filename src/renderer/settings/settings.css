@@ -381,6 +381,64 @@
   overflow-clip-margin: 0;
 }
 
+/* Mode assignments share the existing carousel; no additional animation loops. */
+.skin-mode-switch {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 5px;
+}
+
+.skin-mode-switch .settings-row-text { display: none; }
+.skin-mode-switch .settings-segments { flex: 1; }
+.skin-mode-switch .settings-segment { flex: 1; white-space: normal; }
+
+.skin-mode-rows {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.skin-mode-rows[hidden], .skin-mode-errors[hidden] { display: none; }
+
+.skin-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skin-mode-row.selected {
+  border-color: rgba(77, 163, 255, 0.7);
+  background: rgba(77, 163, 255, 0.12);
+}
+
+.skin-mode-row:focus-visible { outline: 2px solid #4da3ff; outline-offset: 2px; }
+.skin-mode-row:disabled { opacity: 0.55; cursor: default; }
+.skin-mode-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.skin-mode-title { font-size: 12px; font-weight: 600; }
+.skin-mode-name { color: rgba(255, 255, 255, 0.5); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skin-mode-preview { position: relative; display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; }
+.skin-mode-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.skin-mode-initial { color: rgba(255, 255, 255, 0.5); font-size: 20px; }
+.skin-mode-errors { flex: 0 0 auto; margin-top: 8px; color: #ffb4a9; font-size: 12px; overflow-wrap: anywhere; }
+
+.skin-card.unavailable .skin-card-label { opacity: 1; background: rgba(255, 255, 255, 0.1); }
+.skin-card.unavailable .skin-card-art { filter: saturate(0.4); }
+.skin-picker.per-mode .skin-card-inner { gap: 5px; padding: 10px; }
+.skin-picker.per-mode .skin-card-chips { display: none; }
+.skin-picker.per-mode .skin-card-name { font-size: 12px; }
+.skin-picker.per-mode .skin-stage { --skin-card-w: clamp(76px, min(26cqw, calc(100cqh - 135px)), 210px); }
+
 .skin-carousel:focus-visible {
   box-shadow: inset 0 0 0 2px rgba(77, 163, 255, 0.75);
 }
