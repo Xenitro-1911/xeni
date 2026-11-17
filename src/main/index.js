@@ -153,6 +153,8 @@ if (!app.requestSingleInstanceLock()) {
     // Reminders (reminders.js): the store and the scheduler (one timeout, never a poll).
     reminders.init({ changed: sendRemindersChanged, due: sendReminderDue, missed: sendRemindersMissed });
     watchClockChanges();
+    // Agents (agents/index.js): status and permission requests for Claude Code and Codex hooks.
+    require('./agents').init({ getWindow: () => win, send: sendToXeni });
     // Text snippets (snippets.js): the saved list; snippet-flow.js takes them out (copy, drop).
     snippets.init((list) => sendToXeni('xeni:snippets', list));
     // Wallpapers (wallpapers.js): the stored pictures and the desktop wallpaper.
@@ -2039,6 +2041,28 @@ ipcMain.handle('xeni:projects-save', (event, input) => {
 ipcMain.handle('xeni:projects-remove', (event, id) => (fromXeni(event) && isProjectId(id) ? projects.removeProject(id) : null));
 
 ipcMain.handle('xeni:projects-open', (event, id) => (fromXeni(event) && isProjectId(id) ? projects.openProject(id) : null));
+
+// --- Agents: the folder dialog (BEGIN agents folder picker, the agents UI) --------------------------
+// "Add folder manually" in the agents page: the Windows folder picker, answering the chosen folder
+// (a real local directory) for agents:connect. One dialog at a time. The agent hub itself
+// (agents:* channels) lives in src/main/agents/.
+let agentsPickerOpen = false;
+ipcMain.handle('xeni:agents-pick-folder', async (event) => {
+  if (!fromXeni(event) || !win || agentsPickerOpen) return { error: 'busy' };
+  agentsPickerOpen = true;
+  try {
+    const result = await require('electron').dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+    if (result.canceled || !result.filePaths.length) return { cancelled: true };
+    const real = await fs.promises.realpath(result.filePaths[0]);
+    if (!/^[A-Za-z]:[\\/]/.test(real) || !(await fs.promises.stat(real)).isDirectory()) return { error: 'invalid-folder' };
+    return { folder: real, displayName: path.basename(real) };
+  } catch {
+    return { error: 'invalid-folder' };
+  } finally {
+    agentsPickerOpen = false;
+  }
+});
+// --- END agents folder picker ---------------------------------------------------------------------------
 
 function sendMediaState(state) {
   if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:media-state', state);

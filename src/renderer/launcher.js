@@ -31,6 +31,7 @@ const FEATURE_COLORS = {
   wallpapers: '#7b52d6',
   snippets: '#e0a526',
   reminders: '#1f9e96',
+  agents: '#e8722a', // burnt orange: not blue, green, red or pink, which mean working, done, attention and zip
 };
 
 const I1_HOME = 'home';

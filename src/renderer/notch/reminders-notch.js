@@ -205,7 +205,9 @@ window.XeniReminders.modules.notch = {
         stage.classList.contains('dragging') ||
         stage.classList.contains('notch-intro') ||
         document.documentElement.classList.contains('swapping') ||
-        (longIsland.prompt !== null && longIsland.prompt !== alertEl)
+        // Another prompt has the island, except the agents' permission card, which a reminder may
+        // pre-empt (the card comes back after it: agents-notch.js)
+        (longIsland.prompt !== null && longIsland.prompt !== alertEl && !longIsland.prompt.classList.contains('agents-card'))
       );
     }
 

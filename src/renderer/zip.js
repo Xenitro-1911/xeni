@@ -187,7 +187,7 @@ const zipSlide = { token: 0, running: false, startedAt: 0, animations: [] };
 let zipVisualTimer = null;
 
 // The next reminder's slide (system.js longIsland.next) moves with them while it exists.
-const zipSlides = () => [['media', niMediaContent], ['system', systemLine], ...(longIsland.next ? [['next', longIsland.next]] : []), ['prompt', zipPrompt]];
+const zipSlides = () => [['media', niMediaContent], ['system', systemLine], ...(longIsland.sessions ? [['sessions', longIsland.sessions]] : []), ...(longIsland.next ? [['next', longIsland.next]] : []), ['prompt', zipPrompt]];
 
 // The long island is free again (the flow ended or was reset): reminders-notch.js shows any
 // alert it held back. A plain DOM event, so nothing here depends on that file.
@@ -314,7 +314,7 @@ function zipCheckVisuals(phase) {
   } else {
     if (zipPrompt.isConnected && inPlace(zipPrompt)) problems.push('prompt: still in place');
     // Another prompt (a reminder alert) or the next reminder may be what shows now.
-    const current = longIsland.prompt || (longIsland.current === 'next' && longIsland.next) || (!longIsland.media || longIsland.current === 'system' ? systemLine : niMediaContent);
+    const current = longIsland.prompt || (longIsland.current === 'sessions' && longIsland.sessions) || (longIsland.current === 'next' && longIsland.next) || (!longIsland.media || longIsland.current === 'system' ? systemLine : niMediaContent);
     const name = current === systemLine ? 'system line' : current === niMediaContent ? 'media' : 'another slide';
     if (!inPlace(current)) problems.push(`${name}: not in place`);
   }

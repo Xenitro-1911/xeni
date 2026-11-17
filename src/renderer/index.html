@@ -21,6 +21,8 @@
   <link rel="stylesheet" href="settings/snippets-settings.css">
   <!-- Text snippets (F12). -->
   <link rel="stylesheet" href="snippets.css">
+  <!-- Agents (Claude Code and Codex status and permissions). -->
+  <link rel="stylesheet" href="agents/agents.css">
   <script src="../shared/geometry.js" defer></script>
   <script src="app.js" defer></script>
   <script src="../shared/skin-modes.js" defer></script>
@@ -63,6 +65,14 @@
   <!-- reminders: foundation (last) -->
   <script src="reminders/feature.js" defer></script>
   <!-- reminders: end -->
+  <!-- Agents: the shared core, the store, then the launcher (island 1 and 2), the status light and
+       the notch (the sessions page and the permission alarm). After system.js, zip.js and the
+       reminders files, whose globals they use. -->
+  <script src="../shared/agents-core.js" defer></script>
+  <script src="agents/agents-store.js" defer></script>
+  <script src="agents/agents-launcher.js" defer></script>
+  <script src="agents/agents-light.js" defer></script>
+  <script src="agents/agents-notch.js" defer></script>
   <!-- Settings (docs/settings-contract.md): the registry, the row helpers and the panel, then the
        categories (each registers itself; a feature's own category goes after them). -->
   <script src="settings/registry.js" defer></script>

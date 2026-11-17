@@ -108,9 +108,10 @@ const gigabytes = (bytes) => (bytes / 1024 ** 3).toFixed(1);
 
 // --- The long island: the media view and the system line ------------------------------------------
 
-// current: 'media' | 'system' | 'next'; prompt: an element shown over them (zip.js, reminder
+// current: 'media' | 'system' | 'sessions' | 'next'; sessions: the agent sessions' slide
+// (agents/agents-notch.js, setLongIslandSessions; while any session exists), after the system line; prompt: an element shown over them (zip.js, reminder
 // alerts), or null; next: the next reminder's slide (reminders-notch.js), or null.
-const longIsland = { media: false, current: 'system', prompt: null, next: null };
+const longIsland = { media: false, current: 'system', prompt: null, next: null, sessions: null };
 
 // The system line, one centred block: "↓ 0.7K  ↑ 0.4K | 23% | 61%". Each arrow and its speed are
 // one tight group; speeds in silver-blue, CPU in amber, RAM in coral, dim separators. Every value
@@ -165,7 +166,7 @@ const longIslandPrompts = new Set(); // prompt elements mounted in the slot
 const longIslandOffsets = new WeakMap(); // slide element -> its last offset
 
 function longIslandIds() {
-  return [...(longIsland.media ? ['media'] : []), 'system', ...(longIsland.next ? ['next'] : [])];
+  return [...(longIsland.media ? ['media'] : []), 'system', ...(longIsland.sessions ? ['sessions'] : []), ...(longIsland.next ? ['next'] : [])];
 }
 
 // One slide at its offset (-1 above, 0 shown, 1 below). A move of more than one place jumps.
@@ -203,10 +204,12 @@ function renderLongIsland(instant = false) {
   };
   placeLongIslandSlide(niMediaContent, offsetOf('media'), instant);
   placeLongIslandSlide(systemLine, offsetOf('system'), instant);
+  if (longIsland.sessions) placeLongIslandSlide(longIsland.sessions, offsetOf('sessions'), instant);
   if (longIsland.next) placeLongIslandSlide(longIsland.next, offsetOf('next'), instant);
   for (const element of longIslandPrompts) element.style.transform = element === prompt ? 'translateY(0)' : 'translateY(100%)';
   niMediaPart.classList.toggle('show-system', longIsland.current !== 'media');
   niMediaPart.classList.toggle('show-next', longIsland.current === 'next');
+  niMediaPart.classList.toggle('show-sessions', longIsland.current === 'sessions');
   niMediaPart.classList.toggle('show-prompt', Boolean(prompt));
   niMediaPart.classList.toggle('cycle-on', count >= 2);
   niPill.classList.toggle('prompt-on', Boolean(prompt));
@@ -269,6 +272,26 @@ function setLongIslandNext(element) {
   renderLongIsland();
 }
 
+// From agents/agents-notch.js: the agent sessions' slide (an element), or null while there is no
+// session. Mounted the first time, waiting below the system line; the choice is never moved to it
+// here. While it is the shown slide and goes, the system line slides back.
+function setLongIslandSessions(element) {
+  const sessions = element || null;
+  if (sessions && !sessions.isConnected) {
+    sessions.classList.add('ni-long-sessions');
+    sessions.style.transform = 'translateY(100%)';
+    longIslandOffsets.set(sessions, 1);
+    niMediaPart.insertBefore(sessions, systemLine.nextSibling);
+    void sessions.offsetWidth;
+  }
+  if (sessions === longIsland.sessions) return;
+  const old = longIsland.sessions;
+  longIsland.sessions = sessions;
+  if (!sessions && longIsland.current === 'sessions') longIsland.current = 'system';
+  if (old) placeLongIslandSlide(old, 1, false); // waits below
+  renderLongIsland();
+}
+
 function cycleLongIsland(direction) {
   const ids = longIslandIds();
   if (ids.length < 2 || longIsland.prompt) return;
@@ -295,6 +318,7 @@ function systemLineVisible() {
     !stage.classList.contains('expanded') &&
     niMediaPart.classList.contains('show-system') &&
     !niMediaPart.classList.contains('show-next') &&
+    !niMediaPart.classList.contains('show-sessions') &&
     !longIsland.prompt
   );
 }

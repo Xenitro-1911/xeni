@@ -296,6 +296,44 @@ contextBridge.exposeInMainWorld('xeni', {
   onCursorOutside: (callback) => {
     ipcRenderer.on('xeni:cursor-outside', () => callback());
   },
+  // Agents (Claude Code and Codex status and permissions): the snapshot, every change of it, and
+  // the commands. Channel names are the contract's. Arguments are copied into plain values of the
+  // expected types here; main validates everything again. onUpdate returns an unsubscribe function.
+  agents: {
+    snapshot: () => ipcRenderer.invoke('agents:snapshot'),
+    onUpdate: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, snapshot) => callback(snapshot);
+      ipcRenderer.on('agents:update', listener);
+      return () => ipcRenderer.removeListener('agents:update', listener);
+    },
+    scan: () => ipcRenderer.invoke('agents:scan'),
+    connect: (input) =>
+      ipcRenderer.invoke('agents:connect', {
+        agent: input && (input.agent === 'claude' || input.agent === 'codex') ? input.agent : null,
+        folder: input && typeof input.folder === 'string' ? input.folder.slice(0, 1024) : '',
+        name: input && typeof input.name === 'string' ? input.name.slice(0, 40) : '',
+      }),
+    rename: (input) =>
+      ipcRenderer.invoke('agents:rename', {
+        profileId: input && typeof input.profileId === 'string' ? input.profileId.slice(0, 100) : '',
+        name: input && typeof input.name === 'string' ? input.name.slice(0, 40) : '',
+      }),
+    remove: (input) =>
+      ipcRenderer.invoke('agents:remove', { profileId: input && typeof input.profileId === 'string' ? input.profileId.slice(0, 100) : '' }),
+    resolve: (input) =>
+      ipcRenderer.invoke('agents:resolve', {
+        requestId: input && typeof input.requestId === 'string' ? input.requestId.slice(0, 100) : '',
+        decision: input && input.decision === 'allow' ? 'allow' : 'deny',
+      }),
+    answer: (input) =>
+      ipcRenderer.invoke('agents:answer', {
+        requestId: input && typeof input.requestId === 'string' ? input.requestId.slice(0, 100) : '',
+        option: input && typeof input.option === 'string' ? input.option.slice(0, 200) : '',
+      }),
+    // The folder dialog for "Add folder manually" ({ folder, displayName } | { cancelled } | { error }).
+    pickFolder: () => ipcRenderer.invoke('xeni:agents-pick-folder'),
+  },
   // An expand/collapse animation still running 500 ms after it started (main forces a repaint).
   animStall: () => ipcRenderer.send('xeni:anim-stall'),
 });
