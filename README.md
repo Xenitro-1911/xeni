@@ -11,7 +11,7 @@ Xeni is a lightweight, always-on-top overlay that sits at the top-center of your
 
 ## Tech Stack
 
-- Electron for Content Security (castLabs `+wvcus` build of Electron 45, for Widevine / Spotify's Web Playback SDK); see [docs/electron-castlabs.md](docs/electron-castlabs.md)
+- Electron
 
 ## Project Structure
 
@@ -38,14 +38,8 @@ Xeni is a lightweight, always-on-top overlay that sits at the top-center of your
 ## Getting Started
 
     npm install
-    npm run sign:dev
     npm run build:helper
     npm start
-
-`npm install` also downloads the Electron binary (the castLabs package doesn't do it itself). `npm run sign:dev`
-VMP-signs it with castLabs EVS and must be run after every `npm install` (it needs Python,
-`pip install castlabs-evs` and an EVS login). Release builds sign by themselves. See
-[docs/electron-castlabs.md](docs/electron-castlabs.md).
 
 ## The media helper
 

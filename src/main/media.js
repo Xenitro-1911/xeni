@@ -16,8 +16,8 @@
 //   - output: UTF-8 lines; a line over 64 KB, or over 30 lines a second for 3 seconds in a
 //     row, is misbehaviour (killed, counted as a crash, nothing more read from it); every field
 //     is validated and cleaned
-//   - album art: only a PNG file directly in the helper's art folder inside the private folder
-//     (the helper downscales it to about 256 px), at most 512 KB; sent as a data URL, never as a path; the image is not decoded here. Each art
+//   - album art: only a PNG file directly in the helper's art folder inside the private folder,
+//     at most 2 MB; sent as a data URL, never as a path; the image is not decoded here. Each art
 //     has an artId (from its bytes); the data URL goes to the renderer only when the artId
 //     changes, and again when the renderer (re)loads
 //   - commands: a fixed whitelist, built here; at most 10 a second and 5 unanswered, 3 s timeout
@@ -33,12 +33,6 @@ const fs = require('fs');
 const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const { app } = require('electron');
-const { createOwnSessionFilter } = require('./media-session-filter');
-const packageInfo = require('../../package.json');
-const OWN_APP_ID = packageInfo.build?.appId || 'com.xenitro.xeni';
-const ownSessions = createOwnSessionFilter({ appId: OWN_APP_ID, executablePath: process.execPath,
-  executableName: `${packageInfo.productName || 'Xeni'}.exe`, pid: process.pid });
-let ownSessionSelected = false;
 
 const RESTART_DELAYS_MS = [1000, 3000, 10000];
 const QUIT_GRACE_MS = 1000;
@@ -48,7 +42,7 @@ const FLOOD_SECONDS = 3;
 const MAX_COMMANDS_PER_SECOND = 10;
 const MAX_PENDING_COMMANDS = 5;
 const COMMAND_TIMEOUT_MS = 3000;
-const MAX_ART_BYTES = 512 * 1024; // the helper writes about 256 px; anything bigger is refused
+const MAX_ART_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT = 300;
 const MAX_APP_ID = 200;
 const MAX_SECONDS = 86400;
@@ -82,7 +76,6 @@ function emptyState() {
     active: false,
     status: 'none',
     sourceApp: null,
-    appName: null,
     title: null,
     artist: null,
     album: null,
@@ -422,54 +415,9 @@ function seconds(value) {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(MAX_SECONDS, Math.max(0, value)) : 0;
 }
 
-// A readable app name from the session's app id ("Spotify.exe", "chrome.exe",
-// "AppleInc.AppleMusicWin_xxx!App", ...). Known players get their proper name; any other id is
-// tidied (package suffix, ".exe", camelCase) so something sensible always shows.
-const KNOWN_APPS = new Map([
-  ['spotify', 'Spotify'],
-  ['spotifymusic', 'Spotify'],
-  ['chrome', 'Chrome'],
-  ['msedge', 'Edge'],
-  ['microsoftedge', 'Edge'],
-  ['firefox', 'Firefox'],
-  ['brave', 'Brave'],
-  ['opera', 'Opera'],
-  ['vivaldi', 'Vivaldi'],
-  ['vlc', 'VLC'],
-  ['itunes', 'iTunes'],
-  ['applemusicwin', 'Apple Music'],
-  ['applemusic', 'Apple Music'],
-  ['zunemusic', 'Media Player'],
-  ['zunevideo', 'Movies & TV'],
-  ['mediaplayer', 'Media Player'],
-  ['wmplayer', 'Windows Media Player'],
-  ['tidal', 'TIDAL'],
-  ['deezer', 'Deezer'],
-  ['musicbee', 'MusicBee'],
-  ['foobar2000', 'foobar2000'],
-  ['potplayermini64', 'PotPlayer'],
-  ['potplayermini', 'PotPlayer'],
-  ['mpc-hc64', 'MPC-HC'],
-  ['mpc-hc', 'MPC-HC'],
-  ['mpv', 'mpv'],
-]);
-
-function friendlyAppName(id) {
-  if (!id) return null;
-  let base = id.split('!')[0].split('_')[0]; // package family suffix and app entry point
-  base = base.replace(/\.exe$/i, '');
-  const known = KNOWN_APPS.get(base.toLowerCase()) || KNOWN_APPS.get(base.split('.').pop().toLowerCase());
-  if (known) return known;
-  const last = base.split('.').pop() || base;
-  const spaced = last.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').trim();
-  return text(spaced.charAt(0).toUpperCase() + spaced.slice(1), 60);
-}
-
 const HELPER_STATUSES = new Set(['closed', 'opened', 'changing', 'stopped', 'playing', 'paused']);
 
 function onHelperState(message) {
-  ownSessionSelected = ownSessions.own(message.session);
-  message = ownSessions.filter(message);
   const session = message.session;
   if (session === null || typeof session !== 'object' || Array.isArray(session)) {
     clearArt();
@@ -495,7 +443,6 @@ function onHelperState(message) {
     active: true,
     status,
     sourceApp: text(session.app, MAX_APP_ID),
-    appName: friendlyAppName(text(session.app, MAX_APP_ID)),
     title: text(session.title),
     artist: text(session.artist),
     album: text(session.album),
@@ -595,7 +542,7 @@ function stateForRenderer(withArt = true) {
 // From the renderer (already checked by main's IPC handler, checked again here). Returns
 // whether it was sent.
 function command(name, value) {
-  if (!child || disabled || stopping || ownSessionSelected || !COMMANDS.has(name)) return false;
+  if (!child || disabled || stopping || !COMMANDS.has(name)) return false;
   let secondsValue = null;
   if (name === 'seek') {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > MAX_SECONDS) return false;
@@ -630,4 +577,4 @@ function failPending() {
   pending.clear();
 }
 
-module.exports = { start, stop, killNow, isRunning, command, stateForRenderer, COMMANDS, MAX_SECONDS, OWN_APP_ID };
+module.exports = { start, stop, killNow, isRunning, command, stateForRenderer, COMMANDS, MAX_SECONDS };

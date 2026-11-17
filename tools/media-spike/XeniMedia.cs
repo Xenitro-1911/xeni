@@ -9,7 +9,7 @@
 //           {"cmd":"seek","seconds":42.5}; an optional "id" is echoed back in the result
 //
 // It only reads the media session and sends it commands. It never touches the network, other
-// windows or files, except the optional album art: a PNG of about 256 px (at most MAX_ART_BYTES) with a random
+// windows or files, except the optional album art: a PNG (at most MAX_ART_BYTES) with a random
 // name in %TEMP%\xeni-media, created new (never overwriting or following an existing file),
 // replaced when the art changes and deleted on exit. Nothing is logged.
 // It exits when stdin closes, so it can't outlive the app that started it.
@@ -30,9 +30,7 @@ using Windows.Storage.Streams;
 
 internal static class XeniMedia
 {
-    const int MAX_SOURCE_BYTES = 2 * 1024 * 1024; // the player's own thumbnail, before downscaling
-    const int MAX_ART_BYTES = 512 * 1024;         // the PNG written out (about 256 px, so far smaller)
-    const uint ART_TARGET = 256;                  // longest side of the written thumbnail
+    const int MAX_ART_BYTES = 2 * 1024 * 1024;
     const uint MAX_ART_DIMENSION = 4096;
     const ulong MAX_ART_PIXELS = 4096UL * 4096UL; // at most 64 MiB for BGRA pixels
     const int CALL_TIMEOUT_MS = 3000; // a player that doesn't answer can't block the helper
@@ -48,7 +46,6 @@ internal static class XeniMedia
     static string artKey;        // which track the current art file is for
     static string artPath;       // the current art file, or null
     static bool artAvailable;
-    static bool artHadThumb;     // whether the player offered a thumbnail when the art was last read
     static Timer settleTimer;    // one-shot, armed by an event; never runs while nothing happens
     static bool refreshPending;
 
@@ -239,46 +236,28 @@ internal static class XeniMedia
     static double Seconds(TimeSpan t) { return Math.Round(t.TotalSeconds, 3); }
 
     // --- Album art -----------------------------------------------------------------------------
-    // Read once per track: the thumbnail is decoded, downscaled to about 256 px and re-encoded as PNG (so the file is always a
+    // Read once per track: the thumbnail is decoded and re-encoded as PNG (so the file is always a
     // PNG, whatever the player sends), size-capped before and after, written to %TEMP%\xeni-media
     // under a random name (a GUID) with FileMode.CreateNew: an existing file or link at that
     // name is an error, never overwritten or followed. The previous art file is deleted first.
 
     static void UpdateArt(GlobalSystemMediaTransportControlsSessionMediaProperties props, string key)
     {
-        // Once per track; again only if the player adds (or drops) its thumbnail after the title.
-        bool hasThumb = props != null && props.Thumbnail != null;
-        if (key == artKey && hasThumb == artHadThumb) return;
+        if (key == artKey) return;
         artKey = key;
-        artHadThumb = hasThumb;
         DeleteArt();
-        artAvailable = hasThumb;
+        artAvailable = props != null && props.Thumbnail != null;
         if (!artAvailable) return;
         try
         {
             using (IRandomAccessStreamWithContentType source = Wait(props.Thumbnail.OpenReadAsync()))
             {
-                if (source.Size == 0 || source.Size > (ulong)MAX_SOURCE_BYTES) return;
+                if (source.Size == 0 || source.Size > (ulong)MAX_ART_BYTES) return;
                 BitmapDecoder decoder = Wait(BitmapDecoder.CreateAsync(source));
                 if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0 ||
                     decoder.PixelWidth > MAX_ART_DIMENSION || decoder.PixelHeight > MAX_ART_DIMENSION ||
                     (ulong)decoder.PixelWidth * decoder.PixelHeight > MAX_ART_PIXELS) return;
-                // Decoded straight to about ART_TARGET px on the longest side (never enlarged).
-                BitmapTransform transform = new BitmapTransform();
-                uint longest = Math.Max(decoder.PixelWidth, decoder.PixelHeight);
-                if (longest > ART_TARGET)
-                {
-                    transform.ScaledWidth = (uint)Math.Max(1, (long)decoder.PixelWidth * ART_TARGET / longest);
-                    transform.ScaledHeight = (uint)Math.Max(1, (long)decoder.PixelHeight * ART_TARGET / longest);
-                    transform.InterpolationMode = BitmapInterpolationMode.Fant;
-                }
-                else
-                {
-                    transform.ScaledWidth = decoder.PixelWidth;
-                    transform.ScaledHeight = decoder.PixelHeight;
-                }
-                using (SoftwareBitmap bitmap = Wait(decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
-                    transform, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)))
+                using (SoftwareBitmap bitmap = Wait(decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied)))
                 using (InMemoryRandomAccessStream png = new InMemoryRandomAccessStream())
                 {
                     BitmapEncoder encoder = Wait(BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, png));

@@ -13,61 +13,6 @@ function reminderFields(input) {
   if (typeof input.repeat === 'string') out.repeat = input.repeat.slice(0, 10);
   return out;
 }
-// Local media (I2 page): main's sanitized media state, reshaped. One listener for the whole page
-// (not one per subscriber); the thumbnail's data URL arrives only when the art changes, so it is
-// kept here by artId. The position is "now" (interpolated from when main got it while playing).
-const NOW_PLAYING_CONTROLS = new Set(['play', 'pause', 'next', 'previous', 'seek']);
-const nowPlayingListeners = new Set();
-let mediaLatest = null;
-let mediaThumb = { id: null, url: null };
-
-function nowPlayingFrom(state) {
-  if (state === null || typeof state !== 'object' || state.active !== true) return null;
-  if (typeof state.title !== 'string' || !state.title) return null;
-  if (state.status !== 'playing' && state.status !== 'paused' && state.status !== 'stopped') return null;
-  const controls = state.controls !== null && typeof state.controls === 'object' ? state.controls : {};
-  const isPlaying = state.status === 'playing';
-  const out = {
-    appName: typeof state.appName === 'string' ? state.appName : null,
-    title: state.title,
-    artist: typeof state.artist === 'string' ? state.artist : '',
-    thumbnail: typeof state.artId === 'string' && state.artId === mediaThumb.id ? mediaThumb.url : null,
-    isPlaying,
-    canNext: controls.next === true,
-    canPrevious: controls.previous === true,
-    canSeek: controls.seek === true,
-  };
-  const duration = Number.isFinite(state.durationSec) ? state.durationSec : 0;
-  if (duration > 0) {
-    const elapsed = isPlaying && Number.isFinite(state.receivedAtMs) ? Math.max(0, Date.now() - state.receivedAtMs) : 0;
-    const position = Number.isFinite(state.positionSec) ? state.positionSec : 0;
-    out.durationMs = Math.round(duration * 1000);
-    out.positionMs = Math.min(out.durationMs, Math.round(position * 1000 + elapsed));
-  }
-  return out;
-}
-
-ipcRenderer.on('xeni:media-state', (_event, state) => {
-  if (state === null || typeof state !== 'object') state = null;
-  if (state) {
-    if (typeof state.artDataUrl === 'string' && typeof state.artId === 'string') {
-      mediaThumb = { id: state.artId, url: state.artDataUrl };
-    } else if (typeof state.artId !== 'string') {
-      mediaThumb = { id: null, url: null };
-    }
-  }
-  mediaLatest = state;
-  if (nowPlayingListeners.size === 0) return;
-  const value = nowPlayingFrom(state);
-  for (const callback of Array.from(nowPlayingListeners)) {
-    try {
-      callback(value);
-    } catch {
-      // A failing subscriber must not stop the others.
-    }
-  }
-});
-
 // Skins per mode (src/main/skin-modes.js validates again): shared by window.xeni.skins and skinModes.
 const skinModesSet = (config) => {
   const c = config && typeof config === 'object' ? config : {};
@@ -82,47 +27,6 @@ const skinModesOnChanged = (callback) => {
 };
 
 contextBridge.exposeInMainWorld('xeni', {
-  // BEGIN SPOTIFY BACKEND — narrow sandbox-safe IPC wrappers; main validates all inputs.
-  spotify: {
-    getPlayerEnabled: () => ipcRenderer.invoke('xeni:spotify:getPlayerEnabled'),
-    setPlayerEnabled: (enabled) => ipcRenderer.invoke('xeni:spotify:setPlayerEnabled', typeof enabled === 'boolean' ? enabled : null),
-    onPlayerState: (callback) => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event, value) => callback(value);
-      ipcRenderer.on('xeni:spotify:playerState', listener);
-      return () => ipcRenderer.removeListener('xeni:spotify:playerState', listener);
-    },
-    getStatus: () => ipcRenderer.invoke('xeni:spotify:getStatus'),
-    login: () => ipcRenderer.invoke('xeni:spotify:login'),
-    logout: () => ipcRenderer.invoke('xeni:spotify:logout'),
-    getPlayback: () => ipcRenderer.invoke('xeni:spotify:getPlayback'),
-    getDevices: () => ipcRenderer.invoke('xeni:spotify:getDevices'),
-    getQueue: () => ipcRenderer.invoke('xeni:spotify:getQueue'),
-    getPlaylists: (offset) => ipcRenderer.invoke('xeni:spotify:getPlaylists', offset),
-    getPlaylistTracks: (id, offset) => ipcRenderer.invoke('xeni:spotify:getPlaylistTracks', typeof id === 'string' ? id.slice(0, 64) : null, offset),
-    setActive: (active) => ipcRenderer.invoke('xeni:spotify:setActive', typeof active === 'boolean' ? active : null),
-    // smartPlay takes no arguments and may return deviceName with the usual {ok, code?}.
-    control: (cmd, arg, options) => ipcRenderer.invoke(
-      'xeni:spotify:control', typeof cmd === 'string' ? cmd.slice(0, 32) : null,
-      typeof arg === 'string' ? arg.slice(0, 512) : typeof arg === 'number' || typeof arg === 'boolean' || arg === undefined ? arg : null,
-      options === undefined ? undefined : options && typeof options === 'object' && !Array.isArray(options)
-        ? { shuffle: options.shuffle, offsetUri: typeof options.offsetUri === 'string' ? options.offsetUri.slice(0, 128) : options.offsetUri }
-        : null,
-    ),
-    onStatus: (callback) => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event, value) => callback(value);
-      ipcRenderer.on('xeni:spotify:status', listener);
-      return () => ipcRenderer.removeListener('xeni:spotify:status', listener);
-    },
-    onPlayback: (callback) => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event, value) => callback(value);
-      ipcRenderer.on('xeni:spotify:playback', listener);
-      return () => ipcRenderer.removeListener('xeni:spotify:playback', listener);
-    },
-  },
-  // END SPOTIFY BACKEND
   // State for main's click-through check: { expanded: boolean, menu: { x, y, width, height }
   // (window px) | null, pressed: boolean (a button held on Xeni, so the window must stay
   // clickable until it is released), dragOut: boolean (a shelf item is being dragged out) }.
@@ -185,27 +89,6 @@ contextBridge.exposeInMainWorld('xeni', {
   // toggle, next, previous, restart, seek with seconds). Main validates both again.
   onMediaState: (callback) => {
     ipcRenderer.on('xeni:media-state', (_event, state) => callback(state));
-  },
-  // Local media (I2 page): { appName, title, artist, thumbnail (data URL | null), isPlaying,
-  // positionMs?, durationMs?, canNext, canPrevious, canSeek } or null when nothing is playing.
-  // onNowPlaying returns its unsubscribe function. control: 'play' | 'pause' | 'next' |
-  // 'previous' | 'seek' (ms from the start of the track); main validates again.
-  media: {
-    getNowPlaying: () => Promise.resolve(nowPlayingFrom(mediaLatest)),
-    onNowPlaying: (callback) => {
-      if (typeof callback !== 'function') return () => {};
-      nowPlayingListeners.add(callback);
-      return () => nowPlayingListeners.delete(callback);
-    },
-    control: (name, ms) => {
-      if (typeof name !== 'string' || !NOW_PLAYING_CONTROLS.has(name)) return;
-      if (name === 'seek') {
-        if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return;
-        ipcRenderer.send('xeni:media-command', 'seek', Math.min(ms / 1000, 86400));
-      } else {
-        ipcRenderer.send('xeni:media-command', name, null);
-      }
-    },
   },
   // The screen locked or the system suspended (true), or back (false).
   onPower: (callback) => {

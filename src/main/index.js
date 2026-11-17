@@ -55,12 +55,7 @@ process.on('exit', () => media.killNow());
   const existing = app.commandLine.getSwitchValue('disable-features');
   const features = new Set(existing ? existing.split(',').filter(Boolean) : []);
   features.add('CalculateNativeWinOcclusion');
-  // Keep Xeni's own Chromium audio out of Windows' local-media selection. The
-  // external XeniMedia helper still reads/controls other applications directly.
-  features.add('MediaSessionService');
-  features.add('HardwareMediaKeyHandling');
   app.commandLine.appendSwitch('disable-features', [...features].join(','));
-  if (process.platform === 'win32') app.setAppUserModelId(media.OWN_APP_ID);
 }
 
 const R = G.radius;
@@ -149,7 +144,6 @@ if (!app.requestSingleInstanceLock()) {
     // Start with Windows (startup.js): on by default the first time, then the saved choice.
     startup.init();
     createWindow();
-    require('./spotify').register({ getWindow: () => win, send: sendToXeni }); // SPOTIFY BACKEND REGISTRATION
     // The media helper (media.js): Xeni's only child process.
     media.start(sendMediaState);
     // Projects (projects.js): the list, the IDE launcher and its dialogs.

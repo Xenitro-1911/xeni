@@ -137,9 +137,6 @@ async function main() {
   assert.equal(hit.api.isPointInsideXeni(point), false, 'Hidden windows cannot block drops');
   delete hit.window.isVisible;
   assert.equal(hit.api.isPointInsideXeni(point), true, 'Legacy window mocks need not implement visibility');
-  hit.window.webContents = { getLastWebPreferences: () => ({ preload: 'C:\\Xeni\\src\\main\\spotify\\localPlayer.js' }) };
-  assert.equal(hit.api.isPointInsideXeni(point), false, 'The SDK window is excluded even without isVisible');
-  delete hit.window.webContents;
   let expanded = false, calls = 0;
   hit.api.setOwnWindowHitTest(hit.window, p => {
     calls++;

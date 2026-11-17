@@ -150,10 +150,6 @@ function isPointInsideXeni(point, onError = true) {
     return BrowserWindow.getAllWindows().some((window) => {
       if (window.isDestroyed()) return false;
       if (!(typeof window.isVisible === 'function' ? window.isVisible() : true)) return false;
-      // The Spotify SDK window is never a snippet destination, including before it
-      // has a page or when a test double does not implement isVisible().
-      const preload = window.webContents?.getLastWebPreferences?.()?.preload;
-      if (typeof preload === 'string' && /[\\/]spotify[\\/]localPlayer\.js$/i.test(preload)) return false;
       const b = window.getBounds();
       if (!(point.x >= b.x && point.x < b.x + b.width && point.y >= b.y && point.y < b.y + b.height)) return false;
       const hitTest = windowHitTests.get(window);
