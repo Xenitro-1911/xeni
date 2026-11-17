@@ -30,6 +30,8 @@ const TYPES = new Set(['boolean', 'number', 'string']);
 const STORED = {
   startWithWindows: { type: 'boolean', default: false }, // startup.js: the saved choice
   startupDefaultApplied: { type: 'boolean', default: false }, // startup.js: the first-run default done
+  'snippets.pasteAnywhere': { type: 'boolean', default: true },
+  'snippets.blockedPasteApps': { type: 'blockedApps', default: [] }, // Main-only structured blocklist.
   'mascot.skin': { type: 'string', default: 'classic' }, // skins.js: the chosen skin's id
 };
 
@@ -38,6 +40,7 @@ let saveTimer = null;
 let saving = false;
 let dirty = false;
 let stopped = false;
+let legacyPasteData = false;
 const publicKeys = new Map(); // key -> { type, readOnly, validate, get, set }
 const listeners = new Set();
 
@@ -47,7 +50,11 @@ function defaults() {
   return out;
 }
 
-const isType = (value, type) => (type === 'number' ? typeof value === 'number' && Number.isFinite(value) : typeof value === type);
+const isType = (value, type) => type === 'blockedApps'
+  ? Array.isArray(value) && value.length <= 20 && value.every((entry) => entry && typeof entry === 'object'
+    && typeof entry.path === 'string' && entry.path.length <= 1024 && typeof entry.name === 'string' && entry.name.length <= 260)
+    && Buffer.byteLength(JSON.stringify(value), 'utf8') <= 48 * 1024
+  : (type === 'number' ? typeof value === 'number' && Number.isFinite(value) : typeof value === type);
 
 // --- Storage ----------------------------------------------------------------------------------
 
@@ -61,6 +68,8 @@ function load() {
     if (fs.statSync(file).size > MAX_FILE_BYTES) return defaults();
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return defaults();
+    // Old trusted apps must be deleted, never interpreted as apps to block.
+    legacyPasteData = Object.hasOwn(saved, 'snippets.pasteApps') || Object.hasOwn(saved, 'snippets.pasteAppsSeeded');
     const result = defaults();
     for (const [key, spec] of Object.entries(STORED)) {
       if (isType(saved[key], spec.type)) result[key] = saved[key];
@@ -218,6 +227,8 @@ function onChange(fn) {
 
 function init() {
   data = load();
+  if (legacyPasteData) { dirty = true; flushSync(); } // Persist migration immediately, even without later edits.
+  require('./pasteSettings').init(module.exports); // SNIPPETS PASTE SETTINGS: persistence + scoped IPC.
 }
 
 function stop() {

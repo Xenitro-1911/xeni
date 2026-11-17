@@ -22,6 +22,18 @@ const { systemDll } = require('./sysdll');
 const POLL_MS = 100;
 const VK_LBUTTON = 0x01;
 const KEY_DOWN = 0x8000; // high bit of GetAsyncKeyState's result: the key is down now
+// TEMP-DIAG: single-line structured output, never text/clipboard/native buffers.
+const diag = (check, data) => console.log(`TEMP-DIAG paste ${check} ${JSON.stringify(data)}`);
+function refuse(attempt, reason, check) {
+  if (attempt && !attempt.reason) attempt.reason = reason;
+  diag(check, { ok: false, reason });
+  return false;
+}
+let captureFailure = null;
+function createPasteAttempt(target) {
+  return { reason: target ? null : captureFailure || 'APP_UNREADABLE', anywhere: false, blocked: false,
+    executablePath: target?.executablePath || null };
+}
 
 let getAsyncKeyState = null;
 
@@ -108,7 +120,12 @@ function nativePaste() {
     if (koffi.sizeof('void *') !== 8) return null;
     const point = koffi.struct({ x: 'int32_t', y: 'int32_t' });
     const lib = koffi.load(systemDll('user32.dll'));
+    // TEMP-DIAG: clear/read Win32 last error immediately around each SendInput.
+    const kernel = koffi.load(systemDll('kernel32.dll'));
     pasteNative = {
+      GetLastError: kernel.func('__stdcall', 'GetLastError', 'uint32', []),
+      SetLastError: kernel.func('__stdcall', 'SetLastError', 'void', ['uint32']),
+      GetForegroundWindow: lib.func('__stdcall', 'GetForegroundWindow', 'void *', []),
       SendInput: lib.func('__stdcall', 'SendInput', 'uint32_t', ['uint32_t', 'void *', 'int']),
       GetCursorPos: lib.func('__stdcall', 'GetCursorPos', 'int', [koffi.out(koffi.pointer(point))]),
       WindowFromPoint: lib.func('__stdcall', 'WindowFromPoint', 'void *', [point]),
@@ -144,63 +161,207 @@ const INPUT_SIZE = 40;
 const ABSOLUTE_MOVE = 0x0001 | 0x8000 | 0x4000; // MOVE | ABSOLUTE | VIRTUALDESK
 
 function modifiersHeld() {
-  if (!getAsyncKeyState) return true;
+  if (!getAsyncKeyState) { diag('modifiers', { available: false, held: null }); return true; }
   // Check both sides of every modifier; no automatic paste while any is down.
-  return [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c]
-    .some((key) => (getAsyncKeyState(key) & KEY_DOWN) !== 0);
+  const names = { 160: 'left Shift', 161: 'right Shift', 162: 'left Ctrl', 163: 'right Ctrl',
+    164: 'left Alt', 165: 'right Alt', 91: 'left Windows', 92: 'right Windows' };
+  const held = Object.keys(names).map(Number).filter((key) => (getAsyncKeyState(key) & KEY_DOWN) !== 0);
+  diag('modifiers', { available: true, held: held.map((key) => names[key]) });
+  return held.length > 0;
 }
 
 function clipboardSequence() {
-  try { return nativePaste()?.GetClipboardSequenceNumber() || null; } catch { return null; }
+  try { const value = nativePaste()?.GetClipboardSequenceNumber() || null; diag('clipboard-sequence', { value }); return value; }
+  catch { diag('clipboard-sequence', { value: null }); return null; }
 }
 
-function editableControl(native, hwnd) {
-  if (!native.IsWindowEnabled(hwnd) || !native.IsWindowVisible(hwnd)) return false;
+function editableControl(native, hwnd, allowUnverified = false, attempt) {
+  const enabled = Boolean(native.IsWindowEnabled(hwnd)), visible = Boolean(native.IsWindowVisible(hwnd));
+  diag('control-state', { hwnd: String(hwnd), enabled, visible });
+  if (!enabled) return refuse(attempt, 'DISABLED', 'control-state');
+  if (!visible) return refuse(attempt, 'HIDDEN', 'control-state');
   const name = Buffer.alloc(512);
   const length = native.GetClassNameW(hwnd, name, 256);
   const cls = name.toString('utf16le', 0, Math.max(0, length) * 2);
   // Custom/browser controls cannot be verified safely by their HWND; leave those clipboard-only.
-  if (!/^(Edit|RichEdit\w*|WindowsForms10\.(?:EDIT|RichEdit)\..*)$/i.test(cls)) return false;
+  diag('editable-class', { hwnd: String(hwnd), cls, allowUnverified: Boolean(allowUnverified) });
+  if (!length) return refuse(attempt, 'APP_UNREADABLE', 'editable-class');
+  if (!/^(Edit|RichEdit\w*|WindowsForms10\.(?:EDIT|RichEdit)\..*)$/i.test(cls)) {
+    return allowUnverified || refuse(attempt, attempt?.pathUnreadable || !attempt?.executablePath ? 'APP_UNREADABLE' : 'NOT_TEXTBOX', 'editable-class');
+  }
   const style = native.GetWindowLongW(hwnd, -16); // GWL_STYLE
-  return style !== 0 && !(style & (0x0800 | 0x0020)); // ES_READONLY | ES_PASSWORD
+  const ok = style !== 0 && !(style & (0x0800 | 0x0020)); // ES_READONLY | ES_PASSWORD
+  diag('editable-style', { ok, readonly: Boolean(style & 0x0800), password: Boolean(style & 0x0020) });
+  return ok || refuse(attempt, style & 0x0800 ? 'READ_ONLY' : style & 0x0020 ? 'PASSWORD' : 'NOT_EDITABLE', 'editable-style');
+}
+
+function foregroundSnapshot(native, stage, dropForeground) {
+  const hwnd = native.GetForegroundWindow?.();
+  const snapshot = { hwnd: hwnd ? String(hwnd) : null, own: null };
+  try {
+    snapshot.own = require('electron').BrowserWindow.getAllWindows().some((win) => !win.isDestroyed()
+      && BigInt(win.getNativeWindowHandle().readBigUInt64LE()) === BigInt(hwnd || 0));
+  } catch { /* Diagnostic uncertainty cannot grant focus. */ }
+  diag('foreground', { stage, ...snapshot, dropHwnd: dropForeground?.hwnd ?? null,
+    changedSinceDrop: dropForeground?.hwnd && snapshot.hwnd ? dropForeground.hwnd !== snapshot.hwnd : null });
+  return snapshot;
 }
 
 function capturePasteTarget(point) {
+  captureFailure = null;
   try {
     const native = nativePaste();
-    if (!native || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || isPointInsideXeni(point)) return null;
+    const validPoint = point && Number.isFinite(point.x) && Number.isFinite(point.y);
+    const inside = validPoint ? isPointInsideXeni(point) : null;
+    diag('capture-preconditions', { native: Boolean(native), validPoint: Boolean(validPoint), inside });
+    if (!native || !validPoint || inside) { captureFailure = 'APP_UNREADABLE'; return null; }
     const physical = require('electron').screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) });
     const hwnd = native.WindowFromPoint(physical);
-    if (!hwnd || !editableControl(native, hwnd)) return null;
+    diag('drop-hit', { hwnd: String(hwnd || 0) });
+    if (!hwnd) { captureFailure = 'APP_UNREADABLE'; return null; }
     const focus = require('./focus');
     const control = focus.windowIdentity(hwnd);
     const root = focus.windowIdentity(native.GetAncestor(hwnd, 2)); // GA_ROOT
-    if (!control || !root || root.pid === process.pid || control.pid !== root.pid) return null;
-    return Object.freeze({ control, root, x: physical.x, y: physical.y });
+    diag('drop-identities', { control: control ? { hwnd: String(control.hwnd), pid: control.pid, tid: control.tid } : null,
+      root: root ? { hwnd: String(root.hwnd), pid: root.pid, tid: root.tid } : null });
+    if (!control || !root || root.pid === process.pid || control.pid === process.pid) { captureFailure = 'APP_UNREADABLE'; return null; }
+    const policy = require('./pasteSettings');
+    const executablePath = policy.windowExecutable(root.hwnd, root.pid);
+    const blocked = policy.isBlocked(executablePath);
+    const controlPath = control.pid === root.pid ? executablePath : policy.windowExecutable(control.hwnd, control.pid);
+    if (control.pid !== root.pid && (!controlPath || policy.pathKey(controlPath) !== policy.pathKey(executablePath))) {
+      captureFailure = controlPath ? 'TARGET_CHANGED' : 'APP_UNREADABLE'; return null;
+    }
+    if (!focus.matchesIdentity(control) || !focus.matchesIdentity(root)) { captureFailure = 'TARGET_CHANGED'; return null; }
+    const dropForeground = foregroundSnapshot(native, 'drop');
+    // Keep unverified controls for clipboard feedback. Every paste rechecks policy,
+    // including changes made after drop or while the snippet input prompt was open.
+    diag('drop-policy', { anywhere: policy.get().anywhere, blocked });
+    return Object.freeze({ control, root, executablePath, controlPath, dropForeground, x: physical.x, y: physical.y });
   } catch {
+    captureFailure = 'APP_UNREADABLE'; diag('capture', { ok: false, reason: captureFailure });
     return null;
   }
 }
 
-function validatePasteTarget(target, point, foreground = false) {
+function validatePasteTarget(target, point, foreground = false, attempt = createPasteAttempt(target)) {
   try {
     const native = nativePaste();
-    if (!native || !target || modifiersHeld()) return false;
+    diag('validation-start', { stage: foreground ? 'after-click' : 'before-click', native: Boolean(native), capturedTarget: Boolean(target) });
+    if (!native || !target) return refuse(attempt, attempt.reason || 'APP_UNREADABLE', 'validation-start');
+    // Diagnose the real target and blocklist before any other check short-circuits it.
+    const policy = require('./pasteSettings');
+    attempt.anywhere = policy.get().anywhere;
+    const executable = policy.windowExecutable(target.root.hwnd, target.root.pid);
+    attempt.pathUnreadable = !executable;
+    attempt.executablePath = executable || target.executablePath;
+    attempt.blocked = policy.isBlocked(executable);
+    const samePath = Boolean(executable && target.executablePath && policy.pathKey(executable) === policy.pathKey(target.executablePath));
+    diag('target-path-check', { executable, dropPath: target.executablePath, samePath, blocked: attempt.blocked, anywhere: attempt.anywhere });
+    foregroundSnapshot(native, foreground ? 'after-click' : 'before-click', target.dropForeground);
+    if (!executable || !target.executablePath) return refuse(attempt, 'APP_UNREADABLE', 'target-path-check');
+    if (attempt.blocked) return refuse(attempt, 'BLOCKLIST', 'blocklist');
+    if (modifiersHeld()) return refuse(attempt, getAsyncKeyState ? 'MODIFIER' : 'UNAVAILABLE', 'modifiers');
     const physical = require('electron').screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) });
     if (physical.x !== target.x || physical.y !== target.y ||
         BigInt(native.WindowFromPoint(physical) || 0) !== target.control.hwnd ||
-        BigInt(native.GetAncestor(target.control.hwnd, 2) || 0) !== target.root.hwnd ||
-        !editableControl(native, target.control.hwnd)) return false;
+        BigInt(native.GetAncestor(target.control.hwnd, 2) || 0) !== target.root.hwnd) return refuse(attempt, 'TARGET_CHANGED', 'target-hit');
+    diag('target-hit', { ok: true });
     const focus = require('./focus');
-    if (!focus.matchesIdentity(target.control) || !focus.matchesIdentity(target.root)) return false;
+    if (!focus.matchesIdentity(target.control) || !focus.matchesIdentity(target.root)) return refuse(attempt, 'TARGET_CHANGED', 'identity');
+    diag('identity', { ok: true, controlPid: target.control.pid, rootPid: target.root.pid });
+    if (target.control.pid !== target.root.pid) {
+      const childPath = policy.windowExecutable(target.control.hwnd, target.control.pid);
+      if (!childPath) return refuse(attempt, 'APP_UNREADABLE', 'child-process');
+      if (policy.isBlocked(childPath)) { attempt.executablePath = childPath; attempt.blocked = true; return refuse(attempt, 'BLOCKLIST', 'child-process'); }
+      if (!attempt.anywhere || policy.pathKey(childPath) !== policy.pathKey(executable)) return refuse(attempt, 'TARGET_CHANGED', 'child-process');
+      diag('child-process', { ok: true, path: childPath });
+    }
+    if (target.executablePath && executable && !samePath) return refuse(attempt, 'TARGET_CHANGED', 'target-path-check');
+    if (!editableControl(native, target.control.hwnd, attempt.anywhere, attempt)) return false;
+    if (!focus.matchesIdentity(target.control) || !focus.matchesIdentity(target.root)) return refuse(attempt, 'TARGET_CHANGED', 'identity-recheck');
+    diag('identity-recheck', { ok: true });
     if (!foreground) return true;
     const info = Buffer.alloc(72); // x64 GUITHREADINFO
     info.writeUInt32LE(info.length);
-    return focus.isForegroundWindow(target.root) && native.GetGUIThreadInfo(target.control.tid, info) !== 0 &&
-      info.readBigUInt64LE(16) === target.control.hwnd; // hwndFocus
+    // Xeni may own the foreground during its prompt; check only after the deliberate
+    // target click, never demand that drop-time and current foreground HWNDs match.
+    const isForeground = focus.isForegroundWindow(target.root);
+    diag('foreground-target', { ok: isForeground });
+    if (!isForeground) return refuse(attempt, 'FOCUS', 'foreground-target');
+    const read = native.GetGUIThreadInfo(target.control.tid, info);
+    const focused = read ? info.readBigUInt64LE(16) : 0n;
+    const ownWindow = (hwnd) => {
+      try {
+        return require('electron').BrowserWindow.getAllWindows().some((win) => {
+          if (win.isDestroyed()) return false;
+          const handle = win.getNativeWindowHandle();
+          return (handle.length >= 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE())) === hwnd;
+        });
+      } catch { return true; } // Cannot rule out Xeni: never authorize input.
+    };
+    if (!read || !focused || ownWindow(focused)) return refuse(attempt, 'FOCUS', 'focused-window');
+    const identity = focus.windowIdentity(focused);
+    const sameProcess = identity && identity.pid === target.control.pid && identity.pid !== process.pid;
+    const sameThread = identity && identity.tid === target.control.tid;
+    const sameRoot = BigInt(native.GetAncestor(focused, 2) || 0) === target.root.hwnd;
+    diag('focus-identity', { focusedHwnd: String(focused), pid: identity?.pid ?? null, tid: identity?.tid ?? null,
+      sameProcess: Boolean(sameProcess), sameThread: Boolean(sameThread), sameRoot });
+    if (!sameProcess || !sameThread || !sameRoot || !focus.matchesIdentity(identity)) return refuse(attempt, 'FOCUS', 'focus-identity');
+
+    let rule = focused === target.control.hwnd ? 'captured-control' : null;
+    if (!rule && focused === target.root.hwnd && target.root.pid === target.control.pid && target.root.tid === target.control.tid) {
+      const name = Buffer.alloc(512);
+      const length = native.GetClassNameW(target.control.hwnd, name, 256);
+      const cls = name.toString('utf16le', 0, Math.max(0, length) * 2);
+      if (/^(Chrome_RenderWidgetHost|Chrome_WidgetWin)/.test(cls)) rule = 'chromium-root';
+      diag('chromium-root-focus', { cls, matched: rule === 'chromium-root' });
+    }
+    if (!rule) {
+      let ancestor = focused;
+      for (let i = 0; i < 64 && ancestor; i++) {
+        ancestor = BigInt(native.GetAncestor(ancestor, 1) || 0); // GA_PARENT
+        if (ancestor === target.control.hwnd) { rule = 'captured-descendant'; break; }
+        if (ancestor === target.root.hwnd) break;
+      }
+    }
+    if (!rule) return refuse(attempt, 'FOCUS', 'focused-control');
+    if (rule === 'captured-descendant') {
+      const focusedPath = policy.windowExecutable(focused, identity.pid);
+      if (focusedPath && policy.isBlocked(focusedPath)) { attempt.executablePath = focusedPath; attempt.blocked = true; return refuse(attempt, 'BLOCKLIST', 'focused-child'); }
+      if (!focusedPath || policy.pathKey(focusedPath) !== policy.pathKey(executable)) return refuse(attempt, 'FOCUS', 'focused-child-path');
+      if (!editableControl(native, focused, attempt.anywhere, attempt)) return false;
+    }
+    // Process/path checks can take time. Require the same focused HWND and target
+    // foreground immediately afterward, including for the new Chromium root rule.
+    const recheck = Buffer.alloc(72); recheck.writeUInt32LE(recheck.length);
+    const stable = focus.matchesIdentity(target.control) && focus.matchesIdentity(target.root) && focus.matchesIdentity(identity)
+      && focus.isForegroundWindow(target.root) && !ownWindow(focused)
+      && native.GetGUIThreadInfo(target.control.tid, recheck) !== 0 && recheck.readBigUInt64LE(16) === focused;
+    diag('focused-control', { ok: stable, queryResult: read, capturedHwnd: String(target.control.hwnd), focusedHwnd: String(focused) });
+    if (!stable) return refuse(attempt, 'FOCUS', 'focus-recheck');
+    diag('focus-accepted', { rule, capturedHwnd: String(target.control.hwnd), focusedHwnd: String(focused) });
+    return true;
   } catch {
-    return false;
+    return refuse(attempt, 'APP_UNREADABLE', 'validation-exception');
   }
+}
+
+async function waitForPasteFocus(target, point, sequence, attempt) {
+  const deadline = Date.now() + 150;
+  for (let poll = 0; poll <= 10; poll++) {
+    if (clipboardSequence() !== sequence) return refuse(attempt, 'CLIPBOARD_CHANGED', 'clipboard-before-keys');
+    // A transient FOCUS result must not become the final fallback reason if a
+    // later poll succeeds or encounters a real modifier/identity/policy refusal.
+    const probe = { ...attempt, reason: null };
+    const valid = validatePasteTarget(target, point, true, probe);
+    diag('focus-poll', { poll, valid, reason: probe.reason || null });
+    if (valid) { Object.assign(attempt, probe); return true; }
+    const remaining = deadline - Date.now();
+    if (probe.reason !== 'FOCUS' || remaining <= 0 || poll === 10) { Object.assign(attempt, probe); return false; }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(15, remaining)));
+  }
+  return refuse(attempt, 'FOCUS', 'focus-timeout');
 }
 
 function mouseEvent(flags, x = 0, y = 0) {
@@ -241,19 +402,35 @@ async function clickSnippetPrompt(point) {
   }
 }
 
-async function pasteAtPoint(point, target, sequence) {
-  return inputAtPoint(point, false, target, sequence);
+async function pasteAtPoint(point, target, sequence, attempt = createPasteAttempt(target)) {
+  return inputAtPoint(point, false, target, sequence, attempt);
 }
 
-async function inputAtPoint(point, ownPrompt, pasteTarget, sequence) {
+function sendNative(native, count, bytes, stage, attempt) {
+  try {
+    native.SetLastError?.(0);
+    const inserted = native.SendInput(count, bytes, INPUT_SIZE);
+    const lastError = native.GetLastError?.() ?? null;
+    diag('SendInput', { stage, requested: count, inserted, lastError,
+      note: 'A zero lastError does not rule out Windows integrity-level input blocking.' });
+    if (inserted !== count) refuse(attempt, 'BLOCKED', `SendInput-${stage}`);
+    return inserted;
+  } catch {
+    diag('SendInput', { stage, requested: count, inserted: null, lastError: null, threw: true });
+    refuse(attempt, 'BLOCKED', `SendInput-${stage}`);
+    return 0;
+  }
+}
+
+async function inputAtPoint(point, ownPrompt, pasteTarget, sequence, attempt = {}) {
   const native = nativePaste();
   if (!native || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
-      isPointInsideXeni(point, !ownPrompt) !== ownPrompt) return false;
+      isPointInsideXeni(point, !ownPrompt) !== ownPrompt) return refuse(attempt, 'UNAVAILABLE', 'input-preconditions');
   let restore = null;
   let result = false;
   const held = new Map();
   const insert = (items) => {
-    const count = native.SendInput(items.length, Buffer.concat(items), INPUT_SIZE);
+    const count = sendNative(native, items.length, Buffer.concat(items), items.length === 4 ? 'paste-keys' : 'target-click', attempt);
     for (const event of items.slice(0, Math.max(0, Math.min(items.length, count)))) {
       if (event.readUInt32LE(0) === 1) {
         const key = event.readUInt16LE(8);
@@ -268,47 +445,56 @@ async function inputAtPoint(point, ownPrompt, pasteTarget, sequence) {
     return count === items.length;
   };
   try {
-    if (!ownPrompt && (!sequence || clipboardSequence() !== sequence || !validatePasteTarget(pasteTarget, point))) return false;
+    if (!ownPrompt) {
+      if (!sequence || clipboardSequence() !== sequence) return refuse(attempt, 'CLIPBOARD_CHANGED', 'clipboard-before-input');
+      if (!validatePasteTarget(pasteTarget, point, false, attempt)) return false;
+    }
     const { screen } = require('electron');
     const target = screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) });
     // Convert each display independently: multiplying a global DIP coordinate by one display's
     // scale factor is incorrect for mixed DPI and negative desktop origins.
     const displays = screen.getAllDisplays().map((display) => screen.dipToScreenRect(null, display.bounds));
-    if (!displays.length || !displays.every((b) => [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 0 && b.height > 0)) return false;
-    if (!displays.some((b) => target.x >= b.x && target.x < b.x + b.width && target.y >= b.y && target.y < b.y + b.height)) return false;
+    if (!displays.length || !displays.every((b) => [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 0 && b.height > 0)) return refuse(attempt, 'UNAVAILABLE', 'display-bounds');
+    if (!displays.some((b) => target.x >= b.x && target.x < b.x + b.width && target.y >= b.y && target.y < b.y + b.height)) return refuse(attempt, 'TARGET_CHANGED', 'target-display');
+    diag('display-bounds', { ok: true });
     const bounds = { x: Math.min(...displays.map((b) => b.x)), y: Math.min(...displays.map((b) => b.y)) };
     bounds.width = Math.max(...displays.map((b) => b.x + b.width)) - bounds.x;
     bounds.height = Math.max(...displays.map((b) => b.y + b.height)) - bounds.y;
     const cursor = {};
-    if (!native.GetCursorPos(cursor)) return false;
+    if (!native.GetCursorPos(cursor)) return refuse(attempt, 'UNAVAILABLE', 'cursor-position');
+    diag('cursor-position', { ok: true });
     const original = absolutePoint(cursor, bounds);
     restore = mouseEvent(ABSOLUTE_MOVE, original.x, original.y);
     const at = absolutePoint(target, bounds);
     // Recheck immediately before insertion, after coordinate and cursor preparation.
-    if (!ownPrompt && (clipboardSequence() !== sequence || !validatePasteTarget(pasteTarget, point))) return false;
+    if (!ownPrompt) {
+      if (clipboardSequence() !== sequence) return refuse(attempt, 'CLIPBOARD_CHANGED', 'clipboard-before-click');
+      if (!validatePasteTarget(pasteTarget, point, false, attempt)) return false;
+    }
     if (!insert([mouseEvent(ABSOLUTE_MOVE, at.x, at.y), mouseEvent(0x0002), mouseEvent(0x0004)])) return false;
-    await new Promise((resolve) => setTimeout(resolve, 80));
     if (ownPrompt) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
       result = true;
     } else {
-      if (clipboardSequence() !== sequence || !validatePasteTarget(pasteTarget, point, true)) return false;
+      if (!await waitForPasteFocus(pasteTarget, point, sequence, attempt)) return false;
       result = insert([keyEvent(0x11, false), keyEvent(0x56, false), keyEvent(0x56, true), keyEvent(0x11, true)]);
     }
   } catch {
+    refuse(attempt, 'UNAVAILABLE', 'input-exception');
     result = false;
   } finally {
     // Release only downs confirmed inserted by SendInput; retry boundedly if Windows is busy.
     for (const release of [...held.values()].reverse()) {
       let released = false;
-      for (let attempt = 0; attempt < 3 && !released; attempt++) {
-        try { released = native.SendInput(1, release, INPUT_SIZE) === 1; } catch { /* retry */ }
+      for (let retry = 0; retry < 3 && !released; retry++) {
+        released = sendNative(native, 1, release, 'release-held-input', attempt) === 1;
       }
       if (!released) console.warn('[xeni] input release was blocked by Windows');
       result = false;
     }
     if (restore) {
       try {
-        if (native.SendInput(1, restore, INPUT_SIZE) !== 1) result = false;
+        if (sendNative(native, 1, restore, 'restore-cursor', attempt) !== 1) result = false;
       } catch {
         result = false;
       }
@@ -327,6 +513,7 @@ module.exports = {
   pasteAtPoint,
   capturePasteTarget,
   validatePasteTarget,
+  createPasteAttempt,
   clipboardSequence,
   clickSnippetPrompt,
   on: (name, listener) => events.on(name, listener),

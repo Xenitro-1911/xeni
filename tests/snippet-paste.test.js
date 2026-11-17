@@ -26,6 +26,12 @@ function fixture() {
   };
   const native = {
     GetAsyncKeyState: () => 0,
+    WindowFromPoint: () => 10n, GetAncestor: () => 20n,
+    IsWindowEnabled: () => 1, IsWindowVisible: () => 1,
+    GetClassNameW: (_hwnd, buffer) => { buffer.write('Edit', 'utf16le'); return 4; },
+    GetWindowLongW: () => 1,
+    GetClipboardSequenceNumber: () => 1,
+    GetGUIThreadInfo: (_tid, info) => { info.writeBigUInt64LE(10n, 16); return 1; },
     GetCursorPos: (p) => { Object.assign(p, { x: -100, y: 200 }); return state.cursorOK ? 1 : 0; },
     SendInput: (count, data, size) => {
       if (state.throwNative) throw Error('native failure');
@@ -36,9 +42,12 @@ function fixture() {
   const koffi = { sizeof: () => 8, struct: (s) => s, pointer: (s) => s, out: (s) => s, load: () => ({ func: (_, name) => native[name] }) };
   const input = load('input.js', {
     electron, koffi, './sysdll': { systemDll: (name) => name }, './errors': { describeError: String },
-    './focus': { isForegroundOutsideXeni: () => state.foreground },
+    './focus': { isForegroundOutsideXeni: () => state.foreground,
+      windowIdentity: (hwnd) => ({ hwnd, pid: 99, tid: 5, created: 1n }), matchesIdentity: () => true,
+      isForegroundWindow: () => state.foreground },
+    './pasteSettings': { windowExecutable: () => 'C:\\Apps\\Editor.exe', pathKey: (v) => v, isBlocked: () => false, get: () => ({ anywhere: false }) },
   }, { setTimeout: (resolve, delay) => { state.delay = delay; resolve(); } });
-  return { state, input };
+  return { state, input, paste: (point) => input.pasteAtPoint(point, input.capturePasteTarget(point), 1) };
 }
 
 async function main() {
@@ -52,9 +61,9 @@ async function main() {
   assert.equal(k.offsetof(mi, 'dwFlags'), 12);
   assert.equal(k.offsetof(ki, 'dwFlags'), 4);
 
-  const { state, input } = fixture();
-  assert.equal(await input.pasteAtPoint({ x: -200, y: 200 }), true);
-  assert.equal(state.delay, 80);
+  const { state, input, paste: pasteInput } = fixture();
+  assert.equal(await pasteInput({ x: -200, y: 200 }), true);
+  assert.equal(state.delay, null); // Immediate verified focus needs no post-click sleep.
   assert.deepEqual(state.calls.map((c) => c.count), [3, 4, 1]);
   state.calls.forEach((c) => { assert.equal(c.size, 40); assert.equal(c.data.length, c.count * 40); });
   const click = state.calls[0].data;
@@ -76,7 +85,7 @@ async function main() {
     if (mode === 'cursor') f.state.cursorOK = false;
     if (mode === 'throw') f.state.throwNative = true;
     if (mode === 'inside') f.state.inside = true;
-    assert.equal(await f.input.pasteAtPoint(mode === 'offscreen' ? { x: 99999, y: 0 } : { x: 50, y: 50 }), false, mode);
+    assert.equal(await f.paste(mode === 'offscreen' ? { x: 99999, y: 0 } : { x: 50, y: 50 }), false, mode);
     if (mode === 'foreground' || mode === 'click') assert.deepEqual(f.state.calls.map((c) => c.count), [3, 1]);
     if (mode === 'inside' || mode === 'offscreen' || mode === 'cursor') assert.equal(f.state.calls.length, 0);
   }
@@ -100,25 +109,26 @@ async function main() {
   const focus = load('focus.js', {
     electron: { BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, getNativeWindowHandle: () => hwnd }] } },
     './sysdll': { systemDll: (name) => name }, './errors': { describeError: String },
-    koffi: { opaque: () => ({}), pointer: () => ({}), load: () => ({ func: (_, name) => name === 'GetForegroundWindow' ? () => { if (foreground === -1n) throw Error('native error'); return foreground; } : () => 1 }) },
+    koffi: { opaque: () => ({}), pointer: () => ({}), out: (value) => value, load: () => ({ func: (_, name) => name === 'GetForegroundWindow' ? () => { if (foreground === -1n) throw Error('native error'); return foreground; } : () => 1 }) },
   });
   assert.equal(focus.isForegroundOutsideXeni(), true);
   for (const value of [42n, 0n, -1n]) { foreground = value; assert.equal(focus.isForegroundOutsideXeni(), false); }
 
   let now = 0, resolvePaste, inside = false, clipboard = 'old', throws = false;
   const paste = load('paste.js', {
-    electron: { clipboard: { writeText: (text) => { clipboard = text; } } },
+    electron: { ClipboardItem: class {}, clipboard: { read: async () => [], clear: () => { clipboard = ''; }, writeText: (text) => { clipboard = text; } } },
     perf_hooks: { performance: { now: () => now } },
-    './input': { isPointInsideXeni: () => inside, pasteAtPoint: () => { if (throws) throw Error('unavailable'); return new Promise((resolve) => { resolvePaste = resolve; }); } },
+    './input': { clipboardSequence: () => 1, validatePasteTarget: () => true, isPointInsideXeni: () => inside, pasteAtPoint: () => { if (throws) throw Error('unavailable'); return new Promise((resolve) => { resolvePaste = resolve; }); } },
   });
   const point = { x: 10, y: 20 };
   for (const [text, p] of [[null, point], ['x'.repeat(10001), point], ['a', { x: Infinity, y: 0 }]]) assert.equal((await paste.deliverSnippetText(text, p)).ok, false);
   inside = true; assert.equal((await paste.deliverSnippetText('inside', point)).ok, false); assert.equal(clipboard, 'old'); inside = false;
   const first = paste.deliverSnippetText('first', point);
+  await new Promise(setImmediate);
   assert.equal((await paste.deliverSnippetText('overlap', point)).ok, false); assert.equal(clipboard, 'first');
-  resolvePaste(true); assert.equal((await first).method, 'paste'); assert.equal(clipboard, 'first');
-  now = 499; assert.equal((await paste.deliverSnippetText('early', point)).ok, false); assert.equal(clipboard, 'first');
-  now = 500; const fallback = paste.deliverSnippetText('fallback', point); resolvePaste(false); assert.equal((await fallback).method, 'clipboard'); assert.equal(clipboard, 'fallback');
+  resolvePaste(true); assert.equal((await first).method, 'paste'); assert.equal(clipboard, '');
+  now = 499; assert.equal((await paste.deliverSnippetText('early', point)).ok, false); assert.equal(clipboard, '');
+  now = 500; const fallback = paste.deliverSnippetText('fallback', point); await new Promise(setImmediate); resolvePaste(false); assert.equal((await fallback).method, 'clipboard'); assert.equal(clipboard, 'fallback');
   now = 1000; throws = true; const failed = await paste.deliverSnippetText('native error', point); assert.equal(failed.ok, true); assert.equal(failed.method, 'clipboard'); assert.equal(clipboard, 'native error');
   console.log('snippet paste: ABI, exact input sequence, DPI/negative desktop, restore/failure paths, validation, clipboard fallback and throttling passed');
 }

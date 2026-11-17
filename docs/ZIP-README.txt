@@ -31,8 +31,11 @@ is deleted. Temporary shelf files use your Windows temporary directory.
 Copies launched by the same Windows user share the same data and startup
 entry. Keep only one active copy.
 
-Snippet delivery uses automatic paste only for recognized writable native
-Edit/RichEdit controls whose original identity can still be verified.
+Settings > Snippets defaults to Paste into any app, with an empty Never
+paste into list of executable paths. Turning the switch off requires a
+verified writable native Edit/RichEdit control. Blocks always copy only.
+The old trusted-app entries are removed, not converted into blocks.
+Window and process identity, focus and other paste safeguards still apply.
 For other controls, administrator apps, changed targets, or held modifier
 keys, Xeni leaves the snippet on the clipboard and asks you to paste it
 manually with Ctrl+V. Successful automatic paste restores the previous

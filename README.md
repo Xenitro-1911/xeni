@@ -103,12 +103,27 @@ Snippet drag-out delivery (`src/main/paste.js` → `src/main/input.js`) leaves t
 clipboard, clicks the main-process release point, waits 80 ms, and sends only Ctrl+V after
 `focus.js` confirms the foreground window is outside Xeni. It rejects Xeni window bounds,
 serializes delivery and allows at most one run per 500 ms. No delivery IPC accepts text or
-coordinates for pasting into other apps. `input.js` binds exactly `GetAsyncKeyState` (the existing
-left-button watcher), `SendInput`, and `GetCursorPos` from System32 user32.dll; the paste path
-adds only the latter two. `focus.js` binds exactly `GetForegroundWindow`, `IsWindow`,
-`IsWindowVisible`, `IsIconic`, and `SetForegroundWindow`. Electron screen
-conversion handles DIP release points and mixed-DPI virtual desktop bounds. Elevated targets
-may reject injection; the clipboard remains available for manual paste. No old clipboard is restored.
+coordinates for pasting into other apps. `input.js` binds `GetAsyncKeyState`, `SendInput`,
+`GetCursorPos`, `WindowFromPoint`, `GetAncestor`, `GetClassNameW`, `IsWindowEnabled`,
+`IsWindowVisible`, `GetWindowLongW`, `GetGUIThreadInfo`, and `GetClipboardSequenceNumber`
+from System32 user32.dll. `focus.js` binds `GetForegroundWindow`, `IsWindow`,
+`IsWindowVisible`, `IsIconic`, `SetForegroundWindow`, `GetWindowThreadProcessId`,
+`OpenProcess`, `GetProcessTimes`, and `CloseHandle` for exact window/process identity.
+`pasteSettings.js` binds `QueryFullProcessImageNameW`, `GetWindowThreadProcessId`, `OpenProcess`
+and `CloseHandle` to enforce the never-paste list by full executable path. It uses limited
+query rights and always closes process handles. Temporary elevation diagnosis binds
+`OpenProcessToken` and `GetTokenInformation` (query only, with token handles closed).
+`input.js` also binds `GetForegroundWindow`, `SetLastError` and `GetLastError` for temporary
+foreground and native-input diagnostics. Every diagnostic starts `TEMP-DIAG`; no snippet
+text or clipboard contents are logged.
+The [snippet paste settings](docs/snippet-paste.md) default to **Paste into any app** with an
+empty **Never paste into** list. Turning the switch off restores strict editable-control
+verification. Blocks always win; the old trusted-app data is deleted on migration, never
+converted into blocks. Other identity, focus, modifier and clipboard safeguards remain.
+Electron screen conversion handles DIP release
+points and mixed-DPI virtual desktop bounds. Elevated targets may reject injection; the
+clipboard remains available for manual paste. Successful paste restores the previous clipboard
+after a short delay unless another application changed it.
 
 Only an active snippet prompt from an external drop may request one focus click, using its
 one-shot main-process token and a validated field rectangle inside Xeni. Ordinary Electron

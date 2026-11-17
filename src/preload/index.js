@@ -238,6 +238,14 @@ contextBridge.exposeInMainWorld('xeni', {
   // answer, and main's events (ask for the input, stop asking, done). Snippets are named by id;
   // main validates everything again.
   snippets: {
+    // BEGIN SNIPPETS PASTE SETTINGS — arguments are validated again in main.
+    getPasteSettings: () => ipcRenderer.invoke('xeni:snippets:getPasteSettings'),
+    setPasteAnywhere: (anywhere) => ipcRenderer.invoke('xeni:snippets:setPasteAnywhere', typeof anywhere === 'boolean' ? anywhere : null),
+    pickAndAddBlockedApp: () => ipcRenderer.invoke('xeni:snippets:pickAndAddBlockedApp'),
+    addBlockedApp: (path) => ipcRenderer.invoke('xeni:snippets:addBlockedApp', typeof path === 'string' && path.length <= 1024 ? path : null),
+    removeBlockedApp: (path) => ipcRenderer.invoke('xeni:snippets:removeBlockedApp', typeof path === 'string' && path.length <= 1024 ? path : null),
+    getSuggestedBlockedApps: () => ipcRenderer.invoke('xeni:snippets:getSuggestedBlockedApps'),
+    // END SNIPPETS PASTE SETTINGS
     list: () => ipcRenderer.invoke('xeni:snippets-list'),
     save: (input) =>
       ipcRenderer.invoke('xeni:snippets-save', {

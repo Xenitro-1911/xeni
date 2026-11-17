@@ -1,0 +1,92 @@
+/* Settings: the Snippets category (categories/snippets.js). */
+.snip-list {
+  margin-top: 4px;
+}
+
+.snip-empty {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 12.5px;
+}
+
+.snip-row {
+  min-height: 46px;
+}
+
+.snip-path {
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.snip-row .settings-row-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.snip-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.snip-error {
+  color: #ff9a8f;
+  font-size: 12px;
+}
+
+.snip-error[hidden],
+.snip-suggested[hidden] {
+  display: none;
+}
+
+.snip-suggested {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.snip-suggested-label {
+  margin-right: 2px;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 11.5px;
+}
+
+.snip-chip {
+  height: 26px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 13px;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.85);
+  font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  cursor: default;
+}
+
+.snip-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.snip-toggle-error {
+  margin-top: 6px;
+}
+
+.snip-toggle-error[hidden] {
+  display: none;
+}
+
+.snip-intro {
+  margin-bottom: 8px;
+  font-size: 12px;
+}
