@@ -39,6 +39,7 @@ const MAX_REMINDERS = 500;
 const MAX_TITLE_CHARS = 200;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const SAVE_DEBOUNCE_MS = 400;
+const SAVE_RETRY_MS = 5000; // after a failed save (the file may be held by a scanner for a moment)
 const MAX_SNOOZE_MINUTES = 7 * 24 * 60;
 const MAX_TIMEOUT_MS = 0x7fffffff; // setTimeout's limit (~24.8 days): a later moment re-arms then
 const TIMER_SLACK_MS = 20; // fire just after the moment, never just before it
@@ -115,7 +116,14 @@ function sanitizeStored(entry, seen) {
     createdAt,
     updatedAt,
     notifiedFor: moment(entry.notifiedFor),
+    anchorDay: repeat === 'monthly' && Number.isInteger(entry.anchorDay) && entry.anchorDay >= 1 && entry.anchorDay <= 31 ? entry.anchorDay : anchorOf({ repeat, dueAt }),
   };
+}
+
+// The day of the month a monthly series is on (a stored dueAt may carry a clamped day: Feb 28 of
+// a series on the 31st, which is why it is kept); null for any other reminder.
+function anchorOf(r) {
+  return r.repeat === 'monthly' && r.dueAt ? new Date(r.dueAt).getDate() : null;
 }
 
 // What the renderer gets: the public fields only, as a fresh object.
@@ -221,7 +229,15 @@ async function flushSaves() {
         if (await writeAtomic(file, text)) lastGoodJson = text;
       } catch (err) {
         console.error('[xeni] reminders: could not save:', describeError(err));
-        break; // the next change tries again
+        dirty = true; // not written: the quit's flush still has it, and it is tried again soon
+        if (!stopped) {
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(() => {
+            saveTimer = null;
+            flushSaves().catch(() => {});
+          }, SAVE_RETRY_MS);
+        }
+        break;
       }
     }
   } finally {
@@ -231,7 +247,7 @@ async function flushSaves() {
 
 // Quitting: a pending save is written now.
 function flushSync() {
-  if (!dirty) return;
+  if (!dirty && !saving) return; // (an async write still under way may not finish before quit)
   dirty = false;
   const file = dataFile();
   const text = serialize();
@@ -312,24 +328,32 @@ function settleNotified(r, now) {
 
 // --- Launch ------------------------------------------------------------------------------------
 
+// A repeating reminder moves to its next occurrence after `now` (snooze and announcement cleared).
+// False when it has none.
+function advance(r, now) {
+  const next = toTime(r.dueAt) > now ? r.dueAt : dates.nextOccurrence(r.dueAt, r.repeat, now, r.anchorDay);
+  if (!next) return false;
+  r.dueAt = next;
+  r.snoozedUntil = null;
+  r.notifiedFor = null;
+  r.updatedAt = nowIso();
+  return true;
+}
+
 function catchUp() {
   const now = Date.now();
   const missed = [];
   let changed = false;
   for (const r of reminders) {
     const moment = momentOf(r);
-    if (!moment || toTime(moment) > now || announced(r, moment)) continue;
-    if (r.repeat !== 'none' && r.dueAt) {
-      const next = toTime(r.dueAt) > now ? r.dueAt : dates.nextOccurrence(r.dueAt, r.repeat, now);
-      if (next) {
-        r.dueAt = next;
-        r.snoozedUntil = null;
-        r.notifiedFor = null;
-        r.updatedAt = nowIso();
-        changed = true;
-        continue;
-      }
+    if (!moment || toTime(moment) > now) continue;
+    // A repeating one that was announced has had its alert window (it cannot outlive a restart):
+    // it moves on like one that was never announced.
+    if (r.repeat !== 'none' && r.dueAt && advance(r, now)) {
+      changed = true;
+      continue;
     }
+    if (announced(r, moment)) continue;
     r.notifiedFor = moment;
     missed.push(r.id);
     changed = true;
@@ -377,6 +401,7 @@ function create(data) {
     updatedAt: stamp,
     notifiedFor: null,
   };
+  r.anchorDay = anchorOf(r);
   settleNotified(r, now);
   reminders.push(r);
   commit();
@@ -404,9 +429,11 @@ function update(id, patch) {
     next.repeat = patch.repeat;
   }
   const dueChanged = next.dueAt !== r.dueAt;
+  const repeatBefore = r.repeat;
   r.title = next.title;
   r.dueAt = next.dueAt;
   r.repeat = next.dueAt ? next.repeat : 'none';
+  if (dueChanged || r.repeat !== repeatBefore) r.anchorDay = anchorOf(r); // a new date or repeat: a new anchor
   if (dueChanged) {
     r.snoozedUntil = null;
     settleNotified(r, Date.now());
@@ -434,7 +461,7 @@ function setDone(id) {
   const r = find(id);
   if (!r) return null;
   const now = Date.now();
-  const next = r.repeat !== 'none' && r.dueAt ? dates.nextOccurrence(r.dueAt, r.repeat, Math.max(now, toTime(r.dueAt))) : null;
+  const next = r.repeat !== 'none' && r.dueAt ? dates.nextOccurrence(r.dueAt, r.repeat, Math.max(now, toTime(r.dueAt)), r.anchorDay) : null;
   if (next) {
     r.dueAt = next;
     r.snoozedUntil = null;
@@ -447,6 +474,20 @@ function setDone(id) {
   reminders = reminders.filter((item) => item !== r);
   commit();
   return { ...copy, deleted: true };
+}
+
+// The alert of a repeating reminder ended without Done or Snooze (it timed out, Esc, a click): the
+// series moves on to its next occurrence now, so it keeps repeating. Anything else (not
+// repeating, not announced, moved on already, due later): nothing. True when it moved.
+function alertEnded(id) {
+  const r = find(id);
+  if (!r || r.repeat === 'none' || !r.dueAt) return false;
+  const now = Date.now();
+  const moment = momentOf(r);
+  if (!moment || toTime(moment) > now || !announced(r, moment)) return false;
+  if (!advance(r, now)) return false;
+  commit();
+  return true;
 }
 
 // minutes: a whole number, 1 to MAX_SNOOZE_MINUTES. The reminder, or null.
@@ -493,4 +534,4 @@ function stop() {
   flushSync();
 }
 
-module.exports = { MAX_REMINDERS, MAX_TITLE_CHARS, MAX_SNOOZE_MINUTES, isId, init, list, create, update, remove, setDone, snooze, rendererReady, checkNow, stop };
+module.exports = { MAX_REMINDERS, MAX_TITLE_CHARS, MAX_SNOOZE_MINUTES, isId, init, list, create, update, remove, setDone, snooze, alertEnded, rendererReady, checkNow, stop };

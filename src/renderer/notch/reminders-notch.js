@@ -205,7 +205,9 @@ window.XeniReminders.modules.notch = {
         stage.classList.contains('dragging') ||
         stage.classList.contains('notch-intro') ||
         document.documentElement.classList.contains('swapping') ||
-        (longIsland.prompt !== null && longIsland.prompt !== alertEl)
+        // Another prompt has the island, except the agents' permission card, which a reminder may
+        // pre-empt (the card comes back after it: agents-notch.js)
+        (longIsland.prompt !== null && longIsland.prompt !== alertEl && !longIsland.prompt.classList.contains('agents-card'))
       );
     }
 
@@ -274,7 +276,7 @@ window.XeniReminders.modules.notch = {
     async function goToNotch() {
       visit.going = true;
       startSettling();
-      const arrived = await window.xeni.zipVisitNotch().catch(() => false);
+      const arrived = await window.xeni.zipVisitNotch('reminders').catch(() => false);
       visit.going = false;
       visit.here = arrived === true;
       if (!visit.here) return; // couldn't go: the alerts wait for the next change
@@ -285,7 +287,7 @@ window.XeniReminders.modules.notch = {
     function leaveNotch() {
       visit.here = false;
       startSettling();
-      window.xeni.zipLeaveNotch();
+      window.xeni.zipLeaveNotch('reminders');
     }
 
     // The shown alert's words: one reminder (its title, with Done and Snooze), several (one line
@@ -346,6 +348,11 @@ window.XeniReminders.modules.notch = {
 
     function afterStop(result) {
       if (!result) return;
+      // Ended without Done or Snooze (timeout, Esc, a click): a repeating reminder moves on (main
+      // ignores one that does not repeat or has moved already).
+      if (['timeout', 'esc', 'click'].includes(result.reason) && result.item.kind === 'due') {
+        for (const r of result.item.reminders) api.alertEnded(r.id);
+      }
       clearTimeout(alertTimer);
       alertTimer = null;
       stopAlarm();

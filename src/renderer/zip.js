@@ -187,7 +187,7 @@ const zipSlide = { token: 0, running: false, startedAt: 0, animations: [] };
 let zipVisualTimer = null;
 
 // The next reminder's slide (system.js longIsland.next) moves with them while it exists.
-const zipSlides = () => [['media', niMediaContent], ['system', systemLine], ...(longIsland.next ? [['next', longIsland.next]] : []), ['prompt', zipPrompt]];
+const zipSlides = () => [['media', niMediaContent], ['system', systemLine], ...(longIsland.sessions ? [['sessions', longIsland.sessions]] : []), ...(longIsland.next ? [['next', longIsland.next]] : []), ['prompt', zipPrompt]];
 
 // The long island is free again (the flow ended or was reset): reminders-notch.js shows any
 // alert it held back. A plain DOM event, so nothing here depends on that file.
@@ -314,7 +314,7 @@ function zipCheckVisuals(phase) {
   } else {
     if (zipPrompt.isConnected && inPlace(zipPrompt)) problems.push('prompt: still in place');
     // Another prompt (a reminder alert) or the next reminder may be what shows now.
-    const current = longIsland.prompt || (longIsland.current === 'next' && longIsland.next) || (!longIsland.media || longIsland.current === 'system' ? systemLine : niMediaContent);
+    const current = longIsland.prompt || (longIsland.current === 'sessions' && longIsland.sessions) || (longIsland.current === 'next' && longIsland.next) || (!longIsland.media || longIsland.current === 'system' ? systemLine : niMediaContent);
     const name = current === systemLine ? 'system line' : current === niMediaContent ? 'media' : 'another slide';
     if (!inPlace(current)) problems.push(`${name}: not in place`);
   }
@@ -407,7 +407,7 @@ function zipResetAll(reason) {
   releaseKeyboard('zip');
   if (typeof longIsland === 'object' && longIsland.prompt === zipPrompt) showZipPromptSlide(false, true);
   if (flow && flow.tripped) startSettling();
-  window.xeni.zipLeaveNotch(); // a visit still on its way is sent home when it arrives (openZipPrompt)
+  window.xeni.zipLeaveNotch('zip'); // a visit still on its way is sent home when it arrives (openZipPrompt)
   // The notch is shown again: the sampler and the privacy poller are told so (sent even if
   // unchanged, so they can't be left paused).
   if (typeof updateSystemWatch === 'function') {
@@ -515,7 +515,12 @@ function zipDrop(paths) {
     tripped: false,
     arrived: false,
   };
-  zipAddPaths(flow, zipNewPaths(flow, paths).slice(0, ZIP_MAX_PENDING));
+  const fresh = zipNewPaths(flow, paths);
+  if (fresh.length > ZIP_MAX_PENDING) {
+    shakeMascot(); // too many for one zip: the whole drop is refused
+    return;
+  }
+  zipAddPaths(flow, fresh);
   zipFlow = flow;
   islandPromptHeld = true;
   setZipStage(flow, 'starting');
@@ -611,13 +616,13 @@ async function openZipPrompt(flow) {
   if (isCircle()) {
     flow.tripped = true;
     startSettling();
-    const arrived = await window.xeni.zipVisitNotch().catch(() => false);
+    const arrived = await window.xeni.zipVisitNotch('zip').catch(() => false);
     flow.arrived = arrived === true;
     if (zipFlow !== flow || flow.stage !== 'starting') {
       // It ended on the way (a refusal or reset): back to the dock now that it has arrived.
       if (flow.arrived) {
         startSettling();
-        window.xeni.zipLeaveNotch();
+        window.xeni.zipLeaveNotch('zip');
       }
       return;
     }
@@ -723,7 +728,7 @@ async function closeZipPrompt(flow, failed) {
     // Docked: the slide back first, then home (still busy meanwhile).
     await zipWait(ZIP_SLIDE_MS);
     startSettling();
-    window.xeni.zipLeaveNotch();
+    window.xeni.zipLeaveNotch('zip');
   }
   endZipFlow(flow);
 }

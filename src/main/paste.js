@@ -112,8 +112,9 @@ async function deliverSnippetText(text, point) {
       await new Promise((resolve) => setTimeout(resolve, 350));
       if (input.clipboardSequence() === ownSequence) {
         try {
+          // Only what was there is put back. An empty snapshot may be a clipboard with nothing Xeni
+          // could read (files, other formats): clearing it would destroy that, so it is left alone.
           if (previous.length) await clipboard.write(previous);
-          else clipboard.clear();
         } catch {
           console.warn('[xeni] pasted snippet, but the previous clipboard could not be restored');
         }

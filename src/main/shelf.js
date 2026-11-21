@@ -526,6 +526,13 @@ async function adoptFile(sourcePath, fileName) {
   onChange();
 }
 
+// Whether the item is a file in the shelf's own temp folder (a zip, an image): Xeni's only copy.
+function isOwnCopy(item) {
+  if (!item || typeof item.path !== 'string') return false;
+  const relative = path.relative(tempDir(), item.path);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
 function get(id) {
   return items.find((entry) => entry.id === id) || null;
 }
@@ -569,6 +576,7 @@ module.exports = {
   remove,
   clear,
   adoptFile,
+  isOwnCopy,
   get,
   list,
   dragIcon,

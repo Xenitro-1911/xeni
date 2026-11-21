@@ -11,6 +11,7 @@
 //   icon     inline SVG markup (a constant, never user data), drawn in currentColor
 //   color    the dot's accent colour, from FEATURE_COLORS
 //   badge    optional () => number | null: a small count on the dot (hidden for 0 or null)
+//   badgeAlert  optional () => boolean: the badge is red (something needs the user)
 //   detail   optional () => string: the preview's second line
 //   content  optional: the element shown in the feature's layer; without it the feature has no
 //            layer of its own (clicking its dot only calls onOpen, e.g. to show a view in island 2)
@@ -31,6 +32,9 @@ const FEATURE_COLORS = {
   wallpapers: '#7b52d6',
   snippets: '#e0a526',
   reminders: '#1f9e96',
+  ocr: '#a8742f', // bronze
+  colors: '#c0507a', // rose
+  agents: '#e8722a', // burnt orange: not blue, green, red or pink, which mean working, done, attention and zip
 };
 
 const I1_HOME = 'home';
@@ -106,6 +110,7 @@ function refreshFeatureBadges() {
     const value = entry.badge ? entry.badge() : null;
     const badge = entry.dot.querySelector('.feature-badge');
     badge.hidden = !value;
+    badge.classList.toggle('alert', Boolean(value && entry.badgeAlert && entry.badgeAlert()));
     badge.textContent = value ? (value > 99 ? '99+' : String(value)) : '';
   }
 }

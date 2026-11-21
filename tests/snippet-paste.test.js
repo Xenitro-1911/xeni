@@ -126,8 +126,8 @@ async function main() {
   const first = paste.deliverSnippetText('first', point);
   await new Promise(setImmediate);
   assert.equal((await paste.deliverSnippetText('overlap', point)).ok, false); assert.equal(clipboard, 'first');
-  resolvePaste(true); assert.equal((await first).method, 'paste'); assert.equal(clipboard, '');
-  now = 499; assert.equal((await paste.deliverSnippetText('early', point)).ok, false); assert.equal(clipboard, '');
+  resolvePaste(true); assert.equal((await first).method, 'paste'); assert.equal(clipboard, 'first'); // an empty snapshot is never answered with clipboard.clear()
+  now = 499; assert.equal((await paste.deliverSnippetText('early', point)).ok, false); assert.equal(clipboard, 'first');
   now = 500; const fallback = paste.deliverSnippetText('fallback', point); await new Promise(setImmediate); resolvePaste(false); assert.equal((await fallback).method, 'clipboard'); assert.equal(clipboard, 'fallback');
   now = 1000; throws = true; const failed = await paste.deliverSnippetText('native error', point); assert.equal(failed.ok, true); assert.equal(failed.method, 'clipboard'); assert.equal(clipboard, 'native error');
   console.log('snippet paste: ABI, exact input sequence, DPI/negative desktop, restore/failure paths, validation, clipboard fallback and throttling passed');

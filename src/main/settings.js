@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 const { describeError } = require('./errors');
+const { quarantine } = require('./quarantine');
 
 const MAX_FILE_BYTES = 64 * 1024;
 const SAVE_DEBOUNCE_MS = 300;
@@ -41,7 +42,13 @@ const STORED = {
 let data = defaults();
 let saveTimer = null;
 let saving = false;
-let dirty = false;
+// A change is "saved" only once it is in the renamed file: version counts changes, savedVersion the
+// last one known to be on disk, so a failed or interrupted write (or a quit during one) leaves the
+// data dirty and it is written again.
+let version = 0;
+let savedVersion = 0;
+const isDirty = () => savedVersion !== version;
+let writeBlocked = false; // an unusable file could not be set aside: never write over it
 let stopped = false;
 let legacyPasteData = false;
 const publicKeys = new Map(); // key -> { type, readOnly, validate, get, set }
@@ -70,12 +77,27 @@ function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
+// An unusable settings.json is renamed to settings.json.bad-<time> (never overwritten unseen) and the
+// defaults are used.
+function setAside(file, why) {
+  const moved = quarantine(file);
+  if (moved) console.warn(`[xeni] settings: settings.json ${why}; kept as ${path.basename(moved)}`);
+  else writeBlocked = true;
+  return defaults();
+}
+
 function load() {
   try {
     const file = settingsFile();
-    if (fs.statSync(file).size > MAX_FILE_BYTES) return defaults();
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return defaults();
+    if (fs.statSync(file).size > MAX_FILE_BYTES) return setAside(file, 'is too large');
+    let saved;
+    try {
+      saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      if (err instanceof SyntaxError) return setAside(file, 'is not valid JSON');
+      throw err;
+    }
+    if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return setAside(file, 'is not a settings object');
     // Old trusted apps must be deleted, never interpreted as apps to block.
     legacyPasteData = Object.hasOwn(saved, 'snippets.pasteApps') || Object.hasOwn(saved, 'snippets.pasteAppsSeeded');
     const result = defaults();
@@ -84,14 +106,15 @@ function load() {
     }
     return result;
   } catch (err) {
-    if (err.code !== 'ENOENT') console.warn('[xeni] settings: could not read settings.json:', describeError(err));
-    return defaults(); // missing or unreadable: the defaults
+    if (err.code === 'ENOENT') return defaults(); // missing: the defaults
+    console.warn('[xeni] settings: could not read settings.json:', describeError(err));
+    return setAside(settingsFile(), 'could not be read'); // unreadable: set aside, then the defaults
   }
 }
 
 function scheduleSave() {
-  dirty = true;
-  if (stopped) return;
+  version++;
+  if (stopped || writeBlocked) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -107,12 +130,13 @@ async function flushSaves() {
   const file = settingsFile();
   const temp = `${file}.tmp`;
   try {
-    while (dirty && !stopped) {
-      dirty = false;
+    while (isDirty() && !stopped) {
+      const writing = version;
       try {
         await fs.promises.writeFile(temp, JSON.stringify(data, null, 2));
         if (stopped) break; // the quit's sync write has the latest
         await fs.promises.rename(temp, file);
+        savedVersion = writing; // only now is it on disk
       } catch (err) {
         console.error('[xeni] settings: could not save:', describeError(err));
         break;
@@ -124,12 +148,13 @@ async function flushSaves() {
 }
 
 function flushSync() {
-  if (!dirty) return;
-  dirty = false;
+  if (!isDirty() || writeBlocked) return;
   const file = settingsFile();
   try {
+    const writing = version;
     fs.writeFileSync(`${file}.quit.tmp`, JSON.stringify(data, null, 2));
     fs.renameSync(`${file}.quit.tmp`, file);
+    savedVersion = writing;
   } catch (err) {
     console.error('[xeni] settings: could not save on quit:', describeError(err));
   }
@@ -235,7 +260,7 @@ function onChange(fn) {
 
 function init() {
   data = load();
-  if (legacyPasteData) { dirty = true; flushSync(); } // Persist migration immediately, even without later edits.
+  if (legacyPasteData) { version++; flushSync(); } // Persist migration immediately, even without later edits.
   require('./pasteSettings').init(module.exports); // SNIPPETS PASTE SETTINGS: persistence + scoped IPC.
 }
 

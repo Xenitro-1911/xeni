@@ -75,6 +75,31 @@ contextBridge.exposeInMainWorld('xeni', {
   },
   shelfAdd: (items) => ipcRenderer.send('xeni:shelf-add', items),
   shelfClear: () => ipcRenderer.send('xeni:shelf-clear'),
+  // Screen OCR: the dot starts it (main runs it all); what it read comes back as shelf descriptors.
+  ocrStart: () => ipcRenderer.send('xeni:ocr-start'),
+  onOcrReset: (callback) => {
+    ipcRenderer.on('xeni:ocr-reset', () => callback());
+  },
+  onOcrEnded: (callback) => {
+    ipcRenderer.on('xeni:ocr-ended', () => callback());
+  },
+  onOcrItems: (callback) => {
+    ipcRenderer.on('xeni:ocr-items', (_event, items) => callback(items));
+  },
+  // Eyedropper: the saved colours, picking (main hides Xeni and runs it all), removing and copying. The page
+  // names a colour by id (and, in a palette, its index); main looks the hex up itself.
+  colorsList: () => ipcRenderer.invoke('xeni:colors-list'),
+  colorsPickSingle: () => ipcRenderer.invoke('xeni:colors-pick-single'),
+  colorsPickPalette: () => ipcRenderer.invoke('xeni:colors-pick-palette'),
+  colorsRemove: (id) => ipcRenderer.invoke('xeni:colors-remove', String(id)),
+  colorsCopy: (id, index) => ipcRenderer.invoke('xeni:colors-copy', String(id), Number.isInteger(index) ? index : undefined),
+  onColorsChanged: (callback) => {
+    ipcRenderer.on('xeni:colors-changed', (_event, items) => callback(items));
+  },
+  onColorPickEnded: (callback) => {
+    ipcRenderer.on('xeni:color-pick-ended', () => callback());
+  },
+  shelfCopy: (id) => ipcRenderer.invoke('xeni:shelf-copy', String(id)),
   shelfCheck: (id) => ipcRenderer.send('xeni:shelf-check', id === undefined || id === null ? null : String(id)),
   shelfStartDrag: (id) => ipcRenderer.send('xeni:shelf-start-drag', String(id)),
   shelfDragEnd: (id) => ipcRenderer.send('xeni:shelf-drag-end', String(id)),
@@ -219,6 +244,7 @@ contextBridge.exposeInMainWorld('xeni', {
     remove: (id) => ipcRenderer.invoke('xeni:reminders-remove', String(id)),
     setDone: (id) => ipcRenderer.invoke('xeni:reminders-set-done', String(id)),
     snooze: (id, minutes) => ipcRenderer.invoke('xeni:reminders-snooze', String(id), Number.isInteger(minutes) ? minutes : null),
+    alertEnded: (id) => ipcRenderer.send('xeni:reminders-alert-ended', String(id)),
     openFromNotch: (id) => ipcRenderer.send('xeni:reminders-open', id === null || id === undefined ? null : String(id)),
     onChanged: (callback) => {
       ipcRenderer.on('xeni:reminders-changed', () => callback());
@@ -252,8 +278,8 @@ contextBridge.exposeInMainWorld('xeni', {
   onZipStatus: (callback) => {
     ipcRenderer.on('xeni:zip-status', (_event, status) => callback(status));
   },
-  zipVisitNotch: () => ipcRenderer.invoke('xeni:zip-visit-notch'),
-  zipLeaveNotch: () => ipcRenderer.send('xeni:zip-leave-notch'),
+  zipVisitNotch: (owner) => ipcRenderer.invoke('xeni:zip-visit-notch', String(owner || '').slice(0, 24)),
+  zipLeaveNotch: (owner) => ipcRenderer.send('xeni:zip-leave-notch', String(owner || '').slice(0, 24)),
   // Wallpapers (F10): the list, each one's thumbnail and preview, the picker, adding dropped
   // pictures, applying and removing. Wallpapers are named by id ("original" for the Original);
   // main checks everything again.
@@ -295,6 +321,47 @@ contextBridge.exposeInMainWorld('xeni', {
   // Lost-mouseleave watchdog: main has seen the cursor away from Xeni for a while.
   onCursorOutside: (callback) => {
     ipcRenderer.on('xeni:cursor-outside', () => callback());
+  },
+  // Agents (Claude Code and Codex status and permissions): the snapshot, every change of it, and
+  // the commands. Channel names are the contract's. Arguments are copied into plain values of the
+  // expected types here; main validates everything again. onUpdate returns an unsubscribe function.
+  agents: {
+    snapshot: () => ipcRenderer.invoke('agents:snapshot'),
+    onUpdate: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, snapshot) => callback(snapshot);
+      ipcRenderer.on('agents:update', listener);
+      return () => ipcRenderer.removeListener('agents:update', listener);
+    },
+    scan: () => ipcRenderer.invoke('agents:scan'),
+    connect: (input) =>
+      ipcRenderer.invoke('agents:connect', {
+        agent: input && (input.agent === 'claude' || input.agent === 'codex') ? input.agent : null,
+        folder: input && typeof input.folder === 'string' ? input.folder.slice(0, 1024) : '',
+        name: input && typeof input.name === 'string' ? input.name.slice(0, 40) : '',
+      }),
+    rename: (input) =>
+      ipcRenderer.invoke('agents:rename', {
+        profileId: input && typeof input.profileId === 'string' ? input.profileId.slice(0, 100) : '',
+        name: input && typeof input.name === 'string' ? input.name.slice(0, 40) : '',
+      }),
+    remove: (input) =>
+      ipcRenderer.invoke('agents:remove', {
+        profileId: input && typeof input.profileId === 'string' ? input.profileId.slice(0, 100) : '',
+        forgetOnly: Boolean(input && input.forgetOnly === true), // forget the profile without touching its config files
+      }),
+    resolve: (input) =>
+      ipcRenderer.invoke('agents:resolve', {
+        requestId: input && typeof input.requestId === 'string' ? input.requestId.slice(0, 100) : '',
+        decision: input && input.decision === 'allow' ? 'allow' : 'deny',
+      }),
+    answer: (input) =>
+      ipcRenderer.invoke('agents:answer', {
+        requestId: input && typeof input.requestId === 'string' ? input.requestId.slice(0, 100) : '',
+        option: input && typeof input.option === 'string' ? input.option.slice(0, 200) : '',
+      }),
+    // The folder dialog for "Add folder manually" ({ folder, displayName } | { cancelled } | { error }).
+    pickFolder: () => ipcRenderer.invoke('xeni:agents-pick-folder'),
   },
   // An expand/collapse animation still running 500 ms after it started (main forces a repaint).
   animStall: () => ipcRenderer.send('xeni:anim-stall'),

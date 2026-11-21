@@ -104,12 +104,12 @@ async function openSnippetPrompt(request) {
   }
   if (isCircle()) {
     startSettling();
-    const arrived = await window.xeni.zipVisitNotch().catch(() => false);
+    const arrived = await window.xeni.zipVisitNotch('snippet').catch(() => false);
     if (snippetAsk !== ask) {
       // Ended on the way: back to the dock now that it has arrived (as the zip prompt does).
       if (arrived === true && !stage.classList.contains('dragging')) {
         startSettling();
-        window.xeni.zipLeaveNotch();
+        window.xeni.zipLeaveNotch('snippet');
       }
       return;
     }
@@ -179,7 +179,7 @@ async function closeSnippetPrompt(ask) {
   if (ask.visited && !stage.classList.contains('dragging')) {
     await snippetPromptWait(SNIPPET_PROMPT_SLIDE_MS); // the slide back first, then home
     startSettling();
-    window.xeni.zipLeaveNotch();
+    window.xeni.zipLeaveNotch('snippet');
   }
   if (snippetAsk === ask) snippetAsk = null;
   stopSnippetPromptSafety();
@@ -225,7 +225,7 @@ function snippetPromptSafetyCheck() {
   if (longIsland.prompt === snippetPrompt) setLongIslandPrompt(null);
   if (ask.visited && !stage.classList.contains('dragging')) {
     startSettling();
-    window.xeni.zipLeaveNotch();
+    window.xeni.zipLeaveNotch('snippet');
   }
   document.dispatchEvent(new Event('xeni:island-free'));
 }

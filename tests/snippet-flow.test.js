@@ -13,7 +13,7 @@ let passed = 0;
 const PLAIN = { id: '11111111-1111-4111-8111-111111111111', name: 'Hello', text: 'hello\tworld\nline 2', input: null };
 const GIT = { id: '22222222-2222-4222-8222-222222222222', name: 'Git', text: 'git commit -m "CUSTOM"', input: { start: 15, end: 21 } };
 
-function setup() {
+function setup(extra = {}) {
   const sent = [];
   const delivered = [];
   const copied = [];
@@ -28,6 +28,7 @@ function setup() {
       return { ok: true, method: 'clipboard' };
     },
     rules,
+    ...extra,
   });
   return { flow, sent, delivered, copied, env, last: () => sent[sent.length - 1] };
 }
@@ -151,6 +152,32 @@ async function test(name, fn) {
     await sleep(5);
     assert.deepStrictEqual(copied, [PLAIN.text, 'git commit -m "v2"']);
     assert.strictEqual(delivered.length, 0);
+  });
+
+  await test('a drag cancelled with Esc delivers nothing and says nothing', async () => {
+    let cancelled = true;
+    const { flow, delivered, sent } = setup({ dragCancelled: () => cancelled });
+    flow.dragStart(PLAIN.id);
+    flow.dragEnd(PLAIN.id);
+    await sleep(5);
+    assert.strictEqual(delivered.length, 0);
+    assert.strictEqual(sent.length, 0);
+    assert.strictEqual(flow.state(), 'idle');
+    cancelled = false; // a real drop afterwards works
+    flow.dragStart(PLAIN.id);
+    flow.dragEnd(PLAIN.id);
+    await sleep(5);
+    assert.strictEqual(delivered.length, 1);
+  });
+
+  await test('a copy reports the clipboard write that really happened', async () => {
+    for (const [copyText, ok] of [[async () => true, true], [async () => { throw new Error('busy'); }, false], [async () => false, false]]) {
+      const { flow, last } = setup({ copyText });
+      flow.copy(PLAIN.id);
+      await sleep(5);
+      assert.strictEqual(last().payload.ok, ok);
+      assert.strictEqual(flow.state(), 'idle');
+    }
   });
 
   console.log(`snippet flow: ${passed} tests passed`);

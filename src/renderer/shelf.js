@@ -298,6 +298,8 @@ document.addEventListener('dragleave', (event) => {
   if (outside) endShelfDragOver();
 });
 
+const SHELF_MAX_DROP = 100; // items in one drop (main's shelf.MAX_ITEMS_PER_DROP)
+
 document.addEventListener('drop', (event) => {
   stopShelfDragOver();
   if (!acceptsShelfDrop()) {
@@ -330,6 +332,13 @@ document.addEventListener('drop', (event) => {
   // On the open wallpapers grid: the pictures are added there (wallpapers.js).
   if (wallpapersTakeDrop(event, files)) {
     setMouthOpen(false);
+    return;
+  }
+  // More than the limit in one drop: the whole drop is refused (nothing is silently left out).
+  if (files.length > SHELF_MAX_DROP) {
+    setMouthOpen(false);
+    shakeMascot();
+    closePanelAfterDrag();
     return;
   }
   // Zip mode: the dropped files and folders become one zip (anything without a path, like text,
@@ -422,12 +431,22 @@ function makeShelfDot(id) {
   el.addEventListener('mouseleave', hideShelfPreview);
   el.addEventListener('dragstart', (event) => onShelfDragStart(event, id));
   el.addEventListener('dragend', (event) => onShelfDragEnd(event, id));
+  // A click (press and release with under SHELF_CLICK_MAX_MOVE_PX of movement) copies a text or
+  // link item. A drag-out never reaches the release (the drag takes over), so it is unchanged.
+  el.addEventListener('pointerdown', (event) => {
+    if (event.button === 0) shelfPress = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  el.addEventListener('pointerup', (event) => onShelfDotRelease(event, id));
+  el.addEventListener('pointercancel', () => {
+    shelfPress = null;
+  });
   return el;
 }
 
 function fillShelfDot(el, item) {
   el.style.setProperty('--dot-color', shelfColor(item));
   el.classList.toggle('missing', Boolean(item.missing));
+  if (el.classList.contains('copied')) return; // the check mark is showing; the content comes back after it
   const key = item.thumb ? 'thumb' : shelfLabel(item);
   if (el.dataset.content === key) return;
   el.dataset.content = key;
@@ -442,6 +461,48 @@ function fillShelfDot(el, item) {
     label.textContent = shelfLabel(item);
     el.replaceChildren(label);
   }
+}
+
+// --- Click to copy -------------------------------------------------------------------------
+// Text items copy their text and links their URL (main reads it by id: window.xeni.shelfCopy).
+// The dot shows a check mark and a soft pulse for SHELF_COPY_FLASH_MS, then is itself again.
+const SHELF_CLICK_MAX_MOVE_PX = 4;
+const SHELF_COPY_FLASH_MS = 600;
+let shelfPress = null; // { id, pointerId, x, y } of the press on a dot
+
+function onShelfDotRelease(event, id) {
+  const press = shelfPress;
+  shelfPress = null;
+  if (!press || press.id !== id || press.pointerId !== event.pointerId || event.button !== 0) return;
+  if (Math.hypot(event.clientX - press.x, event.clientY - press.y) >= SHELF_CLICK_MAX_MOVE_PX) return;
+  const item = shelfItems.find((entry) => entry.id === id);
+  if (!item || (item.kind !== 'text' && item.kind !== 'link') || shelfDraggingOutId !== null) return;
+  window.xeni
+    .shelfCopy(id)
+    .then((copied) => {
+      if (copied === true) flashShelfCopied(id);
+    })
+    .catch(() => {});
+}
+
+function flashShelfCopied(id) {
+  const dot = shelfDots.get(id);
+  if (!dot) return;
+  clearTimeout(dot.flashTimer);
+  const el = dot.el;
+  el.classList.remove('copied');
+  void el.offsetWidth; // restart the pulse on a second click
+  el.classList.add('copied');
+  const mark = document.createElement('span');
+  mark.className = 'shelf-copied-mark';
+  mark.textContent = '✓';
+  el.replaceChildren(mark);
+  dot.flashTimer = setTimeout(() => {
+    el.classList.remove('copied');
+    el.dataset.content = ''; // fill it again
+    const current = shelfDots.get(id);
+    if (current && current.el === el) fillShelfDot(el, current.item);
+  }, SHELF_COPY_FLASH_MS);
 }
 
 // --- Preview (island 2) ------------------------------------------------------------------

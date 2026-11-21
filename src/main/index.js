@@ -17,6 +17,9 @@ const skins = require('./skins');
 const skinModes = require('./skin-modes');
 const snippets = require('./snippets');
 const snippetRules = require('../shared/snippet-text');
+const { createScreenOcrFlow } = require('./ocr/screen-ocr-flow');
+const colorStore = require('./colors/color-store');
+const colorPickFlow = require('./colors/color-pick-flow');
 const { createSnippetFlow } = require('./snippet-flow');
 const { createPromptFocus } = require('./snippet-focus');
 const { deliverSnippetText } = require('./paste');
@@ -33,17 +36,36 @@ const relaunchedAt = Number((process.argv.find((arg) => arg.startsWith(RELAUNCH_
 let failing = false;
 
 process.on('unhandledRejection', (reason) => console.error('[xeni] unhandled rejection:', describeError(reason)));
-process.on('uncaughtException', (err) => {
-  console.error('[xeni] uncaught exception:', describeError(err));
+// Stops the media helper, writes what is waiting to be saved (each store on its own, so one that
+// fails does not stop the others), lets go of the single-instance lock (so the relaunched process
+// is not turned away by this one), relaunches unless one just happened, and exits.
+function emergencyExit() {
   if (failing) return;
   failing = true;
   media.killNow();
+  for (const store of [reminders, settings, snippets, projects]) {
+    try {
+      if (typeof store.stop === 'function') store.stop();
+    } catch (err) {
+      console.error('[xeni] could not save before exiting:', describeError(err));
+    }
+  }
   const now = Date.now();
   if (!relaunchedAt || now - relaunchedAt >= RELAUNCH_MIN_MS) {
     const args = process.argv.slice(1).filter((arg) => !arg.startsWith(RELAUNCH_FLAG));
+    try {
+      app.releaseSingleInstanceLock();
+    } catch {
+      // (nothing to release)
+    }
     app.relaunch({ args: [...args, `${RELAUNCH_FLAG}${now}`] });
   }
   app.exit(1);
+}
+
+process.on('uncaughtException', (err) => {
+  console.error('[xeni] uncaught exception:', describeError(err));
+  emergencyExit();
 });
 process.on('exit', () => media.killNow());
 
@@ -141,18 +163,22 @@ if (!app.requestSingleInstanceLock()) {
     skins.init((skin) => sendToXeni('xeni:skin-changed', skin));
     skinModes.init((value) => sendToXeni('xeni:skin-modes-changed', value));
     defineSettings();
-    // Start with Windows (startup.js): on by default the first time, then the saved choice.
+    // Start with Windows (startup.js): off by default; the saved choice (the menu and Settings change it).
     startup.init();
     createWindow();
     // The media helper (media.js): Xeni's only child process.
     media.start(sendMediaState);
     // Projects (projects.js): the list, the IDE launcher and its dialogs.
     projects.init(() => (win && !win.isDestroyed() ? win : null), sendProjects);
+    // Eyedropper colours (colors/color-store.js): colors.json in userData, written at once on every change.
+    colorStore.init(path.join(app.getPath('userData'), 'colors.json'));
     // Timers (timers.js): the countdown timer and the pomodoro.
     timers.init(sendTimers, sendTimerEnded);
     // Reminders (reminders.js): the store and the scheduler (one timeout, never a poll).
     reminders.init({ changed: sendRemindersChanged, due: sendReminderDue, missed: sendRemindersMissed });
     watchClockChanges();
+    // Agents (agents/index.js): status and permission requests for Claude Code and Codex hooks.
+    require('./agents').init({ getWindow: () => win, send: sendToXeni });
     // Text snippets (snippets.js): the saved list; snippet-flow.js takes them out (copy, drop).
     snippets.init((list) => sendToXeni('xeni:snippets', list));
     // Wallpapers (wallpapers.js): the stored pictures and the desktop wallpaper.
@@ -867,6 +893,15 @@ ipcMain.on('xeni:keyboard', (event, wanted) => {
   raiseIfCovered();
 });
 
+// A write that really happens: the cache is dropped and the window is made clickable first, so
+// the setting that follows (click-through or not, from the cursor) is a genuine change.
+function forceClickThroughWrite() {
+  if (!win || win.isDestroyed() || quitting || !win.isVisible()) return;
+  win.setIgnoreMouseEvents(false);
+  clickable = null;
+  updateHitTest();
+}
+
 // setFocusable rewrites the window's extended style; the click-through setting is applied again
 // right after (not just from the cached value), so the window can never be left ignoring the
 // mouse, or taking it, against what the cursor says.
@@ -989,8 +1024,9 @@ ipcMain.on('xeni:drag-start', (event) => {
   }
   stopTween();
   // A drag ends a visit to the notch (a reminder alert's; the zip prompt blocks drags): Xeni
-  // stays where it is put, and the visit's way back is skipped.
+  // stays where it is put, and the visit's way back is skipped (for every owner).
   zipTrip = null;
+  tripOwners.clear();
   // The press that moves Xeni is never a drop: no drop hover until it is released.
   holdOnXeni = true;
   cancelDropGrace();
@@ -1308,8 +1344,162 @@ ipcMain.on('xeni:eating', (event, busy, rect) => {
 ipcMain.on('xeni:shelf-add', (event, descriptors) => {
   // Ignore Xeni's own item being dropped back onto it.
   if (!fromXeni(event) || !Array.isArray(descriptors) || shelfDragOutId !== null) return;
-  const valid = descriptors.slice(0, shelf.MAX_ITEMS_PER_DROP).filter(shelf.validDescriptor);
+  if (descriptors.length > shelf.MAX_ITEMS_PER_DROP) return; // too many: refused whole (the page shakes)
+  const valid = descriptors.filter(shelf.validDescriptor);
   if (valid.length) shelf.add(valid).catch((err) => console.warn('[xeni] shelf: could not add:', describeError(err)));
+});
+
+// --- Screen OCR ------------------------------------------------------------------------------
+// The flow (hide Xeni, capture, selection overlay, crop, read) is src/main/ocr/screen-ocr-flow.js;
+// this only gives it Xeni's window and the shelf. What was read goes to the page as ordinary shelf
+// descriptors, where the mascot eats them and the existing shelf-add path stores them.
+const screenOcr = createScreenOcrFlow({
+  hideXeni: hideWindow,
+  showXeni: () => {
+    if (!win || win.isDestroyed() || quitting) return;
+    show(); // showInactive: Xeni never takes the focus
+    win.webContents.send('xeni:ocr-reset'); // the page clears any press, drag or pointer capture first
+    noteWindowChanged();
+    raiseXeni();
+  },
+  getXeniBounds: () => (win && !win.isDestroyed() ? win.getBounds() : null),
+  // 300 ms after a cancel: Xeni must be at its pre-OCR bounds (nothing resized it for the capture),
+  // and its click-through is applied again from the real cursor.
+  checkXeni: (before) => {
+    if (!win || win.isDestroyed() || quitting) return;
+    // Up to 2 px apart is DPI rounding (the width flips between 601 and 602), not a mismatch.
+    const now = win.getBounds();
+    if (before && !eatRoom && ['x', 'y', 'width', 'height'].some((key) => Math.abs(now[key] - before[key]) > 2)) {
+      console.warn('[xeni] screen ocr: Xeni was not at its bounds after the capture, restored');
+      setWindowBounds(before);
+    }
+    reapplyClickThrough();
+  },
+  onEnded: (reason) => {
+    if (win && !win.isDestroyed() && !quitting) win.webContents.send('xeni:ocr-ended', reason);
+  },
+  // The panel has folded away (the page collapses it before asking): at most 1 s.
+  waitForCollapsed: async () => {
+    const until = Date.now() + 1000;
+    while (win && !win.isDestroyed() && (ui.expanded || ui.animating) && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+  },
+  focus: focusRestore,
+  readRegion: (image) => require('./ocr/screen-read').readRegion(image),
+  onItems: (items) => {
+    if (!win || win.isDestroyed() || quitting) return;
+    const descriptors = items
+      .map((item) => (item.kind === 'link' ? { kind: 'link', url: item.url } : { kind: 'text', text: item.text }))
+      .filter(shelf.validDescriptor)
+      .slice(0, shelf.MAX_ITEMS_PER_DROP);
+    if (!descriptors.length) return;
+    growForEating(); // room for the grown mascot, as for a drop; the page's eating end gives it back
+    win.webContents.send('xeni:ocr-items', descriptors);
+    setTimeout(restoreAfterEating, 4000).unref?.(); // in case the page never ate
+  },
+});
+
+ipcMain.on('xeni:ocr-start', (event) => {
+  if (!fromXeni(event)) return;
+  if (colorPickActive) { // a colour pick has the screen: the page's lock is cleared at once
+    if (win && !win.isDestroyed() && !quitting) win.webContents.send('xeni:ocr-ended', 'busy');
+    return;
+  }
+  // Not started (one is still running): the page's lock is cleared at once.
+  screenOcr.start().then((started) => {
+    if (!started && win && !win.isDestroyed() && !quitting) win.webContents.send('xeni:ocr-ended', 'busy');
+  });
+});
+
+// --- Eyedropper -------------------------------------------------------------------------------
+// The colours are colors/color-store.js; the picking (hide Xeni, the screen, the overlay, the pixel) is
+// colors/color-pick-flow.js, which only gets Xeni's hide/show pair and the focus helpers and answers
+// with the picked hexes. One pick at a time, and never while a screen OCR runs (and the OCR start
+// above refuses while a pick runs). The page names colours by id only: copying looks the hex up here.
+let colorPickActive = false;
+let colorPickHidden = false; // Xeni is hidden for a pick (raiseXeni leaves it alone)
+
+const sendToPage = (channel, ...args) => {
+  if (win && !win.isDestroyed() && !quitting && !win.webContents.isDestroyed()) win.webContents.send(channel, ...args);
+};
+
+// reason: 'picked' | 'cancelled' | 'busy' | 'full' | 'error' (the page only needs the event)
+const endColorPick = (reason) => sendToPage('xeni:color-pick-ended', reason);
+
+async function runColorPick(mode) {
+  if (colorPickActive || screenOcr.isBusy()) {
+    endColorPick('busy');
+    return;
+  }
+  colorPickActive = true;
+  let reason = 'cancelled';
+  try {
+    let hexes = [];
+    try {
+      const picked = await colorPickFlow.start(mode, {
+        hideWindow: () => {
+          colorPickHidden = true;
+          hideWindow();
+        },
+        show: () => {
+          colorPickHidden = false;
+          if (!win || win.isDestroyed() || quitting) return;
+          show(); // showInactive: Xeni never takes the focus
+          sendToPage('xeni:ocr-reset'); // the page clears any press, drag or pointer capture first
+          noteWindowChanged();
+          raiseXeni();
+        },
+        focus: focusRestore,
+      });
+      hexes = Array.isArray(picked) ? picked : [];
+    } catch (err) {
+      console.warn('[xeni] colour pick failed:', describeError(err));
+      reason = 'error';
+    }
+    colorPickHidden = false;
+    const valid = hexes.map(colorStore.cleanHex).filter(Boolean);
+    let result = null;
+    if (mode === 'palette' && valid.length) result = colorStore.addPalette(valid.slice(0, colorStore.MAX_PALETTE_COLORS));
+    else if (mode === 'single' && valid.length) result = colorStore.addSingle(valid[0]);
+    if (result) {
+      if (result.ok) {
+        reason = 'picked';
+        sendToPage('xeni:colors-changed', colorStore.list());
+      } else {
+        reason = result.error === 'full' ? 'full' : 'error';
+      }
+    }
+  } finally {
+    colorPickActive = false;
+    colorPickHidden = false;
+    endColorPick(reason); // always: the page clears its lock on every exit
+  }
+}
+
+ipcMain.handle('xeni:colors-list', (event) => (fromXeni(event) ? colorStore.list() : []));
+ipcMain.handle('xeni:colors-pick-single', (event) => {
+  if (fromXeni(event)) runColorPick('single').catch(() => endColorPick('error'));
+});
+ipcMain.handle('xeni:colors-pick-palette', (event) => {
+  if (fromXeni(event)) runColorPick('palette').catch(() => endColorPick('error'));
+});
+ipcMain.handle('xeni:colors-remove', (event, id) => {
+  if (!fromXeni(event) || typeof id !== 'string' || id.length > 100) return false;
+  if (!colorStore.remove(id)) return false;
+  sendToPage('xeni:colors-changed', colorStore.list());
+  return true;
+});
+ipcMain.handle('xeni:colors-copy', (event, id, index) => {
+  if (!fromXeni(event) || typeof id !== 'string' || id.length > 100) return false;
+  const item = colorStore.get(id);
+  if (!item) return false;
+  let hex = null;
+  if (item.kind === 'single') hex = item.hex;
+  else if (Number.isInteger(index) && index >= 0 && index < item.hexes.length) hex = item.hexes[index];
+  if (!hex) return false;
+  clipboard.writeText(hex);
+  return true;
 });
 
 // "Clear" in the shelf layer: everything on the shelf goes (shelf.clear: its own copies only;
@@ -1321,6 +1511,18 @@ ipcMain.on('xeni:shelf-clear', (event) => {
   shelfDragOutId = null;
   updateHitTest();
   rearmCursorAway();
+});
+
+// A click on a text or link item in the shelf copies it: main looks the text or URL up by id
+// itself, the page never sends it. Anything else (files, folders, images, unknown ids) is refused.
+ipcMain.handle('xeni:shelf-copy', (event, id) => {
+  if (!fromXeni(event) || typeof id !== 'string') return false;
+  const item = shelf.get(id);
+  if (!item) return false;
+  if (item.kind === 'text' && typeof item.text === 'string') clipboard.writeText(item.text);
+  else if (item.kind === 'link' && typeof item.url === 'string') clipboard.writeText(item.url);
+  else return false;
+  return true;
 });
 
 ipcMain.on('xeni:shelf-check', (event, id) => {
@@ -1366,7 +1568,12 @@ function finishShelfDragOut() {
   const id = shelfDragOutId;
   if (id === null) return;
   shelfDragOutId = null;
-  if (win && !quitting && !cursorInWindow().inside) {
+  const item = shelf.get(id);
+  // Outside Xeni's window counts as dropped, except for Xeni's own copies (a zip, an image): a
+  // cancelled or refused drop gives no sign, so one stays until Clear, or until its file is gone
+  // (moved by the drop).
+  const kept = item && shelf.isOwnCopy(item) && fs.existsSync(item.path);
+  if (win && !quitting && !cursorInWindow().inside && !kept) {
     shelf.remove(id);
   } else {
     sendShelf();
@@ -1386,6 +1593,11 @@ function finishShelfDragOut() {
 const MAX_ZIP_NAME_CHARS = 1000;
 const ZIP_VISIT_MAX_MS = 3000; // the visit's answer comes by then whatever happens on the way
 let zipTrip = null; // { placement } while a docked Xeni is in the notch for the prompt
+// The features that want Xeni in the notch ('zip', 'snippet', 'settings', 'reminders', 'agents'):
+// each claims it with its visit and lets go with its leave. Xeni goes home when the last lets go.
+const tripOwners = new Set();
+let tripVisit = null; // the visit under way (a promise), shared by owners that ask meanwhile
+const tripOwner = (value) => (typeof value === 'string' && /^[a-z-]{1,24}$/.test(value) ? value : 'other');
 
 function sendZipStatus(status) {
   if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:zip-status', status);
@@ -1393,9 +1605,8 @@ function sendZipStatus(status) {
 
 ipcMain.handle('xeni:zip-start', (event, paths) => {
   if (!fromXeni(event) || !Array.isArray(paths) || !paths.length || shelfDragOutId !== null) return { ok: false, reason: 'failed' };
-  const valid = paths
-    .slice(0, shelf.MAX_ITEMS_PER_DROP)
-    .filter((p) => shelf.validDescriptor({ kind: 'path', path: p }));
+  if (paths.length > shelf.MAX_ITEMS_PER_DROP) return { ok: false, reason: 'failed' }; // refused whole
+  const valid = paths.filter((p) => shelf.validDescriptor({ kind: 'path', path: p }));
   if (!valid.length) return { ok: false, reason: 'empty' };
   return zip.start(valid);
 });
@@ -1421,10 +1632,29 @@ function circleOnScreen() {
 
 // Docked: travel to the notch (shrink to the circle, travel, settle as the notch, like going
 // home) without saving it. Resolves true once Xeni is in the notch (at once if it already is).
-ipcMain.handle('xeni:zip-visit-notch', (event) => {
+ipcMain.handle('xeni:zip-visit-notch', (event, ownerName) => {
   if (!fromXeni(event) || !win || quitting) return false;
-  if (placement.mode !== 'dock' || zipTrip) return view?.mode === 'notch';
+  const owner = tripOwner(ownerName);
+  if (tripVisit) {
+    // Another owner's visit is on its way: this one rides along, and claims it if it arrives.
+    return tripVisit.then((arrived) => {
+      if (arrived && zipTrip) tripOwners.add(owner);
+      return arrived;
+    });
+  }
+  if (placement.mode !== 'dock' || zipTrip) {
+    const here = view?.mode === 'notch';
+    if (here && zipTrip) tripOwners.add(owner);
+    return here;
+  }
   if (drag || tween) return false;
+  tripVisit = visitNotch(owner).finally(() => {
+    tripVisit = null;
+  });
+  return tripVisit;
+});
+
+function visitNotch(owner) {
   eatRoom = null; // the eating room's restore is replaced by the trip
   const saved = placement;
   const circle = circleOnScreen();
@@ -1450,6 +1680,7 @@ ipcMain.handle('xeni:zip-visit-notch', (event) => {
           return;
         }
         zipTrip = { placement: saved };
+        tripOwners.add(owner);
         placement = { mode: 'notch', displayId: display.id }; // not saved
         applyLayout(target, 'notch', () => resolve(true), () => resolve(true));
       });
@@ -1464,12 +1695,15 @@ ipcMain.handle('xeni:zip-visit-notch', (event) => {
       });
     }
   });
-});
+}
 
-// The prompt closed: back to the dock it came from (shrink to the circle, travel, settle as the
-// dock, like a drop there). If that display is gone, wherever placementLayout puts it.
-ipcMain.on('xeni:zip-leave-notch', (event) => {
-  if (!fromXeni(event) || !zipTrip || !win || quitting) return;
+// A feature's prompt closed: it lets go of the trip. Once the last owner has, back to the dock
+// it came from (shrink to the circle, travel, settle as the dock, like a drop there). If that
+// display is gone, wherever placementLayout puts it.
+ipcMain.on('xeni:zip-leave-notch', (event, ownerName) => {
+  if (!fromXeni(event) || !win || quitting) return;
+  tripOwners.delete(tripOwner(ownerName));
+  if (!zipTrip || tripOwners.size) return;
   placement = zipTrip.placement;
   zipTrip = null;
   if (drag || tween) return; // the move under way ends in a layout from placement anyway
@@ -1560,7 +1794,7 @@ function isXeniIdle() {
 }
 
 function raiseXeni() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || screenOcr.xeniHidden() || colorPickHidden) return; // hidden for a screen capture or a colour pick
   win.moveTop();
   if (!win.webContents.isDestroyed()) win.webContents.invalidate(); // repaint after the raise
 }
@@ -1602,6 +1836,13 @@ function shutdown() {
   hitPoll = null;
   drag = null;
   inputWatch?.stop();
+  screenOcr.stop(); // a selection in progress is dropped
+  colorPickFlow.stop(); // a colour pick in progress is cancelled
+  try {
+    require('./ocr/ocr-service').stop(); // a running OCR helper is killed
+  } catch (err) {
+    console.warn('[xeni] could not stop the OCR helper:', describeError(err));
+  }
   topmostCheck?.stop();
   clearTimeout(cursorAwayTimer);
   clearTimeout(dropGraceTimer);
@@ -1613,6 +1854,7 @@ function shutdown() {
   settings.stop(); // a pending settings.json save is written now
   snippetFlow.stop(); // a drag or prompt in progress is dropped
   snippets.stop(); // a queued snippets.json write is written now
+  if (typeof projects.stop === 'function') projects.stop(); // (projects.js, agent A) a queued projects.json write is written now
   system.stop(); // no more sampling
   privacy.stop(); // no more polling
   zip.stop(); // a zip being written is dropped, with its temp file
@@ -1674,7 +1916,7 @@ const snippetFlow = createSnippetFlow({
     return { inside: Boolean(win) && cursorInWindow().inside, point: { x: point.x, y: point.y } };
   },
   send: sendToXeni,
-  copyText: (text) => clipboard.writeText(text),
+  copyText: (text) => Promise.resolve(clipboard.writeText(text)), // its promise (snippet-flow.js awaits it)
   deliver: deliverSnippetText,
   rules: snippetRules,
 });
@@ -1814,10 +2056,46 @@ ipcMain.on('xeni:quit', (event) => {
 
 ipcMain.handle('xeni:get-layout', (event) => (fromXeni(event) ? { ...view, settle: null } : null));
 
+// Hiding Xeni (hideWindow) and showing it again (show) is the one pair every caller uses (today the
+// screen OCR). WORKAROUND for a Windows/Electron quirk: after hide()/showInactive() the transparent
+// window's mouse/click-through state is not applied again until the window is resized, so the
+// click-through cache can say "clickable" while the real window ignores every click (left clicks
+// dead until a resize). The cache is dropped on hide and on show, and 100 ms after the show the
+// window is resized by 1 px and back, which forces the state to be applied. Skipped while the
+// eating room, a drag, a tween or a pending layout owns the bounds.
+let hiddenByUs = false;
+
+function hideWindow() {
+  if (!win || win.isDestroyed()) return;
+  win.hide();
+  clickable = null;
+  hiddenByUs = true;
+}
+
 function show() {
   if (!win || win.isVisible()) return;
   win.showInactive();
+  clickable = null;
   updateHitTest();
+  if (hiddenByUs) {
+    hiddenByUs = false;
+    setTimeout(refreshAfterShow, 100).unref?.();
+  }
+}
+
+function refreshAfterShow() {
+  if (!win || win.isDestroyed() || quitting || !win.isVisible()) return;
+  forceClickThroughWrite();
+  if (eatRoom || rendererEating || pendingLayout || drag || tween) return;
+  const before = win.getBounds();
+  const grown = { ...before, height: before.height + 1 };
+  setWindowBounds(grown);
+  setTimeout(() => {
+    if (!win || win.isDestroyed() || quitting || eatRoom || pendingLayout || drag || tween) return;
+    if (!sameBounds(win.getBounds(), grown)) return; // something else moved it meanwhile
+    setWindowBounds(before);
+    updateHitTest();
+  }, 60).unref?.();
 }
 
 // The renderer reports ready once it has laid itself out for the restored placement.
@@ -1921,6 +2199,11 @@ ipcMain.handle('xeni:reminders-remove', (event, id) => (fromXeni(event) && remin
 ipcMain.handle('xeni:reminders-set-done', (event, id) => {
   if (!fromXeni(event) || !reminders.isId(id)) return null;
   return reminders.setDone(id);
+});
+
+// An alert of a repeating reminder ended without Done or Snooze: the series moves on.
+ipcMain.on('xeni:reminders-alert-ended', (event, id) => {
+  if (fromXeni(event) && reminders.isId(id)) reminders.alertEnded(id);
 });
 
 ipcMain.handle('xeni:reminders-snooze', (event, id, minutes) => {
@@ -2040,6 +2323,28 @@ ipcMain.handle('xeni:projects-remove', (event, id) => (fromXeni(event) && isProj
 
 ipcMain.handle('xeni:projects-open', (event, id) => (fromXeni(event) && isProjectId(id) ? projects.openProject(id) : null));
 
+// --- Agents: the folder dialog (BEGIN agents folder picker, the agents UI) --------------------------
+// "Add folder manually" in the agents page: the Windows folder picker, answering the chosen folder
+// (a real local directory) for agents:connect. One dialog at a time. The agent hub itself
+// (agents:* channels) lives in src/main/agents/.
+let agentsPickerOpen = false;
+ipcMain.handle('xeni:agents-pick-folder', async (event) => {
+  if (!fromXeni(event) || !win || agentsPickerOpen) return { error: 'busy' };
+  agentsPickerOpen = true;
+  try {
+    const result = await require('electron').dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+    if (result.canceled || !result.filePaths.length) return { cancelled: true };
+    const real = await fs.promises.realpath(result.filePaths[0]);
+    if (!/^[A-Za-z]:[\\/]/.test(real) || !(await fs.promises.stat(real)).isDirectory()) return { error: 'invalid-folder' };
+    return { folder: real, displayName: path.basename(real) };
+  } catch {
+    return { error: 'invalid-folder' };
+  } finally {
+    agentsPickerOpen = false;
+  }
+});
+// --- END agents folder picker ---------------------------------------------------------------------------
+
 function sendMediaState(state) {
   if (win && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:media-state', state);
 }
@@ -2112,5 +2417,79 @@ function createWindow() {
     shutdown();
     win = null;
   });
+  // A page that crashes, hangs or fails to load is reloaded (see recoverPage).
+  let unresponsiveTimer = null;
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (details && details.reason !== 'clean-exit') recoverPage(`process ended (${details.reason})`);
+  });
+  win.webContents.on('unresponsive', () => {
+    clearTimeout(unresponsiveTimer);
+    unresponsiveTimer = setTimeout(() => recoverPage('stopped responding'), PAGE_HANG_MS);
+  });
+  win.webContents.on('responsive', () => clearTimeout(unresponsiveTimer));
+  win.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+    if (isMainFrame && errorCode !== -3) recoverPage(`failed to load (${errorCode})`); // -3: a load cancelled by another
+  });
+  loadPage();
+}
+
+const PAGE_HANG_MS = 15000; // a page that does not answer for this long is reloaded
+const PAGE_RETRY_WINDOW_MS = 120000;
+const PAGE_RETRY_MAX = 3; // reloads within the window; one more and Xeni restarts itself
+let pageFailures = [];
+
+function loadPage() {
   win.loadFile(path.join(__dirname, '../renderer/index.html')).catch((err) => console.error('[xeni] could not load the page:', describeError(err)));
+}
+
+// Main's idea of what the page is doing (a drag, a resize waiting for it, the open panel, a trip
+// to the notch, the eating room) dies with the page: back to the saved placement, click-through.
+function resetPageState() {
+  stopTween();
+  if (pendingLayout) clearTimeout(pendingLayout.timer);
+  pendingLayout = null;
+  drag = null;
+  circleInWindow = null;
+  reflowPending = false;
+  ui = { expanded: false, menu: null, pressed: false, dragOut: false, animating: false, collapsePending: false };
+  eatRoom = null;
+  rendererEating = false;
+  eatZone = null;
+  shelfDragOutId = null;
+  dropHover = false;
+  leftButtonDown = false;
+  holdOnXeni = false;
+  if (zipTrip) placement = zipTrip.placement;
+  zipTrip = null;
+  tripOwners.clear();
+  tripVisit = null;
+  const layout = placementLayout();
+  view = layout.view;
+  setWindowBounds(layout.bounds);
+  setClickable(false);
+  updateHitTest();
+}
+
+// The page died, hung or failed to load: reset what main holds about it and load it again. The
+// page asks main for everything on load (the layout, the agents' snapshot, ...) and main sends
+// the rest on its ready message, so nothing is lost. A page that keeps failing (more than
+// PAGE_RETRY_MAX times within PAGE_RETRY_WINDOW_MS) restarts Xeni instead.
+function recoverPage(why) {
+  if (quitting || !win || win.isDestroyed()) return;
+  const now = Date.now();
+  pageFailures = pageFailures.filter((at) => now - at < PAGE_RETRY_WINDOW_MS);
+  pageFailures.push(now);
+  console.error(`[xeni] the page ${why}`);
+  if (pageFailures.length > PAGE_RETRY_MAX) {
+    emergencyExit();
+    return;
+  }
+  try {
+    resetPageState();
+  } catch (err) {
+    console.error('[xeni] could not reset after the page failed:', describeError(err));
+  }
+  setTimeout(() => {
+    if (!quitting && win && !win.isDestroyed()) loadPage();
+  }, 500);
 }

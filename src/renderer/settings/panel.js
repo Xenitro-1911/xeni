@@ -272,7 +272,7 @@ async function openSettings() {
   // Docked anywhere (an edge, the bottom dot, any display): to that display's notch first.
   if (isCircle()) {
     startSettling();
-    const arrived = await window.xeni.zipVisitNotch().catch(() => false);
+    const arrived = await window.xeni.zipVisitNotch('settings').catch(() => false);
     if (!current()) {
       // Ended on the way (a drag): nothing more; main's drag ended the visit.
       return;
@@ -333,7 +333,7 @@ async function settingsFinishClose(run) {
   if (run !== settingsRun) return;
   if (settingsVisited && !stage.classList.contains('dragging')) {
     startSettling();
-    window.xeni.zipLeaveNotch();
+    window.xeni.zipLeaveNotch('settings');
   }
   settingsDone();
 }

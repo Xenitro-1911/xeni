@@ -64,11 +64,13 @@
   }
 
   // n calendar months later (or earlier), same local wall-clock time; a day past the target
-  // month's end becomes its last day (Jan 31 + 1 month = Feb 28/29).
-  function addMonths(value, n) {
+  // month's end becomes its last day (Jan 31 + 1 month = Feb 28/29). anchorDay (1 to 31, optional):
+  // the day of the month the series is on, when value already carries a clamped day (Feb 28 of a
+  // series on the 31st): the result goes to anchorDay again (Mar 31).
+  function addMonths(value, n, anchorDay) {
     const date = toDate(value);
     if (!date || !Number.isInteger(n)) return null;
-    const day = date.getDate();
+    const day = Number.isInteger(anchorDay) && anchorDay >= 1 && anchorDay <= 31 ? Math.max(anchorDay, date.getDate()) : date.getDate();
     date.setDate(1);
     date.setMonth(date.getMonth() + n);
     const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
@@ -93,17 +95,18 @@
   }
 
   // Occurrence k of a repeating moment (k steps after it).
-  function stepOf(base, repeat, k) {
+  function stepOf(base, repeat, k, anchorDay) {
     if (repeat === 'daily') return addDays(base, k);
     if (repeat === 'weekly') return addDays(base, 7 * k);
-    return addMonths(base, k);
+    return addMonths(base, k, anchorDay);
   }
 
   // The next occurrence of dueAt (ISO) that is strictly after `after` (a Date, timestamp or ISO;
   // default: dueAt itself, so one step on). ISO string, or null for repeat 'none', a bad dueAt
   // or a bad repeat. Every occurrence is counted from dueAt itself, so within one call a monthly
-  // Jan 31 gives Feb 28, Mar 31, Apr 30, ... (stored dueAt values do carry a clamped day on).
-  function nextOccurrence(dueAt, repeat, after) {
+  // Jan 31 gives Feb 28, Mar 31, Apr 30, ... A stored dueAt can carry a clamped day (Feb 28):
+  // anchorDay (optional) is the series' own day of the month (31), so it comes back (Mar 31).
+  function nextOccurrence(dueAt, repeat, after, anchorDay) {
     const base = toDate(dueAt);
     if (!base || !REPEATS.includes(repeat) || repeat === 'none') return null;
     const limit = after === undefined ? base : toDate(after);
@@ -113,7 +116,7 @@
     // answer), then single steps.
     let k = Math.max(1, Math.floor((limit.getTime() - base.getTime()) / period) - 1);
     for (let steps = 0; steps < MAX_STEPS; steps++, k++) {
-      const next = stepOf(base, repeat, k);
+      const next = stepOf(base, repeat, k, anchorDay);
       if (!next) return null;
       if (next.getTime() > limit.getTime()) return next.toISOString();
     }
@@ -146,7 +149,7 @@
     const period = repeat === 'daily' ? DAY_MS : repeat === 'weekly' ? 7 * DAY_MS : 31 * DAY_MS;
     let k = Math.max(0, Math.floor((from - base.getTime()) / period) - 1);
     for (let steps = 0; steps < MAX_RANGE_STEPS; steps++, k++) {
-      const date = stepOf(base, repeat, k);
+      const date = stepOf(base, repeat, k, reminder.anchorDay);
       if (!date || date.getTime() >= end) break;
       if (date.getTime() >= from) take(date);
     }

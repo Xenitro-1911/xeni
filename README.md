@@ -27,7 +27,7 @@ Xeni is a lightweight, always-on-top overlay that sits at the top-center of your
     |   |-- shared/        geometry shared by main and the UI
     |   `-- modules/       placeholders for future widgets (empty for now)
     |-- scripts/           build-helper.js: builds the media helper (npm run build:helper);
-    |                      check-package.js: checks a build or the install (npm run check:package)
+    |                      check-package.js: checks an extracted build or ZIP (npm run check:package)
     |-- tools/
     |   `-- media-spike/   XeniMedia.cs, the media helper's source, and its protocol (README)
     |-- assets/
@@ -39,13 +39,15 @@ Xeni is a lightweight, always-on-top overlay that sits at the top-center of your
 
     npm install
     npm run build:helper
+    npm run build:relay
     npm start
 
 ## The media helper
 
 Media controls read the Windows media session through a small helper, `XeniMedia.exe`, built
 from `tools/media-spike/XeniMedia.cs` with the C# compiler that ships with Windows 10/11 (.NET
-Framework 4.8; no SDK, no packages, no network). It is the only child process Xeni starts:
+Framework 4.8; no SDK, no packages, no network). Agent hooks also run `XeniRelay.exe`, built
+with `npm run build:relay`; its size and SHA-256 metadata are packaged inside `app.asar` too:
 
 - `npm run build:helper` compiles it and also writes its SHA-256 and size to
   `src/main/generated/media-helper.json` (and `XeniMedia.exe.sha256` next to the exe). Both
@@ -57,15 +59,25 @@ Framework 4.8; no SDK, no packages, no network). It is the only child process Xe
   `tools/media-spike/README.md`), has no network code, and exits when Xeni closes its stdin.
 - Without a successful build:helper, Xeni runs normally with media turned off.
 
-## Installer (per machine)
+## Windows ZIP
 
-`npm run dist` builds `dist\Xeni Setup <version>.exe`, an NSIS installer that installs for all
-users into `C:\Program Files\Xeni` (it asks for admin rights once; the folder can't be changed,
-so Xeni never ends up in a folder a standard user can write). Xeni itself always runs as the
-signed-in user (`asInvoker`), never elevated. The installer adds a Start menu shortcut named
-Xeni and no desktop shortcut; the uninstaller keeps your data in `%APPDATA%\Xeni`.
+`npm run dist` builds both helpers, creates the Windows x64 ZIP in `dist`, then runs
+`check:package`; the command fails if any package check fails. Extract the entire ZIP to a
+fixed folder, such as `%USERPROFILE%\Apps\Xeni`, and run `Xeni.exe` there. Keep all extracted
+files together. Xeni runs as the signed-in user (`asInvoker`); there is no installer or
+uninstaller and administrator rights are not required.
 
-The icon (exe, installer, uninstaller, Start menu shortcut) is the mascot on a dark rounded
+To update, quit Xeni, wait for its media helper to exit, and replace every file in the same
+folder from the new ZIP. Settings and saved content stay in `%APPDATA%\Xeni`.
+
+Before deleting or moving the Xeni folder, remove agent profiles in the Agents app, turn off
+Start with Windows (even if disabled in Task Manager), then quit Xeni and wait for its media
+helper to exit. Removing profiles removes Xeni's hooks from the agent config folders. After a
+move, launch Xeni from its new location, reconnect profiles, review Codex hooks with `/hooks`,
+and opt in to Start with Windows again if desired. Deleting the extracted folder does not
+delete `%APPDATA%\Xeni`; remove that separately only if you want to discard saved data.
+
+The application icon is the mascot on a dark rounded
 tile: `build/icon.ico` (16 to 256 px) and `build/icon.png` (1024 px), made by
 `npm run make:icon` (`scripts/make-icon.js`, which renders every size separately from the
 mascot's SVG, with a pixel-aligned face at 16, 24 and 32 px, and writes a preview sheet to
@@ -75,12 +87,11 @@ up in `app.asar`.
 ### Start with Windows
 
 Right-click the mascot: **Start with Windows** (above Quit Xeni) has a tick while Windows will
-start Xeni when you sign in. It is on by default: the first time the installed Xeni runs, it
-registers itself for your user. After that your choice wins: updates and reinstalls never turn
-it back on once you turned it off. The choice is kept in `%APPDATA%\Xeni\settings.json`.
+start Xeni when you sign in. It is off by default; enable it only after extracting the ZIP to
+the folder you intend to keep. The choice is kept in `%APPDATA%\Xeni\settings.json`.
 
 - It is a normal per-user startup entry: the value `Xeni` under
-  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, starting the installed `Xeni.exe` with
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, starting the extracted `Xeni.exe` with
   no arguments. Xeni starts quietly: no window takes the focus, no sound, no wake animation.
 - The tick shows what Windows will really do. If you disable Xeni in Task Manager > Startup apps
   (or Settings > Apps > Startup), the menu shows it unticked; ticking it turns it on again
@@ -89,15 +100,21 @@ it back on once you turned it off. The choice is kept in `%APPDATA%\Xeni\setting
   disabled there.
 - While running from source (`npm start`) the item is greyed out, so `electron.exe` is never
   registered.
-- Uninstalling removes the `Xeni` startup entry (and its Task Manager state) for the user who
-  runs the uninstaller; an update doesn't. Other users' entries can't be removed from there; a
-  leftover entry points at the removed `Xeni.exe` and does nothing when they sign in (they can
-  delete it in Task Manager > Startup apps).
+- If you accidentally move the folder, launching Xeni manually from its new location repairs
+  the saved startup path while preserving a Task Manager disable. Deleting the folder does
+  not remove its startup entry, so turn Start with Windows off first.
 
-Everything Xeni trusts lives in the install folder and is checked: `resources\app.asar` (Electron
-refuses a modified one: embedded asar integrity, and the app is only loaded from it), the media
-helper `resources\media\XeniMedia.exe` (its SHA-256, recorded inside `app.asar`, is checked before
-every start) and koffi's native module (`resources\app.asar.unpacked`).
+Electron validates `resources\app.asar` against its embedded integrity record and only loads
+the app from that archive. Xeni checks the media helper before every start and the agent relay
+at startup against size and SHA-256 metadata inside `app.asar`. Koffi's native module lives in
+`resources\app.asar.unpacked`; `check:package` verifies it against its ASAR integrity hash.
+
+Xeni reads other windows' state to stay on top. For snippet paste, it sends clicks and Ctrl+V
+to other apps and uses the clipboard to deliver the snippet text. Agent hooks send event
+payloads, including working directory and tool details, to Xeni over authenticated loopback
+HTTP; Xeni sends permission decisions back through the relay. Profiles store names and config
+folder paths, not credentials or transcripts. Shelf image downloads make network requests to
+the image URLs you drop.
 
 Snippet drag-out delivery (`src/main/paste.js` → `src/main/input.js`) leaves the text on the
 clipboard, clicks the main-process release point, waits 80 ms, and sends only Ctrl+V after
@@ -130,16 +147,16 @@ click inside Xeni and restores the cursor, with no keys. This reuses `SendInput`
 its "Click to type" fallback. Enter/Esc releases keyboard focus before answering the flow;
 Enter's existing delivery then clicks the captured release point and pastes. Zip is unchanged.
 
-`npm run check:package` checks a build: layout, fuses, the asar integrity record, the
-`asInvoker` manifest, the helper's hash and what `app.asar` contains (`dist\win-unpacked` by
-default, or a folder you pass; no icon or other `build/` file may be in it). It also checks the
-build config: the icons are set and exist, no desktop shortcut, the Start menu shortcut, and the
-uninstall step for the startup entry (`build/installer.nsh`). After installing, run it from a
-normal (not elevated) terminal as `npm run check:package -- --installed` to also check that the
-install folder is read-only for standard users and registered for the machine, and that there is
-a Start menu shortcut but no desktop shortcut. Add `--tamper` (with Xeni closed) to run the
-tamper tests on copies in `%TEMP%`: a modified `app.asar` must stop Xeni from starting, and a
-modified `XeniMedia.exe` must be refused. They need no admin rights.
+`npm run check:package` checks `dist\win-unpacked` and all `Xeni*.zip` files in `dist`: layout,
+fuses, embedded ASAR integrity, the `asInvoker` manifest, both helper hashes, unpacked Koffi,
+source contents and inventory, and unexpected files throughout the distribution. It never
+launches Xeni or changes startup registration. ZIP checks extract to a temporary folder and
+remove it afterward. To check only an extracted folder, use
+`npm run check:package -- dist\win-unpacked`; explicit ZIP paths are supported too.
+There are no `--installed` or `--tamper` modes.
+
+Run the agent checks without launching Xeni with `node tools/agent-hub-selftest.js` and
+`node tools/codex-adapter-selftest.js`. `npm run make:icon` regenerates the build icons.
 
 ## Roadmap
 
@@ -148,7 +165,7 @@ modified `XeniMedia.exe` must be refused. They need no admin rights.
 - [ ] Shelf: drop files in
 - [ ] Shelf: drag files out
 - [ ] Claude Code hooks
-- [ ] Installer build
+- [ ] Windows ZIP release
 
 ## License
 

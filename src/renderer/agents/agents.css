@@ -1,0 +1,815 @@
+/* Xeni Agents (agents-launcher.js, agents-light.js, agents-notch.js): the Agents dot's layer in
+   island 1, its views in island 2, the mascot's status light, and the long island's sessions page
+   and permission card. State colours: working #4d9bff, done #2fd06c, attention #ff4d4f (also in
+   agents-store.js). Nothing here animates at rest, except the light's slow pulse while any
+   session needs attention. */
+
+/* --- The mascot's status light (agents-light.js) -------------------------------------------------
+   A group at the end of the mascot's SVG (the art's 72-unit box); its segments are drawn where the
+   skin's own light is, and it moves with the mascot. The skin's light hides while this shows. */
+.mascot-wrap.agent-light-on .status-light {
+  opacity: 0;
+}
+
+.agent-light {
+  pointer-events: none;
+}
+
+.agent-seg {
+  transition: fill 300ms ease-out;
+}
+
+.agent-light.attention {
+  animation: agent-light-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes agent-light-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* The light's own glow takes the state colour, fading over 300 ms (a registered property, so it
+   can transition). The body's glow is never touched. */
+@property --agent-glow {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #3ddc84;
+}
+
+.status-glow.agent-glow {
+  --status-color: var(--agent-glow);
+  transition: opacity 200ms ease-out, --agent-glow 300ms ease-out;
+}
+
+/* --- Island 1: the profile dots ------------------------------------------------------------------ */
+.agents-content,
+.agents-grid-view {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+/* A profile dot: the agent's hue and the name's first letter. The state ring is an outline
+   (outside the dot; the hover's inset ring stays). */
+.agent-dot {
+  overflow: visible;
+  color: var(--dot-text, #fff);
+  font: 700 13px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+  letter-spacing: 0;
+}
+
+.agent-dot.has-ring {
+  outline: 1.5px solid var(--ring);
+  outline-offset: 1.5px;
+}
+
+.agent-dot.broken {
+  opacity: 0.55;
+}
+
+.agent-initial {
+  pointer-events: none;
+}
+
+.agent-add {
+  box-sizing: border-box;
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.agent-add svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+/* --- Island 2: add a profile, a profile ------------------------------------------------------------ */
+.agents-view {
+  position: absolute;
+  inset: 0;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+}
+
+.agents-view[hidden] {
+  display: none;
+}
+
+.agents-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.agents-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents-dim,
+.agents-note,
+.agents-label {
+  color: rgba(255, 255, 255, 0.55);
+  line-height: 1.3;
+}
+
+.agents-note,
+.agents-label {
+  font-size: 10px;
+}
+
+.agents-error {
+  color: #f0b070;
+  line-height: 1.3;
+}
+
+.agents-error:empty {
+  display: none;
+}
+
+.agents-link {
+  width: max-content;
+  color: #8fb8f0;
+  text-decoration: underline;
+  cursor: default;
+}
+
+.agents-link:hover {
+  color: #b5d2f7;
+}
+
+.agents-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.agents-row-top,
+.agents-row-bottom {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.agents-tag {
+  flex: none;
+  height: 14px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tag-color) 26%, transparent);
+  color: var(--tag-color);
+  font: 600 9.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+
+.agents-path {
+  min-width: 0;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents-added {
+  color: #7fd7a0;
+  font-size: 10px;
+}
+
+.agents-input,
+.agents-button {
+  height: 22px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.92);
+  font: inherit;
+}
+
+.agents-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  outline: none;
+}
+
+.agents-input:focus {
+  border-color: rgba(120, 170, 240, 0.8);
+}
+
+.agents-button {
+  flex: none;
+  padding: 0 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.agents-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.agents-button:disabled {
+  opacity: 0.4;
+}
+
+.agents-button.primary {
+  background: #2f6fc2;
+  border-color: #2f6fc2;
+  color: #fff;
+}
+
+.agents-button.primary:hover:not(:disabled) {
+  background: #3a7fd6;
+}
+
+.agents-button.danger {
+  color: #f0a0a0;
+}
+
+.agents-button.danger-solid {
+  background: #b8433f;
+  border-color: #b8433f;
+  color: #fff;
+}
+
+.agents-button.danger-solid:hover:not(:disabled) {
+  background: #c9504b;
+}
+
+.agents-chips,
+.agents-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.agents-chip {
+  height: 20px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.75);
+  cursor: default;
+}
+
+.agents-chip:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.agents-chip.selected {
+  background: #2f6fc2;
+  border-color: #2f6fc2;
+  color: #fff;
+}
+
+.agents-path.wide {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.agents-glyph {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--glyph-color) 25%, transparent);
+  color: var(--glyph-color);
+}
+
+.agents-glyph svg {
+  width: 13px;
+  height: 13px;
+}
+
+.agents-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agents-status-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.agents-status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.agents-status-dot.ok {
+  background: #2fd06c;
+}
+
+.agents-status-dot.warn {
+  background: #e0a030;
+}
+
+.agents-session {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.agents-session-dot,
+.agents-slot-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.agents-session-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.agents-session-project {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents-session-detail {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents-session-time {
+  flex: none;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A red count badge: on the Agents dot (launcher.js, badgeAlert) and on a profile dot with pending
+   requests. The size, position and lift above the neighbours come from .feature-badge. */
+.feature-badge.alert,
+.feature-badge.agent-badge {
+  background: #ff4d4f;
+  color: #fff;
+}
+
+/* A pending request's card, under its session's row (agents-launcher.js requestCard). Plain text. */
+.agents-req {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 1px 0 3px 13px;
+  padding: 5px 7px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 77, 79, 0.32);
+  border-radius: 8px;
+  background: rgba(255, 77, 79, 0.08);
+}
+
+.agents-req-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+}
+
+.agents-req-tool {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.agents-req-kind {
+  flex: none;
+  color: #ffd27a;
+}
+
+.agents-req-summary {
+  font-size: 10.5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.agents-req-detail,
+.agents-req-options {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 10px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.agents-req-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.agents-remove {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.agents-remove .agents-note {
+  flex-basis: 100%;
+}
+
+/* --- The long island: the sessions page (agents-notch.js, system.js setLongIslandSessions) -------------
+   One slot per session, side by side. A slot with the permission card takes more room. */
+.ni-long-sessions {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  padding: 0 12px 0 20px;
+  box-sizing: border-box;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  pointer-events: none;
+  transition: transform 250ms ease-out;
+}
+
+.ni-long-sessions.instant {
+  transition: none;
+}
+
+/* Only while shown (and no prompt over it) the page takes clicks: the in-place Allow and Deny. */
+.mode-notch:not(.expanded) .ni-media.show-sessions:not(.show-prompt) .ni-long-sessions {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.agents-slot {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+}
+
+.agents-slot + .agents-slot::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.agents-slot.has-card {
+  flex-grow: 3;
+}
+
+.agents-slot-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agents-slot-line1,
+.agents-slot-line2 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.agents-slot-line1 {
+  color: #fff;
+  font: 600 11px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', sans-serif;
+}
+
+.agents-slot-line2 {
+  color: rgba(255, 255, 255, 0.6);
+  font: 400 9.5px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', sans-serif;
+}
+
+.agents-slot-initial {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--tag-color);
+  color: #111;
+  font: 700 8px 'Segoe UI', sans-serif;
+}
+
+.agents-slot-project,
+.agents-slot-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agents-slot-detail {
+  flex: 1;
+}
+
+.agents-slot-detail.attention {
+  color: #ff8a8c;
+}
+
+.agents-slot-time {
+  flex: none;
+  color: rgba(255, 255, 255, 0.45);
+  font-variant-numeric: tabular-nums;
+}
+
+.agents-slot-more {
+  align-self: center;
+  flex: none;
+  padding-left: 6px;
+  color: rgba(255, 255, 255, 0.6);
+  font: 600 10px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+
+/* --- The permission card (a long island prompt, system.js setLongIslandPrompt) ---------------------------- */
+.agents-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px 0 14px;
+  box-sizing: border-box;
+}
+
+.agents-card-glyph {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--glyph-color);
+}
+
+.agents-card-glyph svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.agents-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agents-card-line1 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: #fff;
+  font: 600 10.5px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', sans-serif;
+  white-space: nowrap;
+}
+
+.agents-card-who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agents-card-kind {
+  flex: none;
+  color: #ffd27a;
+}
+
+.agents-card-count {
+  flex: none;
+  color: rgba(255, 255, 255, 0.5);
+  font-weight: 400;
+}
+
+.agents-card-line2 {
+  color: rgba(255, 255, 255, 0.72);
+  font: 400 10px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agents-actions-box {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.agents-req .agents-terminal {
+  max-width: none;
+}
+
+.agents-terminal {
+  max-width: 76px;
+  color: rgba(255, 255, 255, 0.55);
+  font: 400 9px/1.15 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+
+/* Allow, Deny and the options: the zip "add more" button's liquid glass (a translucent fill over a
+   blur, a light border with a brighter top edge, an inner highlight, a small shadow, one specular
+   sweep on hover, a springy press), tinted green for Allow and red for Deny. */
+.agents-glass {
+  position: relative;
+  flex: none;
+  max-width: 88px;
+  height: 20px;
+  margin: 0;
+  padding: 0 9px;
+  box-sizing: border-box;
+  border: 1px solid rgba(214, 230, 238, 0.2);
+  border-top-color: rgba(255, 255, 255, 0.42);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(169, 199, 208, 0.07) 55%, rgba(255, 255, 255, 0.04) 100%);
+  -webkit-backdrop-filter: blur(6px) saturate(140%);
+  backdrop-filter: blur(6px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.22),
+    0 1px 3px rgba(0, 0, 0, 0.35);
+  color: rgba(226, 236, 241, 0.92);
+  font: 600 10px 'Segoe UI Variable Text', 'Segoe UI', 'Yu Gothic UI', 'Microsoft YaHei UI', sans-serif;
+  white-space: nowrap;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  text-overflow: ellipsis;
+  outline: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    transform 240ms var(--spring),
+    border-color 180ms ease-out,
+    box-shadow 180ms ease-out,
+    color 180ms ease-out,
+    opacity 120ms ease-out;
+}
+
+.agents-glass::before,
+.agents-glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.agents-glass::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03));
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.agents-glass::after {
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.32) 50%, transparent 70%);
+  transform: translateX(-110%);
+}
+
+.agents-glass:hover:not(:disabled) {
+  border-top-color: rgba(255, 255, 255, 0.55);
+  color: #fff;
+}
+
+.agents-glass:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+.agents-glass:hover:not(:disabled)::after {
+  transform: translateX(110%);
+  transition: transform 250ms ease-out;
+}
+
+.agents-glass:active:not(:disabled) {
+  transform: scale(0.9);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+
+.agents-glass:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.agents-glass.allow {
+  border-color: rgba(47, 208, 108, 0.45);
+  border-top-color: rgba(150, 240, 190, 0.7);
+  background: linear-gradient(180deg, rgba(47, 208, 108, 0.3) 0%, rgba(47, 208, 108, 0.13) 60%, rgba(255, 255, 255, 0.04) 100%);
+  color: #c4f7d8;
+}
+
+.agents-glass.deny {
+  border-color: rgba(255, 77, 79, 0.45);
+  border-top-color: rgba(255, 170, 170, 0.7);
+  background: linear-gradient(180deg, rgba(255, 77, 79, 0.3) 0%, rgba(255, 77, 79, 0.13) 60%, rgba(255, 255, 255, 0.04) 100%);
+  color: #ffd0d1;
+}
+
+.agents-glass.close {
+  width: 20px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* The same buttons inside a session's slot are a little smaller. */
+.agents-slot .agents-glass {
+  height: 18px;
+  padding: 0 7px;
+  font-size: 9.5px;
+}
+
+/* --- The long island's motion for attention (agents-notch.js) -------------------------------------------------
+   A shake (translate only) with a brief red glow, or the glow alone. Reduced motion: the glow only. */
+.ni-media.agents-shake {
+  animation: agents-shake 400ms ease-out, agents-glow 600ms ease-out;
+}
+
+.ni-media.agents-glow {
+  animation: agents-glow 600ms ease-out;
+}
+
+@keyframes agents-shake {
+  0%, 100% { transform: translateX(0); }
+  15% { transform: translateX(-5px); }
+  35% { transform: translateX(5px); }
+  55% { transform: translateX(-3px); }
+  75% { transform: translateX(2px); }
+}
+
+@keyframes agents-glow {
+  0% {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.7), 0 0 0 0 rgba(255, 77, 79, 0);
+  }
+  30% {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.7), 0 0 12px 4px rgba(255, 77, 79, 0.85);
+  }
+  100% {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.7), 0 0 0 0 rgba(255, 77, 79, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-light.attention {
+    animation: none;
+  }
+
+  .agent-seg,
+  .status-glow.agent-glow {
+    transition: none;
+  }
+
+  .ni-media.agents-shake {
+    animation: agents-glow 600ms ease-out;
+  }
+
+  .agents-glass:active:not(:disabled) {
+    transform: none;
+  }
+
+  .agents-glass::after {
+    display: none;
+  }
+}
