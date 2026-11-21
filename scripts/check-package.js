@@ -55,7 +55,7 @@ function tree(root, prefix = '') {
 }
 
 function checkTree(root) {
-  const runtime = /^(?:Xeni\.exe|LICENSE\.electron\.txt|LICENSES\.chromium\.html|chrome_(?:100|200)_percent\.pak|d3dcompiler_47\.dll|dxcompiler\.dll|dxil\.dll|ffmpeg\.dll|icudtl\.dat|resources\.pak|snapshot_blob\.bin|v8_context_snapshot\.bin|vk_swiftshader\.dll|vk_swiftshader_icd\.json|vulkan-1\.dll|locales(?:\/[^/]+\.pak)?|resources(?:\/(?:app\.asar|ZIP-README\.txt|media(?:\/XeniMedia\.exe)?|agent(?:\/XeniRelay\.exe)?|app\.asar\.unpacked))?)$/;
+  const runtime = /^(?:Xeni\.exe|LICENSE\.electron\.txt|LICENSES\.chromium\.html|chrome_(?:100|200)_percent\.pak|d3dcompiler_47\.dll|dxcompiler\.dll|dxil\.dll|ffmpeg\.dll|icudtl\.dat|resources\.pak|snapshot_blob\.bin|v8_context_snapshot\.bin|vk_swiftshader\.dll|vk_swiftshader_icd\.json|vulkan-1\.dll|locales(?:\/[^/]+\.pak)?|resources(?:\/(?:app\.asar|ZIP-README\.txt|media(?:\/XeniMedia\.exe)?|agent(?:\/XeniRelay\.exe)?|ocr(?:\/XeniOcr\.exe)?|app\.asar\.unpacked))?)$/;
   const unpackedPrefix = 'resources/app.asar.unpacked/';
   const unexpected = tree(root).filter((name) => {
     if (name.startsWith(unpackedPrefix)) {
@@ -102,7 +102,7 @@ function iconImages() {
 function configChecks() {
   const { build, scripts } = packageJson;
   report(JSON.stringify(build.win.target) === JSON.stringify([{ target: 'zip', arch: ['x64'] }]), 'config: Windows x64 ZIP target');
-  report(scripts.dist === 'npm run build:helper && npm run build:relay && electron-builder --win --x64 && npm run check:package', 'config: helpers precede Windows x64 packaging and package checks gate success');
+  report(scripts.dist === 'npm run build:helper && npm run build:relay && npm run build:ocr && electron-builder --win --x64 && npm run check:package', 'config: helpers precede Windows x64 packaging and package checks gate success');
   report(build.asar === true, 'config: ASAR enabled');
   report(build.asarUnpack?.includes('node_modules/@koromix/koffi-win32-x64/**/*'), 'config: Koffi x64 explicitly unpacked');
   report(build.win.requestedExecutionLevel === 'asInvoker', 'config: asInvoker');
@@ -120,8 +120,9 @@ async function checkFolder(root) {
   const archive = path.join(root, 'resources', 'app.asar');
   const helper = path.join(root, 'resources', 'media', 'XeniMedia.exe');
   const relay = path.join(root, 'resources', 'agent', 'XeniRelay.exe');
+  const ocr = path.join(root, 'resources', 'ocr', 'XeniOcr.exe');
   const koffiNode = path.join(root, 'resources', 'app.asar.unpacked', KOFFI);
-  for (const file of [exe, archive, helper, relay, koffiNode, path.join(root, 'resources', 'ZIP-README.txt')]) {
+  for (const file of [exe, archive, helper, relay, ocr, koffiNode, path.join(root, 'resources', 'ZIP-README.txt')]) {
     const exists = fs.existsSync(file) && fs.statSync(file).isFile();
     report(exists, `layout: ${path.relative(root, file)}`);
   }
@@ -132,7 +133,7 @@ async function checkFolder(root) {
     report(unexpected.length === 0, 'ASAR contains only application sources, skins, and runtime dependencies', unexpected.slice(0, 8).join(', '));
     checkSources(archive, actual);
   }
-  if (!fs.existsSync(exe) || !fs.existsSync(archive) || !fs.existsSync(helper) || !fs.existsSync(relay) || !fs.existsSync(koffiNode)) return;
+  if (!fs.existsSync(exe) || !fs.existsSync(archive) || !fs.existsSync(helper) || !fs.existsSync(relay) || !fs.existsSync(ocr) || !fs.existsSync(koffiNode)) return;
   const exeBytes = fs.readFileSync(exe);
   const pe = NtExecutable.from(exeBytes, { ignoreCert: true });
   const entries = NtExecutableResource.from(pe).entries;
@@ -160,6 +161,9 @@ async function checkFolder(root) {
   const expectedRelay = JSON.parse(asar.extractFile(archive, path.join('src', 'main', 'generated', 'agent-relay.json')));
   const relayBytes = fs.readFileSync(relay);
   report(relayBytes.length === expectedRelay.size && hash(relayBytes) === expectedRelay.sha256, 'agent relay size and SHA-256 match app.asar');
+  const expectedOcr = JSON.parse(asar.extractFile(archive, path.join('src', 'main', 'generated', 'ocr-helper.json')));
+  const ocrBytes = fs.readFileSync(ocr);
+  report(ocrBytes.length === expectedOcr.size && hash(ocrBytes) === expectedOcr.sha256, 'OCR helper size and SHA-256 match app.asar');
   const bundledKoffi = asar.statFile(archive, path.join(...KOFFI.split('/')));
   report(bundledKoffi.unpacked === true, 'Koffi native module is marked unpacked in ASAR');
   const koffiBytes = fs.readFileSync(koffiNode);
@@ -169,6 +173,7 @@ async function checkFolder(root) {
   if (fs.existsSync(readme)) report(fs.readFileSync(readme).equals(fs.readFileSync(path.join(repo, 'docs', 'ZIP-README.txt'))), 'packaged ZIP instructions match the source');
   report(hash(helperBytes) === hash(fs.readFileSync(path.join(repo, 'tools', 'media-spike', 'XeniMedia.exe'))), 'helper matches current helper build');
   report(hash(relayBytes) === hash(fs.readFileSync(path.join(repo, 'tools', 'agent-relay', 'XeniRelay.exe'))), 'agent relay matches current relay build');
+  report(hash(ocrBytes) === hash(fs.readFileSync(path.join(repo, 'tools', 'ocr-helper', 'XeniOcr.exe'))), 'OCR helper matches current OCR helper build');
 }
 
 async function checkInput(input) {

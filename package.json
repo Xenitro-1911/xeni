@@ -8,7 +8,8 @@
     "start": "electron .",
     "build:helper": "node scripts/build-helper.js",
     "build:relay": "node scripts/build-relay.js",
-    "dist": "npm run build:helper && npm run build:relay && electron-builder --win --x64 && npm run check:package",
+    "build:ocr": "node scripts/build-ocr.js",
+    "dist": "npm run build:helper && npm run build:relay && npm run build:ocr && electron-builder --win --x64 && npm run check:package",
     "check:package": "node scripts/check-package.js",
     "make:icon": "electron scripts/make-icon.js"
   },
@@ -33,6 +34,10 @@
       {
         "from": "tools/agent-relay/XeniRelay.exe",
         "to": "agent/XeniRelay.exe"
+      },
+      {
+        "from": "tools/ocr-helper/XeniOcr.exe",
+        "to": "ocr/XeniOcr.exe"
       },
       {
         "from": "docs/ZIP-README.txt",

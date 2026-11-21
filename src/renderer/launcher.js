@@ -32,6 +32,7 @@ const FEATURE_COLORS = {
   wallpapers: '#7b52d6',
   snippets: '#e0a526',
   reminders: '#1f9e96',
+  ocr: '#a8742f', // bronze
   agents: '#e8722a', // burnt orange: not blue, green, red or pink, which mean working, done, attention and zip
 };
 

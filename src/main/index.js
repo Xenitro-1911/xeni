@@ -17,6 +17,7 @@ const skins = require('./skins');
 const skinModes = require('./skin-modes');
 const snippets = require('./snippets');
 const snippetRules = require('../shared/snippet-text');
+const { createScreenOcrFlow } = require('./ocr/screen-ocr-flow');
 const { createSnippetFlow } = require('./snippet-flow');
 const { createPromptFocus } = require('./snippet-focus');
 const { deliverSnippetText } = require('./paste');
@@ -888,6 +889,15 @@ ipcMain.on('xeni:keyboard', (event, wanted) => {
   raiseIfCovered();
 });
 
+// A write that really happens: the cache is dropped and the window is made clickable first, so
+// the setting that follows (click-through or not, from the cursor) is a genuine change.
+function forceClickThroughWrite() {
+  if (!win || win.isDestroyed() || quitting || !win.isVisible()) return;
+  win.setIgnoreMouseEvents(false);
+  clickable = null;
+  updateHitTest();
+}
+
 // setFocusable rewrites the window's extended style; the click-through setting is applied again
 // right after (not just from the cached value), so the window can never be left ignoring the
 // mouse, or taking it, against what the cursor says.
@@ -1335,6 +1345,63 @@ ipcMain.on('xeni:shelf-add', (event, descriptors) => {
   if (valid.length) shelf.add(valid).catch((err) => console.warn('[xeni] shelf: could not add:', describeError(err)));
 });
 
+// --- Screen OCR ------------------------------------------------------------------------------
+// The flow (hide Xeni, capture, selection overlay, crop, read) is src/main/ocr/screen-ocr-flow.js;
+// this only gives it Xeni's window and the shelf. What was read goes to the page as ordinary shelf
+// descriptors, where the mascot eats them and the existing shelf-add path stores them.
+const screenOcr = createScreenOcrFlow({
+  hideXeni: hideWindow,
+  showXeni: () => {
+    if (!win || win.isDestroyed() || quitting) return;
+    show(); // showInactive: Xeni never takes the focus
+    win.webContents.send('xeni:ocr-reset'); // the page clears any press, drag or pointer capture first
+    noteWindowChanged();
+    raiseXeni();
+  },
+  getXeniBounds: () => (win && !win.isDestroyed() ? win.getBounds() : null),
+  // 300 ms after a cancel: Xeni must be at its pre-OCR bounds (nothing resized it for the capture),
+  // and its click-through is applied again from the real cursor.
+  checkXeni: (before) => {
+    if (!win || win.isDestroyed() || quitting) return;
+    if (before && !eatRoom && !exactBounds(win.getBounds(), before)) {
+      console.warn('[xeni] screen ocr: Xeni was not at its bounds after the capture, restored');
+      setWindowBounds(before);
+    }
+    reapplyClickThrough();
+  },
+  onEnded: (reason) => {
+    if (win && !win.isDestroyed() && !quitting) win.webContents.send('xeni:ocr-ended', reason);
+  },
+  // The panel has folded away (the page collapses it before asking): at most 1 s.
+  waitForCollapsed: async () => {
+    const until = Date.now() + 1000;
+    while (win && !win.isDestroyed() && (ui.expanded || ui.animating) && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+  },
+  focus: focusRestore,
+  readRegion: (image) => require('./ocr/screen-read').readRegion(image),
+  onItems: (items) => {
+    if (!win || win.isDestroyed() || quitting) return;
+    const descriptors = items
+      .map((item) => (item.kind === 'link' ? { kind: 'link', url: item.url } : { kind: 'text', text: item.text }))
+      .filter(shelf.validDescriptor)
+      .slice(0, shelf.MAX_ITEMS_PER_DROP);
+    if (!descriptors.length) return;
+    growForEating(); // room for the grown mascot, as for a drop; the page's eating end gives it back
+    win.webContents.send('xeni:ocr-items', descriptors);
+    setTimeout(restoreAfterEating, 4000).unref?.(); // in case the page never ate
+  },
+});
+
+ipcMain.on('xeni:ocr-start', (event) => {
+  if (!fromXeni(event)) return;
+  // Not started (one is still running): the page's lock is cleared at once.
+  screenOcr.start().then((started) => {
+    if (!started && win && !win.isDestroyed() && !quitting) win.webContents.send('xeni:ocr-ended', 'busy');
+  });
+});
+
 // "Clear" in the shelf layer: everything on the shelf goes (shelf.clear: its own copies only;
 // originals stay). A drag-out in progress is over with it. No payload, nothing to validate but
 // the sender.
@@ -1615,7 +1682,7 @@ function isXeniIdle() {
 }
 
 function raiseXeni() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || screenOcr.xeniHidden()) return; // hidden for a screen capture
   win.moveTop();
   if (!win.webContents.isDestroyed()) win.webContents.invalidate(); // repaint after the raise
 }
@@ -1657,6 +1724,12 @@ function shutdown() {
   hitPoll = null;
   drag = null;
   inputWatch?.stop();
+  screenOcr.stop(); // a selection in progress is dropped
+  try {
+    require('./ocr/ocr-service').stop(); // a running OCR helper is killed
+  } catch (err) {
+    console.warn('[xeni] could not stop the OCR helper:', describeError(err));
+  }
   topmostCheck?.stop();
   clearTimeout(cursorAwayTimer);
   clearTimeout(dropGraceTimer);
@@ -1870,10 +1943,46 @@ ipcMain.on('xeni:quit', (event) => {
 
 ipcMain.handle('xeni:get-layout', (event) => (fromXeni(event) ? { ...view, settle: null } : null));
 
+// Hiding Xeni (hideWindow) and showing it again (show) is the one pair every caller uses (today the
+// screen OCR). WORKAROUND for a Windows/Electron quirk: after hide()/showInactive() the transparent
+// window's mouse/click-through state is not applied again until the window is resized, so the
+// click-through cache can say "clickable" while the real window ignores every click (left clicks
+// dead until a resize). The cache is dropped on hide and on show, and 100 ms after the show the
+// window is resized by 1 px and back, which forces the state to be applied. Skipped while the
+// eating room, a drag, a tween or a pending layout owns the bounds.
+let hiddenByUs = false;
+
+function hideWindow() {
+  if (!win || win.isDestroyed()) return;
+  win.hide();
+  clickable = null;
+  hiddenByUs = true;
+}
+
 function show() {
   if (!win || win.isVisible()) return;
   win.showInactive();
+  clickable = null;
   updateHitTest();
+  if (hiddenByUs) {
+    hiddenByUs = false;
+    setTimeout(refreshAfterShow, 100).unref?.();
+  }
+}
+
+function refreshAfterShow() {
+  if (!win || win.isDestroyed() || quitting || !win.isVisible()) return;
+  forceClickThroughWrite();
+  if (eatRoom || rendererEating || pendingLayout || drag || tween) return;
+  const before = win.getBounds();
+  const grown = { ...before, height: before.height + 1 };
+  setWindowBounds(grown);
+  setTimeout(() => {
+    if (!win || win.isDestroyed() || quitting || eatRoom || pendingLayout || drag || tween) return;
+    if (!sameBounds(win.getBounds(), grown)) return; // something else moved it meanwhile
+    setWindowBounds(before);
+    updateHitTest();
+  }, 60).unref?.();
 }
 
 // The renderer reports ready once it has laid itself out for the restored placement.

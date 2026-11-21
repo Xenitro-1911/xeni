@@ -1,0 +1,40 @@
+/* The frozen screenshot at full brightness; the dim is the selection box's own huge shadow, so
+   the box shows the picture undimmed and the rest stays at about 45% black. Nothing but left,
+   top, width and height moves while dragging. */
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#shot {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  image-rendering: auto;
+}
+
+#box {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+/* Before the first drag: the whole picture dimmed (a zero-size box, its shadow only). */
+#box.idle {
+  border-color: transparent;
+}

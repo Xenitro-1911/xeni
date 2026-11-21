@@ -1,0 +1,5 @@
+jsQR (npm package jsqr), pinned version 1.4.0
+Source: https://unpkg.com/jsqr@1.4.0/dist/jsQR.js
+Upstream: https://github.com/cozmo/jsQR
+License: Apache-2.0; see LICENSE. Distribution copied without modification.
+

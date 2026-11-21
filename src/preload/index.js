@@ -75,6 +75,17 @@ contextBridge.exposeInMainWorld('xeni', {
   },
   shelfAdd: (items) => ipcRenderer.send('xeni:shelf-add', items),
   shelfClear: () => ipcRenderer.send('xeni:shelf-clear'),
+  // Screen OCR: the dot starts it (main runs it all); what it read comes back as shelf descriptors.
+  ocrStart: () => ipcRenderer.send('xeni:ocr-start'),
+  onOcrReset: (callback) => {
+    ipcRenderer.on('xeni:ocr-reset', () => callback());
+  },
+  onOcrEnded: (callback) => {
+    ipcRenderer.on('xeni:ocr-ended', () => callback());
+  },
+  onOcrItems: (callback) => {
+    ipcRenderer.on('xeni:ocr-items', (_event, items) => callback(items));
+  },
   shelfCheck: (id) => ipcRenderer.send('xeni:shelf-check', id === undefined || id === null ? null : String(id)),
   shelfStartDrag: (id) => ipcRenderer.send('xeni:shelf-start-drag', String(id)),
   shelfDragEnd: (id) => ipcRenderer.send('xeni:shelf-drag-end', String(id)),
