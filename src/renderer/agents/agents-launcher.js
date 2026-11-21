@@ -11,8 +11,16 @@
 //     folder manually" (the Windows folder picker, then the agent and the name)
 //   - a profile dot shows the profile in island 2: agent and name, Connected or Hooks missing (with
 //     Reconnect), notes (for example Codex's trust note), its sessions (state dot, project, tool or
-//     summary, time in that state, updated once a second only while visible) and Remove with an
-//     inline two-step confirm. A right-click on a profile dot renames it
+//     summary, time in that state, updated once a second only while visible), under each session
+//     row a card for every pending request of that session (agent, tool, the one-line summary, the
+//     longer detail as plain text; Allow and Deny, or a question's options as text and, only if
+//     answerable, as buttons, else "Answer in the terminal") and Remove with an inline two-step
+//     confirm. A right-click on a profile dot renames it
+//   - a profile with pending requests: its dot's ring is red with a small count badge, and the
+//     Agents dot on the home layer has a red badge with the total. Nothing switches page
+//   - while the panel is open the requests show here only (agents-notch.js holds its alarm while the
+//     panel is expanded). One answered here is marked handled (A.requestState), so the alarm never
+//     shows it afterwards. A request that leaves the snapshot leaves its card at once
 // Text fields use the same keyboard pattern as the Projects and reminders editors: data-needs-
 // keyboard, a press asks for the keyboard and focuses the field once the window has it. The panel
 // is held open while a form is up. Esc cancels a form.
@@ -81,6 +89,9 @@
     dot.setAttribute('role', 'button');
     dot.dataset.id = profileId;
     dot.append(el('span', 'agent-initial'));
+    const badge = el('span', 'feature-badge agent-badge'); // the pending requests' count (the dot lifts above its neighbours while it shows)
+    badge.hidden = true;
+    dot.append(badge);
     dot.addEventListener('click', () => openProfile(profileId));
     // A right-click renames. It must not start a drag of Xeni (app.js starts one on a press of
     // the right button over the panel), so the press stops here.
@@ -102,11 +113,19 @@
     dot.setAttribute('aria-label', `${profile.name} (${style.label})`);
     dot.firstChild.textContent = initialOf(profile.name);
     dot.classList.toggle('broken', !profile.connected);
-    const state = A.profileState(profile.profileId);
+    const waiting = openRequests(profile.profileId).length;
+    const state = waiting ? 'attention' : A.profileState(profile.profileId);
     if (state) dot.style.setProperty('--ring', A.STATE_COLORS[state]);
     else dot.style.removeProperty('--ring');
     dot.classList.toggle('has-ring', state !== null);
+    const badge = dot.querySelector('.agent-badge');
+    badge.hidden = !waiting;
+    badge.textContent = waiting ? (waiting > 99 ? '99+' : String(waiting)) : '';
   }
+
+  // A profile's pending requests, oldest first, without those answered here (the snapshot drops
+  // them a moment later).
+  const openRequests = (profileId) => A.pendingOf(profileId).filter((request) => !A.requestState.handled.has(request.requestId));
 
   function rebuildDots() {
     ui.dirty = false;
@@ -476,7 +495,11 @@
   // What decides the profile view's structure. A session's tool or summary changes often and is
   // patched in place (patchSessionRows), so a button being pressed is never replaced meanwhile.
   function profileSig(profile) {
-    return JSON.stringify([profile, A.sessionsOf(profile.profileId).map((s) => [s.sessionId, s.state, s.project, s.attentionKind, s.stateSince])]);
+    const requests = openRequests(profile.profileId).map((r) => [
+      r.requestId, r.sessionId, r.kind, r.tool, r.summary, r.detail, r.options, r.answerable,
+      A.requestState.resolving.has(r.requestId), A.requestState.unanswerable.has(r.requestId),
+    ]);
+    return JSON.stringify([profile, A.sessionsOf(profile.profileId).map((s) => [s.sessionId, s.state, s.project, s.attentionKind, s.stateSince]), requests]);
   }
 
   function patchSessionRows(profile) {
@@ -531,9 +554,18 @@
     for (const note of profile.notes) parts.push(el('div', 'agents-note', note));
     const sessions = A.sessionsOf(profile.profileId);
     parts.push(el('div', 'agents-label', sessions.length ? 'Sessions' : 'No sessions right now'));
-    for (const session of sessions) parts.push(sessionRow(session));
+    const requests = openRequests(profile.profileId);
+    for (const session of sessions) {
+      parts.push(sessionRow(session));
+      for (const request of requests) if (request.sessionId === session.sessionId) parts.push(requestCard(request));
+    }
+    for (const request of requests) if (!sessions.some((s) => s.sessionId === request.sessionId)) parts.push(requestCard(request));
     parts.push(removeBlock(profile));
+    const sameProfile = view.dataset.profile === profile.profileId;
+    const scrolled = view.scrollTop;
+    view.dataset.profile = profile.profileId;
     view.replaceChildren(...parts);
+    if (sameProfile) view.scrollTop = scrolled; // a card coming or going does not jump the view
     if (sessions.length) startTick();
   }
 
@@ -549,6 +581,96 @@
     time.textContent = A.core.formatElapsed(Date.now() - session.stateSince);
     row.append(dot, text, time);
     return row;
+  }
+
+  // --- A pending request's card (under its session's row) ----------------------------------------------------
+
+  const MAX_OPTION_BUTTONS = 8;
+  const DETAIL_CHARS = 600;
+
+  // Text from an agent, plain, cut with an ellipsis (the core has cut it already; this is the guard).
+  const plainCut = (text, max) => {
+    const chars = Array.from(typeof text === 'string' ? text : '');
+    return chars.length <= max ? chars.join('') : `${chars.slice(0, max - 1).join('')}…`;
+  };
+
+  const answerableHere = (request) =>
+    request.kind === 'question' && request.answerable && !A.requestState.unanswerable.has(request.requestId) && Boolean(request.options) && request.options.length > 0 && request.options.length <= MAX_OPTION_BUTTONS;
+
+  // The requests changed locally (answered here): badges, dots and the view follow at once.
+  function requestsChangedHere() {
+    refreshFeatureBadges();
+    if (!ui.layerOpen || !isExpanded()) {
+      ui.dirty = true;
+      return;
+    }
+    rebuildDots();
+    if (ui.mode === 'profile' && A.profileOf(ui.profileId) && !ui.renaming && !ui.removeBusy) renderView();
+  }
+
+  // A press: the buttons go dead, the answer goes to main, and the focus (never taken) is handed back
+  // by the helper the notch card uses. Answered: marked handled, so the alarm never shows it.
+  // Refused: a question is for the terminal from now on; a permission can be pressed again.
+  function answerRequest(request, run, buttons) {
+    const state = A.requestState;
+    if (state.resolving.has(request.requestId)) return;
+    state.resolving.add(request.requestId);
+    for (const node of buttons) node.disabled = true;
+    A.giveFocusBack();
+    let promise;
+    try {
+      promise = Promise.resolve(run());
+    } catch {
+      promise = Promise.resolve(null);
+    }
+    promise
+      .catch(() => null)
+      .then((result) => {
+        if (result && result.ok === true) {
+          state.handled.add(request.requestId);
+        } else {
+          state.resolving.delete(request.requestId);
+          if (request.kind === 'question') state.unanswerable.add(request.requestId);
+        }
+        requestsChangedHere();
+      });
+  }
+
+  function requestCard(request) {
+    const card = el('div', 'agents-req');
+    card.dataset.rid = request.requestId;
+    const top = el('div', 'agents-req-top');
+    top.append(agentTag(request.agent));
+    if (request.tool) top.append(el('span', 'agents-req-tool', request.tool));
+    if (request.kind === 'question') top.append(el('span', 'agents-req-kind', 'Question'));
+    card.append(top);
+    if (request.summary) card.append(el('div', 'agents-req-summary', request.summary));
+    if (request.detail) card.append(el('div', 'agents-req-detail', plainCut(request.detail, DETAIL_CHARS)));
+    if (request.kind === 'question' && request.options && request.options.length) {
+      card.append(el('div', 'agents-req-options', request.options.join(' / ')));
+    }
+    const actions = el('div', 'agents-req-actions');
+    const buttons = [];
+    const busy = A.requestState.resolving.has(request.requestId);
+    const add = (node, run) => {
+      node.disabled = busy;
+      node.addEventListener('click', (event) => {
+        event.stopPropagation();
+        answerRequest(request, run, buttons);
+      });
+      buttons.push(node);
+      actions.append(node);
+    };
+    if (request.kind === 'permission') {
+      add(A.glassButton('Allow', 'allow'), () => window.xeni.agents.resolve({ requestId: request.requestId, decision: 'allow' }));
+      add(A.glassButton('Deny', 'deny'), () => window.xeni.agents.resolve({ requestId: request.requestId, decision: 'deny' }));
+    } else if (answerableHere(request)) {
+      for (const option of request.options) add(A.glassButton(option, 'option'), () => window.xeni.agents.answer({ requestId: request.requestId, option }));
+    } else {
+      actions.append(el('span', 'agents-terminal', 'Answer in the terminal'));
+    }
+    card.append(actions);
+    return card;
   }
 
   function removeBlock(profile) {
@@ -728,7 +850,12 @@
     label: 'Agents',
     icon: AGENTS_ICON,
     color: FEATURE_COLORS.agents,
-    badge: () => A.store.snapshot.sessions.filter((s) => s.state === 'attention').length || null,
+    // Pending requests (red); without any, the sessions that need attention (the usual white count).
+    badge: () => {
+      const waiting = A.store.snapshot.pending.filter((r) => !A.requestState.handled.has(r.requestId)).length;
+      return waiting || A.store.snapshot.sessions.filter((s) => s.state === 'attention').length || null;
+    },
+    badgeAlert: () => A.store.snapshot.pending.some((r) => !A.requestState.handled.has(r.requestId)),
     detail: () => {
       const profiles = A.store.snapshot.profiles.length;
       const sessions = A.store.snapshot.sessions.length;

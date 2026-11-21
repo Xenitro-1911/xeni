@@ -374,6 +374,70 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A red count badge: on the Agents dot (launcher.js, badgeAlert) and on a profile dot with pending
+   requests. The size, position and lift above the neighbours come from .feature-badge. */
+.feature-badge.alert,
+.feature-badge.agent-badge {
+  background: #ff4d4f;
+  color: #fff;
+}
+
+/* A pending request's card, under its session's row (agents-launcher.js requestCard). Plain text. */
+.agents-req {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 1px 0 3px 13px;
+  padding: 5px 7px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 77, 79, 0.32);
+  border-radius: 8px;
+  background: rgba(255, 77, 79, 0.08);
+}
+
+.agents-req-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+}
+
+.agents-req-tool {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.agents-req-kind {
+  flex: none;
+  color: #ffd27a;
+}
+
+.agents-req-summary {
+  font-size: 10.5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.agents-req-detail,
+.agents-req-options {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 10px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.agents-req-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
 .agents-remove {
   display: flex;
   flex-wrap: wrap;

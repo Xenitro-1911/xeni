@@ -55,8 +55,8 @@
     cardShown: false,
     cardSig: '',
     visit: { going: false, here: false },
-    resolving: new Set(), // requests whose button was pressed and whose answer is on its way
-    unanswerable: new Set(), // questions main refused to answer ("answering is not proven"): the terminal
+    resolving: A.requestState.resolving, // requests whose button was pressed and whose answer is on its way (shared with the panel's cards)
+    unanswerable: A.requestState.unanswerable, // questions main refused to answer ("answering is not proven"): the terminal (shared)
     ignored: new Set(), // requests answered here or put away (until they leave the snapshot)
     seen: new Set(), // requests the shake has already announced
     lastShakeAt: -Infinity,
@@ -84,26 +84,13 @@
     for (const id of [...alarm.resolving]) if (!ids.has(id)) alarm.resolving.delete(id);
     for (const id of [...alarm.seen]) if (!ids.has(id)) alarm.seen.delete(id);
     for (const id of [...alarm.unanswerable]) if (!ids.has(id)) alarm.unanswerable.delete(id);
-    return all.filter((r) => !alarm.ignored.has(r.requestId));
+    // (answered in the panel's cards: not shown again here)
+    return all.filter((r) => !alarm.ignored.has(r.requestId) && !A.requestState.handled.has(r.requestId));
   }
 
   // --- Buttons (shared by the card and the in-place slot) ------------------------------------------------
 
-  // Never takes the keyboard: no tab stop, and a press does not move the focus.
-  function glassButton(text, className) {
-    const node = el('button', `agents-glass ${className}`, text);
-    node.type = 'button';
-    node.tabIndex = -1;
-    node.addEventListener('mousedown', (event) => event.preventDefault());
-    return node;
-  }
-
-  // The window never takes the focus on a click, so normally there is nothing to give back. If it
-  // has it anyway and no field of ours holds the keyboard, the existing helper hands it back to the
-  // window that had it (main's focus.js, through window.xeni.keyboard(false)).
-  function giveFocusBack() {
-    if (typeof keyboardHolders !== 'undefined' && keyboardHolders.size === 0 && document.hasFocus()) window.xeni.keyboard(false);
-  }
+  const { glassButton, giveFocusBack } = A; // agents-store.js (also used by the panel's cards)
 
   // Options as buttons: the agent allows answering, the options fit, and main has not refused.
   const answerableHere = (request) =>
@@ -522,9 +509,7 @@
       slots.clear();
       slide.replaceChildren();
       alarm.ignored.clear();
-      alarm.resolving.clear();
-      alarm.unanswerable.clear();
-      alarm.seen.clear();
+      alarm.seen.clear(); // (the shared request sets are pruned by the store)
       scheduleLeave(); // a trip made for a request goes back once the card has slid away
       stopWatching();
       return;

@@ -27,6 +27,16 @@
     signature: '',
   };
 
+  // What the panel's cards (agents-launcher.js) and the notch alarm (agents-notch.js) share about
+  // the requests: pressed and on their way, refused as unanswerable here, and answered here (the
+  // alarm must not show those afterwards). Each id leaves when its request leaves the snapshot.
+  const requestState = { resolving: new Set(), unanswerable: new Set(), handled: new Set() };
+
+  function pruneRequestState(pending) {
+    const ids = new Set(pending.map((request) => request.requestId));
+    for (const set of Object.values(requestState)) for (const id of [...set]) if (!ids.has(id)) set.delete(id);
+  }
+
   function apply(raw) {
     const next = core.cleanSnapshot(raw);
     const signature = JSON.stringify(next);
@@ -34,6 +44,7 @@
     store.signature = signature;
     store.previous = store.snapshot;
     store.snapshot = next;
+    pruneRequestState(next.pending);
     for (const listener of [...store.listeners]) {
       try {
         listener(next, store.previous);
@@ -77,6 +88,25 @@
   const sessionsOf = (profileId) => store.snapshot.sessions.filter((session) => session.profileId === profileId);
   const profileOf = (profileId) => store.snapshot.profiles.find((profile) => profile.profileId === profileId) || null;
 
+  // A profile's pending requests, oldest first.
+  const pendingOf = (profileId) => core.alarmQueue(store.snapshot.pending.filter((request) => request.profileId === profileId));
+
+  // Never takes the keyboard: no tab stop, and a press does not move the focus.
+  function glassButton(text, className) {
+    const node = el('button', `agents-glass ${className}`, text);
+    node.type = 'button';
+    node.tabIndex = -1;
+    node.addEventListener('mousedown', (event) => event.preventDefault());
+    return node;
+  }
+
+  // The window never takes the focus on a click, so normally there is nothing to give back. If it
+  // has it anyway and no field of ours holds the keyboard, the existing helper hands it back to the
+  // window that had it (main's focus.js, through window.xeni.keyboard(false)).
+  function giveFocusBack() {
+    if (typeof keyboardHolders !== 'undefined' && keyboardHolders.size === 0 && document.hasFocus()) window.xeni.keyboard(false);
+  }
+
   // A profile's state: attention wins, then working, then done; null without sessions.
   function profileState(profileId) {
     const sessions = sessionsOf(profileId);
@@ -108,6 +138,10 @@
     sessionsOf,
     profileOf,
     profileState,
+    pendingOf,
+    requestState,
+    glassButton,
+    giveFocusBack,
   });
 
   window.xeni.agents.onUpdate(apply);
