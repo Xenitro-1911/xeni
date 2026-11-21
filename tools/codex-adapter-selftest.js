@@ -40,6 +40,7 @@ async function checkParsing() {
     assert.equal(parsed.signal, signals[index]);
     assert.equal(parsed.sessionId, 'thr_123');
     assert.equal(parsed.cwd, '/workspace');
+    assert.equal(parsed.subagent, undefined);
     if (event !== 'PermissionRequest') {
       assert.deepEqual(adapter.buildPermissionResponse(parsed, 'allow'), { stdout: '', exitCode: 0 });
       assert.deepEqual(adapter.buildPermissionResponse(parsed, 'deny'), { stdout: '', exitCode: 0 });
@@ -49,7 +50,7 @@ async function checkParsing() {
   const permission = adapter.parseHook('PermissionRequest', fixtures.PermissionRequest);
   assert.equal(permission.summary, 'Bash echo hello');
   assert.deepEqual(permission.request, {
-    tool: 'Bash', summary: 'Bash echo hello', detail: 'Needs approval', answerable: true
+    tool: 'Bash', summary: 'Bash echo hello', detail: 'echo hello', answerable: true
   });
   for (const decision of ['allow', 'deny']) {
     const result = adapter.buildPermissionResponse(permission, decision);
@@ -70,6 +71,14 @@ async function checkParsing() {
   assert.equal(adapter.parseHook('Notification', common), null);
   assert.equal(adapter.parseHook('PostModelRequest', { ...fixtures.PostModelRequest, status: 'completed' }).signal, 'ignore');
   assert.equal(adapter.parseHook('PostModelRequest', { ...fixtures.PostModelRequest, status: 'cancelled' }).signal, 'ignore');
+  // Model hooks document agent_id when available; these are schema-based fixtures.
+  for (const event of ['PreModelRequest', 'PostModelRequest']) {
+    assert.equal(adapter.parseHook(event, { ...fixtures[event], agent_id: 'sub-123', agent_type: 'worker' }).subagent, true);
+    for (const agent_id of [undefined, null, '', '   ', 123]) {
+      assert.equal(adapter.parseHook(event, { ...fixtures[event], agent_id }).subagent, undefined);
+    }
+  }
+  assert.equal(adapter.parseHook('Stop', { ...fixtures.Stop, thread_id: 'thread-123' }).subagent, undefined);
 
   const file = adapter.parseHook('PreToolUse', { ...fixtures.PreToolUse,
     tool_name: 'mcp__fs__read', tool_input: { file_path: 'C:\\private\\project\\file.js' } });
@@ -78,13 +87,22 @@ async function checkParsing() {
     tool_input: { command: '*** Begin Patch\n*** Update File: /private/project/file.js\n@@\n*** End Patch' } });
   assert.equal(patch.summary, 'apply_patch file.js');
   const long = adapter.parseHook('PermissionRequest', { ...fixtures.PermissionRequest,
-    tool_name: 'T'.repeat(100), tool_input: { command: 'c'.repeat(100), description: '\x1b[31m' + 'd'.repeat(1000) + '\x00' } });
+    tool_name: 'T'.repeat(100), tool_input: { description: '\x1b[31m' + 'd'.repeat(1000) + '\x00' } });
   assert.ok(long.summary.length <= 80);
   assert.equal(long.request.detail.length, 600);
+  assert.equal(long.request.truncated, true);
   assert.ok(!/[\x00-\x1f]/.test(long.request.detail));
   const command = adapter.parseHook('PreToolUse', { ...fixtures.PreToolUse,
     tool_input: { command: 'c'.repeat(100) } });
   assert.equal(command.summary, 'Bash ' + 'c'.repeat(40));
+  const longCommand = adapter.parseHook('PermissionRequest', { ...fixtures.PermissionRequest,
+    tool_input: { command: 'c'.repeat(601), description: 'Short description' } });
+  assert.equal(longCommand.request.detail, 'c'.repeat(600));
+  assert.equal(longCommand.request.truncated, true);
+  const exactCommand = adapter.parseHook('PermissionRequest', { ...fixtures.PermissionRequest,
+    tool_input: { command: 'c'.repeat(600) } });
+  assert.equal(exactCommand.request.detail.length, 600);
+  assert.equal(exactCommand.request.truncated, undefined);
 
   // Each call stays independent, including approvals sharing a parent session.
   const a = adapter.parseHook('PermissionRequest', fixtures.PermissionRequest);
@@ -162,6 +180,14 @@ async function checkScan(root) {
     os.homedir = () => home;
     process.env.CODEX_HOME = path.join(home, 'custom');
     fs.readFile = () => { throw new Error('scan must never read file contents'); };
+    for (const name of ['.codex', '.codex-work', '.codex-history', '.codex-hooks', 'custom']) {
+      assert.equal(await adapter.looksLikeConfig(path.join(home, name)), true, name);
+    }
+    for (const name of ['.codex_empty', '.codex-file', 'missing']) {
+      assert.equal(await adapter.looksLikeConfig(path.join(home, name)), false, name);
+    }
+    assert.equal(await adapter.looksLikeConfig(null), false);
+    assert.equal(adapter.TRUST_NOTE, TRUST);
     const found = await adapter.scan();
     assert.equal(found.length, 5);
     assert.equal(found.find(item => item.folder === path.join(home, '.codex')).suggestedName, 'Codex (default)');
@@ -246,6 +272,27 @@ async function main() {
     assert.equal(await adapter.isConnected(options), false);
     assert.ok((await fs.readdir(folder)).filter(name => name.includes('.xeni-backup-')).length <= 3);
     assert.equal((await adapter.disconnect(other)).ok, true);
+    assert.deepEqual(await fs.readFile(path.join(folder, backupNames[0])), original,
+      'the first pristine backup survives rotation');
+
+    // An external save after the temporary file is prepared must not be overwritten.
+    const external = '{"custom":"saved during install"}';
+    const originalWrite = fs.writeFile;
+    try {
+      fs.writeFile = async (target, ...args) => {
+        const result = await originalWrite(target, ...args);
+        if (String(target).startsWith(`${file}.xeni-`) && String(target).endsWith('.tmp')) {
+          await originalWrite(file, external);
+        }
+        return result;
+      };
+      const raced = await adapter.connect(options);
+      assert.equal(raced.ok, false);
+      assert.match(raced.error, /changed while Xeni was editing/);
+      assert.equal(await fs.readFile(file, 'utf8'), external);
+    } finally {
+      fs.writeFile = originalWrite;
+    }
 
     for (const invalid of ['{bad', '[]', '{"hooks":[]}', '{"hooks":{"Stop":{}}}', '{"hooks":{"Stop":[{}]}}']) {
       await fs.writeFile(file, invalid);

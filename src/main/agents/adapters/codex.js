@@ -127,7 +127,8 @@ async function backup(file, bytes) {
       date += 1000;
     }
   }
-  for (const old of (await backups(file)).slice(3)) await fs.unlink(old);
+  // Keep the first pristine backup permanently, plus the two most recent backups.
+  for (const old of (await backups(file)).slice(2, -1)) await fs.unlink(old);
 }
 
 async function write(file, original, bytes) {
@@ -141,6 +142,10 @@ async function write(file, original, bytes) {
   const temporary = `${file}.xeni-${crypto.randomBytes(8).toString('hex')}.tmp`;
   try {
     await fs.writeFile(temporary, bytes, { flag: 'wx', mode: original.mode });
+    const latest = await readConfig(file);
+    if (!(original.bytes === null ? latest.bytes === null : latest.bytes?.equals(original.bytes))) {
+      throw new Error('hooks.json changed while Xeni was editing it; retry.');
+    }
     await fs.rename(temporary, file);
   } finally {
     await fs.unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -152,6 +157,14 @@ function serialized(folder, operation) {
   const next = (locks.get(key) || Promise.resolve()).catch(() => {}).then(operation);
   locks.set(key, next);
   return next.finally(() => { if (locks.get(key) === next) locks.delete(key); });
+}
+
+async function looksLikeConfig(folder) {
+  if (typeof folder !== 'string' || !folder || !(await fs.stat(folder).catch(() => null))?.isDirectory()) return false;
+  for (const marker of ['config.toml', 'hooks.json', 'sessions', 'history.jsonl']) {
+    if (await fs.access(path.join(folder, marker)).then(() => true, () => false)) return true;
+  }
+  return false;
 }
 
 async function scan() {
@@ -170,12 +183,7 @@ async function scan() {
     const key = path.resolve(folder).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    if (!(await fs.stat(folder).catch(() => null))?.isDirectory()) continue;
-    let exists = false;
-    for (const marker of ['config.toml', 'hooks.json', 'sessions', 'history.jsonl']) {
-      if (await fs.access(path.join(folder, marker)).then(() => true, () => false)) { exists = true; break; }
-    }
-    if (!exists) continue;
+    if (!(await looksLikeConfig(folder))) continue;
     const name = path.basename(folder);
     const suffix = name.replace(/^\.codex[-_. ]*/, '');
     found.push({ agent: 'codex', folder,
@@ -276,6 +284,8 @@ function parseHook(hookName, payload) {
   const sessionId = text(payload.session_id, 256);
   if (!sessionId || typeof payload.cwd !== 'string') return null;
   const parsed = { sessionId, cwd: text(payload.cwd, 4096), signal: 'ignore' };
+  // Codex documents agent_id as the subagent identifier, available on model hooks.
+  if (typeof payload.agent_id === 'string' && payload.agent_id.trim()) parsed.subagent = true;
   // Subagent hooks use the parent session_id. PermissionRequest has no
   // documented per-request id; each relay HTTP invocation is a separate request.
   // Keep no mutable request slot here: approvals can overlap other hook calls.
@@ -291,8 +301,9 @@ function parseHook(hookName, payload) {
         signal: hookName === 'PreToolUse' ? 'tool' : 'attention-permission' });
       if (hookName === 'PermissionRequest') {
         parsed.request = { tool, summary: parsed.summary, answerable: true };
-        const detail = text(input.description, 600);
-        if (detail) parsed.request.detail = detail;
+        const detail = text(input.command, Infinity) || text(input.description, Infinity);
+        if (detail) parsed.request.detail = detail.slice(0, 600);
+        if (detail.length > 600) parsed.request.truncated = true;
       }
       break;
     }
@@ -320,4 +331,4 @@ function buildPermissionResponse(parsed, decision) {
   } }), exitCode: 0 };
 }
 
-module.exports = { agent: 'codex', scan, connect, disconnect, isConnected, parseHook, buildPermissionResponse };
+module.exports = { agent: 'codex', scan, looksLikeConfig, TRUST_NOTE, connect, disconnect, isConnected, parseHook, buildPermissionResponse };

@@ -233,7 +233,10 @@ function renderLongIsland(instant = false) {
 function setLongIslandMedia(shown) {
   if (shown === longIsland.media) return;
   longIsland.media = shown;
-  longIsland.current = shown ? 'media' : 'system';
+  // Media appearing shows it; media going moves to the system line only from the media slide (a
+  // reminder or sessions slide being read stays).
+  if (shown) longIsland.current = 'media';
+  else if (longIsland.current === 'media') longIsland.current = 'system';
   renderLongIsland();
 }
 

@@ -88,6 +88,7 @@
       createdAt: isTime(raw.createdAt) ? raw.createdAt : 0,
     };
     if (typeof raw.detail === 'string') request.detail = cleanText(raw.detail, 600);
+    if (raw.truncated === true) request.truncated = true; // the detail was cut: it can't be judged here
     if (Array.isArray(raw.options)) request.options = raw.options.slice(0, 8).map((option) => cleanText(option, 60)).filter(Boolean);
     return request;
   }

@@ -112,12 +112,29 @@ function dataFile() {
   return path.join(app.getPath('userData'), 'projects.json');
 }
 
+let writeBlocked = false; // an unusable file could not be set aside: never write over it
+
+// An unusable projects.json is renamed to projects.json.bad-<time> (never overwritten unseen) and
+// the list starts empty.
+function setAside(file, why) {
+  const moved = require('./quarantine').quarantine(file);
+  if (moved) console.warn(`[xeni] projects: projects.json ${why}; kept as ${path.basename(moved)}`);
+  else writeBlocked = true;
+  return emptyData();
+}
+
 function load() {
+  const file = dataFile();
   try {
-    const file = dataFile();
-    if (fs.statSync(file).size > MAX_FILE_BYTES) return emptyData();
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (saved === null || typeof saved !== 'object') return emptyData();
+    if (fs.statSync(file).size > MAX_FILE_BYTES) return setAside(file, 'is too large');
+    let saved;
+    try {
+      saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      if (err instanceof SyntaxError) return setAside(file, 'is not valid JSON');
+      throw err;
+    }
+    if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return setAside(file, 'is not a projects file');
     const result = emptyData();
     if (IDE_TYPES.includes(saved.lastIde)) result.lastIde = saved.lastIde;
     if (saved.ides !== null && typeof saved.ides === 'object') {
@@ -136,8 +153,9 @@ function load() {
       result.projects.push({ id: entry.id, name, ide: entry.ide, path: entry.path });
     }
     return result;
-  } catch {
-    return emptyData(); // missing or unreadable: no projects
+  } catch (err) {
+    if (err.code === 'ENOENT') return emptyData(); // missing: no projects
+    return setAside(file, 'could not be read');
   }
 }
 
@@ -145,8 +163,15 @@ function load() {
 // crash can't leave a half-written file. A save during a write only queues the latest.
 let saving = false;
 let queuedSave = null;
+// version counts changes, savedVersion the last one known to be in the renamed file: a failed write
+// leaves the data unsaved, so stop() writes it.
+let version = 0;
+let savedVersion = 0;
+let stopped = false;
 
 function save() {
+  if (writeBlocked || stopped) return;
+  version++;
   queuedSave = JSON.stringify(data, null, 2);
   if (!saving) flushSaves().catch((err) => console.error('[xeni] could not save projects:', describeError(err)));
 }
@@ -155,17 +180,37 @@ async function flushSaves() {
   saving = true;
   const file = dataFile();
   const temp = `${file}.tmp`;
-  while (queuedSave !== null) {
+  while (queuedSave !== null && !stopped) {
     const text = queuedSave;
+    const writing = version;
     queuedSave = null;
     try {
       await fs.promises.writeFile(temp, text);
+      if (stopped) break; // the quit's synchronous write has the latest
       await fs.promises.rename(temp, file);
+      savedVersion = writing;
     } catch (err) {
       console.error('[xeni] could not save projects:', describeError(err));
     }
   }
   saving = false;
+}
+
+// Quitting (or a crash): unsaved data is written now, synchronously, the same way (temp file, then
+// rename). Nothing is written if nothing changed; a write still running does not rename after it.
+// Safe to call more than once.
+function stop() {
+  stopped = true;
+  queuedSave = null;
+  if (writeBlocked || savedVersion === version) return;
+  const file = dataFile();
+  try {
+    fs.writeFileSync(`${file}.quit.tmp`, JSON.stringify(data, null, 2));
+    fs.renameSync(`${file}.quit.tmp`, file);
+    savedVersion = version;
+  } catch (err) {
+    console.error('[xeni] could not save projects on quit:', describeError(err));
+  }
 }
 
 // --- Finding the IDEs -----------------------------------------------------------------------------
@@ -480,6 +525,7 @@ module.exports = {
   IDE_TYPES,
   MAX_NAME_CHARS,
   init,
+  stop,
   list,
   refresh,
   pickFolder,

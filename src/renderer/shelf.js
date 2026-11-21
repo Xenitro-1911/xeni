@@ -298,6 +298,8 @@ document.addEventListener('dragleave', (event) => {
   if (outside) endShelfDragOver();
 });
 
+const SHELF_MAX_DROP = 100; // items in one drop (main's shelf.MAX_ITEMS_PER_DROP)
+
 document.addEventListener('drop', (event) => {
   stopShelfDragOver();
   if (!acceptsShelfDrop()) {
@@ -330,6 +332,13 @@ document.addEventListener('drop', (event) => {
   // On the open wallpapers grid: the pictures are added there (wallpapers.js).
   if (wallpapersTakeDrop(event, files)) {
     setMouthOpen(false);
+    return;
+  }
+  // More than the limit in one drop: the whole drop is refused (nothing is silently left out).
+  if (files.length > SHELF_MAX_DROP) {
+    setMouthOpen(false);
+    shakeMascot();
+    closePanelAfterDrag();
     return;
   }
   // Zip mode: the dropped files and folders become one zip (anything without a path, like text,

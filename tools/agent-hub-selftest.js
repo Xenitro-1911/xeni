@@ -168,7 +168,7 @@ function runRelay(args, input, env = {}) {
   check(await until(() => hub.snapshot().pending.length === 1), 'permission: request held');
   let snap = hub.snapshot();
   check(snap.sessions[0].state === 'attention' && snap.sessions[0].attentionKind === 'permission' && snap.sessions[0].pendingRequestId === snap.pending[0].requestId && snap.overall === 'attention', 'permission: session attention with pendingRequestId');
-  check(snap.pending[0].answerable && snap.pending[0].summary === 'echo hi' && snap.pending[0].detail.includes('say hi'), 'permission: request fields');
+  check(snap.pending[0].answerable && snap.pending[0].summary.length <= 80 && snap.pending[0].summary === 'echo hi' && snap.pending[0].detail === 'echo hi' && !snap.pending[0].truncated, 'permission: request fields (short command: full detail, not truncated)');
   check((await send(hook('Notification', { notification_type: 'permission_prompt' }, 1500))).status === 204 && hub.snapshot().pending.length === 1, 'permission: the notice while held adds nothing');
   check(hub.resolve({ requestId: snap.pending[0].requestId, decision: 'allow' }).ok, 'permission: resolve ok');
   let held = await heldPromise;
@@ -239,6 +239,149 @@ function runRelay(args, input, env = {}) {
   check(hub.snapshot().sessions.length === 1, 'state: session end removes the session');
   await other2('sess-2', 'PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } }, 3350);
   check(hub.snapshot().sessions.length === 1, 'ordering: a late event does not bring an ended session back');
+
+  // --- Follow-up round: closing rules, subagents, idle, oversize, detail, forgetOnly ---
+  const byId = (id) => hub.snapshot().sessions.find((x) => x.sessionId === id);
+  const hookFor = (id, name, payload, t) => ({ payload: { session_id: id, cwd: 'C:\\code\\other', ...payload }, agent: 'claude', profileId, hook: name, t });
+  {
+    // An idle notice ("done") and a subagent's Stop close nothing; the session's own Stop does.
+    const held = request(port, token, hookFor('rule-1', 'PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'keep me' } }, 7000));
+    check(await until(() => hub.snapshot().pending.some((p) => p.sessionId === 'rule-1')), 'rules: request held');
+    await send(hookFor('rule-1', 'Notification', { notification_type: 'idle_prompt' }, 7001));
+    check(hub.snapshot().pending.some((p) => p.sessionId === 'rule-1') && byId('rule-1').state === 'attention', 'rules: an idle notice never drops a held request');
+    await send(hookFor('rule-1', 'Stop', { agent_id: 'sub-1' }, 7002));
+    check(hub.snapshot().pending.some((p) => p.sessionId === 'rule-1') && byId('rule-1').state === 'attention', 'rules: a subagent Stop does not close the parent request or finish the session');
+    await send(hookFor('rule-1', 'PreToolUse', { tool_name: 'Read', tool_input: { file_path: 'a' } }, 7003));
+    await send(hookFor('rule-1', 'StopFailure', { error: 'rate_limit' }, 7004));
+    check(hub.snapshot().pending.some((p) => p.sessionId === 'rule-1'), 'rules: tool and error hooks leave a held request alone');
+    await send(hookFor('rule-1', 'Stop', {}, 7005));
+    check((await held).status === 204 && !hub.snapshot().pending.some((p) => p.sessionId === 'rule-1'), "rules: the session's own Stop closes it with 204");
+    await send(hookFor('rule-1', 'SessionEnd', {}, 7006));
+  }
+  {
+    // The full command, the full path and the plan reach the request; truncated says when cut.
+    const longCommand = `echo ${'x'.repeat(700)}`;
+    const a = request(port, token, hookFor('detail-1', 'PermissionRequest', { tool_name: 'Bash', tool_input: { command: longCommand } }, 7100));
+    const b = request(port, token, hookFor('detail-2', 'PermissionRequest', { tool_name: 'Write', tool_input: { file_path: 'C:\\Users\\me\\proj\\secret\\config.json' } }, 7101));
+    const c = request(port, token, hookFor('detail-3', 'PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: { plan: 'Step 1: do the thing' } }, 7102));
+    check(await until(() => hub.snapshot().pending.filter((p) => p.sessionId.startsWith('detail-')).length === 3), 'detail: three requests held');
+    const pd = (id) => hub.snapshot().pending.find((p) => p.sessionId === id);
+    check(pd('detail-1').summary.length <= 80 && pd('detail-1').detail.length === 600 && pd('detail-1').truncated === true, 'detail: a long command is cut at 600 characters and marked truncated');
+    check(pd('detail-2').detail === 'C:\\Users\\me\\proj\\secret\\config.json' && !pd('detail-2').truncated && pd('detail-2').summary === 'Write config.json', 'detail: a file tool carries the full path, the summary only the name');
+    check(pd('detail-3').detail === 'Step 1: do the thing' && !pd('detail-3').truncated, 'detail: ExitPlanMode carries the start of the plan');
+    for (const id of ['detail-1', 'detail-2', 'detail-3']) { await send(hookFor(id, 'Stop', {}, 7200)); await send(hookFor(id, 'SessionEnd', {}, 7201)); }
+    await Promise.all([a, b, c]);
+  }
+  {
+    // Oversize events (the relay forwards only the hook, session id and folder).
+    const over = (id, name) => send({ payload: { session_id: id, cwd: 'C:\\code\\big' }, oversize: true, agent: 'claude', profileId, hook: name, t: 7300 });
+    await send(hookFor('big-1', 'UserPromptSubmit', {}, 7290));
+    check(byId('big-1').state === 'working', 'oversize: working before');
+    check((await over('big-1', 'Stop')).status === 204 && byId('big-1').state === 'done', 'oversize: a Stop becomes done');
+    check((await over('big-1', 'PermissionRequest')).status === 204 && byId('big-1').state === 'done', 'oversize: a PermissionRequest is no decision (204)');
+    check((await over('big-1', 'SessionEnd')).status === 204 && !byId('big-1'), 'oversize: a SessionEnd ends the session');
+    // Through the real relay: stdin larger than 256 KB.
+    const bigStop = JSON.stringify({ session_id: 'big-2', cwd: 'C:\\code\\big2', hook_event_name: 'Stop', last_assistant_message: 'y'.repeat(300 * 1024) });
+    await send(hookFor('big-2', 'UserPromptSubmit', {}, 7400));
+    const viaRelay = await runRelay(['claude', profileId, 'Stop'], bigStop);
+    check(viaRelay.code === 0 && viaRelay.out === '', 'oversize: the relay prints nothing and exits 0');
+    check(await until(() => byId('big-2') && byId('big-2').state === 'done'), 'oversize: the relay told the hub (a lost Stop no longer leaves "working")');
+    const bigPerm = await runRelay(['claude', profileId, 'PermissionRequest'], JSON.stringify({ session_id: 'big-3', tool_name: 'Write', tool_input: { content: 'z'.repeat(300 * 1024) } }));
+    check(bigPerm.code === 0 && bigPerm.out === '' && !hub.snapshot().pending.some((p) => p.sessionId === 'big-3'), 'oversize: an oversize PermissionRequest falls back to the terminal');
+    await send(hookFor('big-2', 'SessionEnd', {}, 7500));
+  }
+  {
+    // A working session with no events for 5 minutes (and no request) becomes done.
+    let clock = Date.now();
+    const quiet = createHub({ adapters: { claude }, store: { load: () => profiles, save() {} }, relayPath: relayCopy, hubFile: path.join(temp, 'quiet', 'h.json'), onUpdate() {}, now: () => clock });
+    await quiet.init();
+    const qi = quiet.info();
+    const qsend = (name, payload, t) => request(qi.port, qi.token, { payload: { session_id: 'q-1', cwd: 'C:\\q', ...payload }, agent: 'claude', profileId, hook: name, t });
+    await qsend('UserPromptSubmit', {}, 100);
+    check(quiet.snapshot().sessions[0].state === 'working', 'idle: working');
+    clock += 4 * 60 * 1000; quiet.expireNow();
+    check(quiet.snapshot().sessions[0].state === 'working', 'idle: still working after 4 minutes');
+    clock += 90 * 1000; quiet.expireNow();
+    check(quiet.snapshot().sessions[0].state === 'done', 'idle: done after 5 minutes without events');
+    await qsend('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } }, 200);
+    check(quiet.snapshot().sessions[0].state === 'working', 'idle: a new event makes it working again');
+    clock += 3 * 60 * 60 * 1000; quiet.expireNow();
+    check(quiet.snapshot().sessions.length === 0, 'idle: removed after two hours');
+    await quiet.stop();
+  }
+  {
+    // forgetOnly with a broken settings file; manual connect refuses a folder that is not a config folder.
+    const brokenFolder = path.join(temp, 'broken-config');
+    fs.mkdirSync(brokenFolder);
+    fs.writeFileSync(path.join(brokenFolder, 'settings.json'), '{}');
+    const h2 = createHub({ adapters: { claude }, store: { load: () => [], save() {} }, relayPath: relayCopy, hubFile: path.join(temp, 'h2', 'h.json'), onUpdate() {} });
+    await h2.init();
+    const plain = path.join(temp, 'just-a-project');
+    fs.mkdirSync(plain);
+    const refused = await h2.connect({ agent: 'claude', folder: plain, name: 'x' });
+    check(!refused.ok && /doesn't look like a Claude Code config folder/.test(refused.error) && !fs.existsSync(path.join(plain, 'settings.json')), 'connect: a folder without agent markers is refused, nothing written');
+    const made = await h2.connect({ agent: 'claude', folder: brokenFolder, name: 'Broken' });
+    check(made.ok, 'connect: a real config folder is accepted');
+    fs.writeFileSync(path.join(brokenFolder, 'settings.json'), '{ broken');
+    const refusedRemove = await h2.remove({ profileId: made.profile.profileId });
+    check(!refusedRemove.ok && h2.snapshot().profiles.length === 1, 'remove: a broken settings file blocks a normal remove');
+    const forgot = await h2.remove({ profileId: made.profile.profileId, forgetOnly: true });
+    check(forgot.ok && h2.snapshot().profiles.length === 0 && fs.readFileSync(path.join(brokenFolder, 'settings.json'), 'utf8') === '{ broken', 'remove: forgetOnly forgets the profile and leaves the file untouched');
+    await h2.stop();
+  }
+  {
+    // The Codex trust note stays until activity from the profile was seen (and that is remembered).
+    const codexFolder = path.join(temp, 'codex-trust');
+    fs.mkdirSync(codexFolder);
+    const codexId = profileIdFor('codex', codexFolder);
+    const trust = "Run /hooks once in Codex to review and trust Xeni's hooks.";
+    const fakeCodex = { agent: 'codex', scan: async () => [], connect: async () => ({ ok: true, notes: [trust] }), disconnect: async () => ({ ok: true }), isConnected: async () => true,
+      parseHook: (name, payload) => ({ sessionId: payload.session_id, cwd: '', signal: name === 'Stop' ? 'done' : 'working' }), buildPermissionResponse: () => ({ stdout: '', exitCode: 0 }) };
+    const saves = [];
+    const mk = (seen) => createHub({ adapters: { codex: fakeCodex }, store: { load: () => [{ profileId: codexId, agent: 'codex', name: 'C', folder: codexFolder, seenActivity: seen }], save: (l) => saves.push(l) }, relayPath: relayCopy, hubFile: path.join(temp, 'ct', 'h.json'), onUpdate() {} });
+    const ct = mk(false);
+    await ct.init();
+    check(ct.snapshot().profiles[0].notes.includes(trust), 'trust note: shown after a restart while no activity was seen');
+    const ci = ct.info();
+    await request(ci.port, ci.token, { payload: { session_id: 'cx' }, agent: 'codex', profileId: codexId, hook: 'UserPromptSubmit', t: 1 });
+    check(!ct.snapshot().profiles[0].notes.includes(trust) && saves.some((l) => l[0].seenActivity === true), 'trust note: gone after the first hook, and remembered');
+    await ct.stop();
+    const ct2 = mk(true);
+    await ct2.init();
+    check(!ct2.snapshot().profiles[0].notes.includes(trust), 'trust note: not shown again once activity was seen');
+    await ct2.stop();
+  }
+  {
+    // A stale agent-hub.json (its process is gone) is deleted at start.
+    const staleFile = path.join(temp, 'stale', 'agent-hub.json');
+    fs.mkdirSync(path.dirname(staleFile));
+    fs.writeFileSync(staleFile, JSON.stringify({ port: 1, token: 'a'.repeat(64), pid: 2147483000 }));
+    const sh = createHub({ adapters: { claude }, store: { load: () => [], save() {} }, relayPath: relayCopy, hubFile: staleFile, onUpdate() {} });
+    await sh.init();
+    check(!fs.existsSync(staleFile), 'hub file: a stale file from a crashed Xeni is deleted at start');
+    await sh.stop();
+  }
+  {
+    // Claude settings: the first backup is kept for good; a file changed since it was read is refused.
+    const { writeJson, readJson } = require('../src/main/agents/config-file');
+    const cf = path.join(temp, 'cfg-guard');
+    fs.mkdirSync(cf);
+    const file = path.join(cf, 'settings.json');
+    fs.writeFileSync(file, JSON.stringify({ original: true }));
+    for (let i = 0; i < 5; i++) {
+      const read = await readJson(file);
+      await writeJson(file, { ...read.data, [`n${i}`]: i }, read.text);
+      await sleep(1100);
+    }
+    const first = path.join(cf, 'settings.json.xeni-first-backup');
+    check(fs.existsSync(first) && Object.keys(JSON.parse(fs.readFileSync(first, 'utf8'))).join() === 'original', 'backups: the first, untouched copy is kept permanently');
+    check(fs.readdirSync(cf).filter((n) => n.includes('.xeni-backup-')).length <= 3, 'backups: later ones are capped at three');
+    const read = await readJson(file);
+    fs.writeFileSync(file, JSON.stringify({ ...read.data, someoneElse: true }));
+    let refused = null;
+    try { await writeJson(file, { ...read.data, ours: true }, read.text); } catch (err) { refused = err; }
+    check(refused && refused.code === 'XENI_CHANGED' && JSON.parse(fs.readFileSync(file, 'utf8')).someoneElse === true, 'guard: a file changed since it was read is not overwritten');
+  }
 
   // Cap of 20 pending requests.
   const held20 = [];

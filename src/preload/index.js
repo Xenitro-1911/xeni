@@ -219,6 +219,7 @@ contextBridge.exposeInMainWorld('xeni', {
     remove: (id) => ipcRenderer.invoke('xeni:reminders-remove', String(id)),
     setDone: (id) => ipcRenderer.invoke('xeni:reminders-set-done', String(id)),
     snooze: (id, minutes) => ipcRenderer.invoke('xeni:reminders-snooze', String(id), Number.isInteger(minutes) ? minutes : null),
+    alertEnded: (id) => ipcRenderer.send('xeni:reminders-alert-ended', String(id)),
     openFromNotch: (id) => ipcRenderer.send('xeni:reminders-open', id === null || id === undefined ? null : String(id)),
     onChanged: (callback) => {
       ipcRenderer.on('xeni:reminders-changed', () => callback());
@@ -252,8 +253,8 @@ contextBridge.exposeInMainWorld('xeni', {
   onZipStatus: (callback) => {
     ipcRenderer.on('xeni:zip-status', (_event, status) => callback(status));
   },
-  zipVisitNotch: () => ipcRenderer.invoke('xeni:zip-visit-notch'),
-  zipLeaveNotch: () => ipcRenderer.send('xeni:zip-leave-notch'),
+  zipVisitNotch: (owner) => ipcRenderer.invoke('xeni:zip-visit-notch', String(owner || '').slice(0, 24)),
+  zipLeaveNotch: (owner) => ipcRenderer.send('xeni:zip-leave-notch', String(owner || '').slice(0, 24)),
   // Wallpapers (F10): the list, each one's thumbnail and preview, the picker, adding dropped
   // pictures, applying and removing. Wallpapers are named by id ("original" for the Original);
   // main checks everything again.
@@ -320,7 +321,10 @@ contextBridge.exposeInMainWorld('xeni', {
         name: input && typeof input.name === 'string' ? input.name.slice(0, 40) : '',
       }),
     remove: (input) =>
-      ipcRenderer.invoke('agents:remove', { profileId: input && typeof input.profileId === 'string' ? input.profileId.slice(0, 100) : '' }),
+      ipcRenderer.invoke('agents:remove', {
+        profileId: input && typeof input.profileId === 'string' ? input.profileId.slice(0, 100) : '',
+        forgetOnly: Boolean(input && input.forgetOnly === true), // forget the profile without touching its config files
+      }),
     resolve: (input) =>
       ipcRenderer.invoke('agents:resolve', {
         requestId: input && typeof input.requestId === 'string' ? input.requestId.slice(0, 100) : '',

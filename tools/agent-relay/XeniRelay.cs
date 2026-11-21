@@ -68,17 +68,29 @@ internal static class XeniRelay
         debug = Environment.GetEnvironmentVariable("XENI_AGENT_DEBUG") == "1";
         debugPath = Path.Combine(dir, "agent-debug.log");
 
-        string payload = ReadStdin();
-        if (payload == null) { Log(hook, null, "stdin too large or unreadable"); return 0; }
+        bool oversize;
+        string payload = ReadStdin(out oversize);
+        if (payload == null) { Log(hook, null, "stdin unreadable"); return 0; }
         payload = payload.Trim();
         if (payload.Length < 2 || payload[0] != '{') { Log(hook, payload, "payload is not an object"); return 0; }
 
         int port; string token;
-        if (!ReadHubFile(Path.Combine(dir, "agent-hub.json"), out port, out token)) { Log(hook, payload, "no hub file"); return 0; }
+        if (!ReadHubFile(Path.Combine(dir, "agent-hub.json"), out port, out token)) { Log(hook, payload, "no hub file, or its Xeni is not running"); return 0; }
+
+        // A payload over the limit is not forwarded (it could be megabytes), but Xeni is told that
+        // the hook happened: hook name, session id and folder (read from the start of the
+        // payload) and "oversize": true. Xeni treats an oversize Stop as done and an oversize
+        // PermissionRequest as no decision.
+        if (oversize)
+        {
+            string sid = FirstString(payload, "session_id", 256);
+            string cwd = FirstString(payload, "cwd", 1000);
+            payload = sid == null ? "{}" : "{\"session_id\":\"" + sid + "\"" + (cwd == null ? "" : ",\"cwd\":\"" + cwd + "\"") + "}";
+        }
 
         // The payload comes first: if a repeated key ever appeared, the later fields win.
         long started = ProcessStartMs();
-        string body = "{\"payload\":" + payload + ",\"agent\":\"" + agent + "\",\"profileId\":\"" + profileId +
+        string body = "{\"payload\":" + payload + (oversize ? ",\"oversize\":true" : "") + ",\"agent\":\"" + agent + "\",\"profileId\":\"" + profileId +
             "\",\"hook\":\"" + hook + "\",\"t\":" + started + "}";
 
         string stdout; int exitCode;
@@ -104,8 +116,10 @@ internal static class XeniRelay
         return true;
     }
 
-    static string ReadStdin()
+    // The hook JSON, at most MAX_STDIN_BYTES of it; oversize = there was more (the rest is not read).
+    static string ReadStdin(out bool oversize)
     {
+        oversize = false;
         try
         {
             using (Stream input = Console.OpenStandardInput())
@@ -116,7 +130,7 @@ internal static class XeniRelay
                 while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
                 {
                     all.Write(buffer, 0, n);
-                    if (all.Length > MAX_STDIN_BYTES) return null;
+                    if (all.Length > MAX_STDIN_BYTES) { oversize = true; break; }
                 }
                 return new UTF8Encoding(false).GetString(all.ToArray());
             }
@@ -124,6 +138,43 @@ internal static class XeniRelay
         catch
         {
             return null;
+        }
+    }
+
+    // The raw (still JSON-escaped) text of the first "key":"value" string in the start of a
+    // payload, or null. Stops at the first unescaped quote, so it can be copied into JSON as is.
+    static string FirstString(string json, string key, int max)
+    {
+        int at = json.IndexOf("\"" + key + "\"", StringComparison.Ordinal);
+        if (at < 0) return null;
+        int colon = json.IndexOf(':', at + key.Length + 2);
+        if (colon < 0) return null;
+        int i = colon + 1;
+        while (i < json.Length && json[i] == ' ') i++;
+        if (i >= json.Length || json[i] != '"') return null;
+        int start = ++i;
+        while (i < json.Length && i - start <= max)
+        {
+            if (json[i] == '\\') { i += 2; continue; }
+            if (json[i] == '"') return json.Substring(start, i - start);
+            if (json[i] < 32) return null;
+            i++;
+        }
+        return null;
+    }
+
+    // Is the Xeni that wrote agent-hub.json still running? A file left by a crash names a process
+    // that is gone (or whose number another program now has), and its port may belong to
+    // anything: nothing is sent there.
+    static bool Alive(int pid)
+    {
+        try
+        {
+            using (Process p = Process.GetProcessById(pid)) return !p.HasExited;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -150,7 +201,16 @@ internal static class XeniRelay
             token = text.Substring(t, e - t);
             foreach (char c in token)
                 if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
-            return true;
+            // The file's pid must be a running process (a stale file after a crash: no connection).
+            int k = text.IndexOf("\"pid\"", StringComparison.Ordinal);
+            if (k < 0) return false;
+            k = text.IndexOf(':', k) + 1;
+            while (k < text.Length && text[k] == ' ') k++;
+            int m = k;
+            while (m < text.Length && text[m] >= '0' && text[m] <= '9') m++;
+            int pid;
+            if (m == k || !int.TryParse(text.Substring(k, m - k), out pid)) return false;
+            return Alive(pid);
         }
         catch
         {

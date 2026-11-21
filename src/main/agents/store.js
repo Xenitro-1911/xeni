@@ -18,7 +18,7 @@ function clean(entry) {
   if (typeof profileId !== 'string' || !ID.test(profileId) || typeof agent !== 'string' || !profileId.startsWith(`${agent}-`)) return null;
   if (typeof folder !== 'string' || !folder || folder.length > 400 || !path.isAbsolute(folder)) return null;
   const cleanName = oneLine(name, 40) || oneLine(path.basename(folder), 40) || agent;
-  return { profileId, agent, name: cleanName, folder };
+  return { profileId, agent, name: cleanName, folder, seenActivity: entry.seenActivity === true };
 }
 
 function readFile(file) {

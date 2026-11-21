@@ -48,6 +48,19 @@ function relayPathChecked() {
   }
 }
 
+// XENI_AGENT_DEBUG=1: the hub's lines go to the same agent-debug.log as the relay's (1 MB, rotated
+// once to agent-debug.log.old). Off by default: hub.js gets no function and logs nothing.
+function debugLine(text) {
+  const file = path.join(app.getPath('appData'), 'Xeni', 'agent-debug.log');
+  try {
+    try {
+      if (fs.statSync(file).size > 1024 * 1024) fs.renameSync(file, `${file}.old`);
+    } catch { /* no file yet */ }
+    fs.appendFileSync(file, `${new Date().toISOString()} hub ${text}
+`);
+  } catch { /* best effort */ }
+}
+
 let hub = null;
 let store = null;
 
@@ -63,6 +76,7 @@ function init({ getWindow, send }) {
     relayPath: relayPathChecked(),
     hubFile: path.join(app.getPath('appData'), 'Xeni', 'agent-hub.json'),
     devMode: process.env.XENI_AGENTS_DEV === '1',
+    debug: process.env.XENI_AGENT_DEBUG === '1' ? debugLine : null,
     onUpdate: (snapshot) => send('agents:update', snapshot),
   });
 

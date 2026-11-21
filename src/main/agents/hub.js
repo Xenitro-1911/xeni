@@ -25,6 +25,20 @@ const MAX_BODY_BYTES = 300 * 1024; // the relay allows 256 KB of hook JSON plus 
 const MAX_PENDING = 20;
 const MAX_SESSIONS = 200;
 const SESSION_IDLE_MS = 2 * 60 * 60 * 1000;
+// A session that is "working" but has sent no event for this long, with no held request, is shown
+// as done: Esc (an interrupt) and a killed agent send no Stop.
+const WORKING_STALE_MS = 5 * 60 * 1000;
+// Only these hooks, from the session's own agent (not a subagent), close its held requests: the
+// turn is over, a new prompt was typed, or the session ended. Every other hook leaves them alone.
+const CLOSING_HOOKS = new Set(['Stop', 'UserPromptSubmit', 'SessionEnd']);
+// (TRUST_NOTES and MARKERS are the fallback when an adapter does not export TRUST_NOTE / looksLikeConfig.)
+// Hooks that can arrive as an oversize event (see the relay): what each one means for a session.
+const OVERSIZE_SIGNALS = { Stop: 'done', UserPromptSubmit: 'working', PreModelRequest: 'working', PreToolUse: 'tool', SessionStart: 'session-start', SessionEnd: 'session-end' };
+// Payload fields that mark a hook as coming from a subagent (Claude Code adds agent_id
+// in subagent contexts); an adapter can also set parsed.subagent.
+const SUBAGENT_FIELDS = ['agent_id', 'parent_session_id', 'parent_thread_id', 'subagent_id'];
+const TRUST_NOTES = { codex: "Run /hooks once in Codex to review and trust Xeni's hooks." };
+const MARKERS = { claude: ['settings.json', 'projects', 'sessions', 'history.jsonl', 'history'], codex: ['config.toml', 'hooks.json', 'sessions', 'history.jsonl'] };
 const TOMBSTONE_MS = 60 * 1000;
 const UPDATE_MIN_GAP_MS = 100; // at most 10 updates per second
 const MAX_PROFILES = 50;
@@ -70,6 +84,10 @@ function createHub(options) {
   const devMode = Boolean(options.devMode);
   const onUpdate = options.onUpdate || (() => {});
   const now = options.now || Date.now;
+  // debug(line): appends to the debug log (XENI_AGENT_DEBUG=1); null when debugging is off. Only names
+  // and ids are logged, never a payload.
+  const debug = typeof options.debug === 'function' ? options.debug : null;
+  const log = (text) => { if (debug) { try { debug(text); } catch { /* logging must never matter */ } } };
 
   const profiles = new Map(); // profileId -> Profile
   const sessions = new Map(); // key -> internal session
@@ -109,6 +127,7 @@ function createHub(options) {
       tool: p.tool, summary: p.summary, answerable: p.answerable, createdAt: p.createdAt,
     };
     if (p.detail) out.detail = p.detail;
+    if (p.truncated) out.truncated = true;
     if (p.options) out.options = p.options;
     return out;
   }
@@ -132,6 +151,7 @@ function createHub(options) {
       emitTimer = null;
       lastEmit = now();
       try { onUpdate(snapshot()); } catch { /* a failing listener must not break the hub */ }
+      scheduleExpiry(); // (a change made while an update was waiting did not schedule it)
     }, wait);
     emitTimer.unref?.();
     scheduleExpiry();
@@ -143,7 +163,8 @@ function createHub(options) {
     expireTimer = null;
     let soonest = Infinity;
     for (const s of sessions.values()) {
-      if (!pendingFor(s.key).length) soonest = Math.min(soonest, s.lastEvent + SESSION_IDLE_MS);
+      if (pendingFor(s.key).length) continue;
+      soonest = Math.min(soonest, s.lastEvent + (s.state === 'working' ? WORKING_STALE_MS : SESSION_IDLE_MS));
     }
     if (soonest === Infinity || stopped) return;
     expireTimer = setTimeout(expireSessions, Math.min(Math.max(soonest - now(), 1000), 0x7fffffff));
@@ -154,8 +175,13 @@ function createHub(options) {
     expireTimer = null;
     let any = false;
     for (const s of [...sessions.values()]) {
-      if (!pendingFor(s.key).length && now() - s.lastEvent >= SESSION_IDLE_MS) {
+      if (pendingFor(s.key).length) continue;
+      if (now() - s.lastEvent >= SESSION_IDLE_MS) {
         sessions.delete(s.key);
+        any = true;
+      } else if (s.state === 'working' && now() - s.lastEvent >= WORKING_STALE_MS) {
+        s.base = 'done'; s.tool = undefined; s.summary = undefined;
+        refresh(s);
         any = true;
       }
     }
@@ -203,11 +229,12 @@ function createHub(options) {
 
   const refresh = derive;
 
-  // Ends held requests of a session with 204 (the user answered somewhere else, or it is over)
-  // and forgets the others. kinds: optional filter.
-  function dropPending(key, kinds) {
+  // Forgets a session's requests that were only shown, and, when closeHeld, ends its held ones with
+  // 204 (the turn is over or the user answered elsewhere). kinds: optional filter.
+  function dropPending(key, kinds, closeHeld) {
     for (const p of pendingFor(key)) {
       if (kinds && !kinds.includes(p.kind)) continue;
+      if (p.res && !closeHeld) continue; // a held request is closed only by closing hooks
       pending.delete(p.requestId);
       if (p.res && !p.finished) {
         p.finished = true;
@@ -251,7 +278,11 @@ function createHub(options) {
       createdAt: now(), parsed, res: held ? res : null, finished: false,
       answerable: false,
     };
-    if (request.detail) p.detail = multiLine(request.detail, 600);
+    if (request.detail) {
+      p.detail = multiLine(request.detail, 600);
+      // true when the adapter cut the text, or it is cut here
+      if (request.truncated === true || Array.from(request.detail).length > 600) p.truncated = true;
+    }
     if (kind === 'question' && Array.isArray(request.options)) {
       p.options = request.options.map((o) => oneLine(String(o), 80)).filter(Boolean).slice(0, 8);
     }
@@ -268,6 +299,7 @@ function createHub(options) {
         if (pending.delete(requestId)) {
           const owner = sessions.get(p.key);
           if (owner) { owner.base = 'working'; derive(owner); }
+          log(`attention without a held request: agent=${p.agent} profile=${p.profileId} session=${p.sessionId} hook=PermissionRequest reason=connection-closed`);
           changed();
         }
       });
@@ -275,10 +307,19 @@ function createHub(options) {
     return p;
   }
 
+  // Debug log: a session went to attention without a held request, and why.
+  function noHeld(profile, parsed, hook, reason) {
+    log(`attention without a held request: agent=${profile.agent} profile=${profile.profileId} session=${parsed.sessionId} hook=${hook} reason=${reason}`);
+  }
+
   // Applies one signal. Returns true if the held response (res) was taken over.
-  function apply(profile, hook, parsed, tAt, res) {
+  // subagent: the hook came from a subagent, which shares its parent's session id.
+  function apply(profile, hook, parsed, tAt, res, subagent) {
     const signal = parsed.signal;
     if (signal === 'ignore') return false;
+    // A subagent finishing or starting says nothing about the session, and cannot close its requests.
+    if (subagent && (signal === 'done' || signal === 'session-end' || signal === 'session-start')) return false;
+    const closing = CLOSING_HOOKS.has(hook) && !subagent;
     const key = keyOf(profile.profileId, parsed.sessionId);
     if (tombstoned(key, tAt) && signal !== 'session-start') return false;
     let s = sessions.get(key);
@@ -302,11 +343,11 @@ function createHub(options) {
     switch (signal) {
       case 'session-start':
         tombstones.delete(key);
-        dropPending(key);
+        dropPending(key, undefined, closing);
         s.base = 'done'; s.soft = null; s.tool = undefined; s.summary = undefined;
         break;
       case 'working':
-        dropPending(key);
+        dropPending(key, undefined, closing);
         s.base = 'working'; s.soft = null; s.tool = undefined; s.summary = undefined;
         break;
       case 'tool': {
@@ -330,16 +371,19 @@ function createHub(options) {
             taken = true;
           } else if (kind === 'question' && pending.size < MAX_PENDING) {
             addPending(s, profile, parsed, kind, false, null); // shown read-only
+            noHeld(profile, parsed, hook, holdable ? 'max-pending' : 'not-holdable');
           } else {
             s.soft = kind; // too many pending, or nothing to hold: attention without a request
+            noHeld(profile, parsed, hook, holdable ? 'max-pending' : 'not-holdable');
           }
         } else if (!pendingFor(key).some((p) => p.kind === kind)) {
           s.soft = kind; // for example the permission notice with no held request
+          noHeld(profile, parsed, hook, 'no-parsed-request');
         }
         break;
       }
       case 'attention-error':
-        dropPending(key);
+        dropPending(key, undefined, closing);
         s.soft = 'error';
         s.softSummary = oneLine(parsed.summary || 'The turn ended with an error', 80);
         break;
@@ -349,12 +393,12 @@ function createHub(options) {
         s.base = 'working';
         break;
       case 'done':
-        dropPending(key);
+        dropPending(key, undefined, closing); // (an idle notice, which is also "done", closes nothing)
         if (s.soft !== 'error') s.soft = null;
         s.base = 'done'; s.tool = undefined; s.summary = undefined;
         break;
       case 'session-end':
-        dropPending(key);
+        dropPending(key, undefined, true);
         sessions.delete(key);
         tombstones.set(key, { at: now(), t: tAt || 0 });
         if (tombstones.size > MAX_SESSIONS) tombstones.delete(tombstones.keys().next().value);
@@ -414,12 +458,27 @@ function createHub(options) {
       const profile = body.profileId === 'dev-mock' && devMode ? devProfile() : profiles.get(body.profileId);
       const adapter = adapters[body.agent];
       if (!profile || !adapter || profile.agent !== body.agent) return respondEmpty(res, 204);
-      let parsed = null;
-      try { parsed = adapter.parseHook(body.hook, body.payload); } catch { parsed = null; }
-      if (!parsed || typeof parsed !== 'object' || typeof parsed.sessionId !== 'string') return respondEmpty(res, 204);
       const tAt = Number.isFinite(body.t) && body.t > 0 ? body.t : 0;
+      let parsed = null;
+      if (body.oversize === true) {
+        // The relay did not forward a payload over its limit: only the hook, the session id and
+        // the folder. An oversize PermissionRequest is no decision (204); the others still move
+        // the session (a Stop that is lost would leave it "working").
+        const signal = OVERSIZE_SIGNALS[body.hook];
+        const id = body.payload.session_id;
+        if (signal && typeof id === 'string' && /^[\w.:-]{1,256}$/.test(id)) {
+          parsed = { sessionId: id, cwd: typeof body.payload.cwd === 'string' ? body.payload.cwd.slice(0, 1000) : '', signal };
+        }
+        if (!parsed) return respondEmpty(res, 204);
+      } else {
+        try { parsed = adapter.parseHook(body.hook, body.payload); } catch { parsed = null; }
+      }
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.sessionId !== 'string') return respondEmpty(res, 204);
+      markSeen(profile);
+      const subagent = parsed.subagent === true || SUBAGENT_FIELDS.some((f) => typeof body.payload[f] === 'string' && body.payload[f] !== '');
       let taken = false;
-      try { taken = apply(profile, body.hook, parsed, tAt, res); } catch { taken = false; }
+      try { taken = apply(profile, body.hook, parsed, tAt, res, subagent); } catch { taken = false; }
+      log(`hook: agent=${profile.agent} profile=${profile.profileId} session=${parsed.sessionId} hook=${body.hook} signal=${parsed.signal}${subagent ? ' subagent' : ''}${body.oversize === true ? ' oversize' : ''} held=${taken ? 'yes' : 'no'}`);
       if (!taken) respondEmpty(res, 204);
     });
   }
@@ -491,13 +550,48 @@ function createHub(options) {
 
   function persist() {
     try {
-      store.save([...profiles.values()].map((p) => ({ profileId: p.profileId, agent: p.agent, name: p.name, folder: p.folder })));
+      store.save([...profiles.values()].map((p) => ({ profileId: p.profileId, agent: p.agent, name: p.name, folder: p.folder, seenActivity: p.seenActivity === true })));
     } catch { /* the store logs its own failures */ }
   }
 
+  // agent-hub.json left by a Xeni that crashed (its process is gone) is deleted.
+  function removeStaleHubFile() {
+    try {
+      const info = JSON.parse(fs.readFileSync(hubFile, 'utf8'));
+      let alive = false;
+      if (Number.isInteger(info.pid) && (info.pid !== process.pid || server)) {
+        try { process.kill(info.pid, 0); alive = true; } catch (err) { alive = err.code === 'EPERM'; }
+      }
+      if (!alive) fs.rmSync(hubFile, { force: true });
+    } catch (err) {
+      if (err.code !== 'ENOENT') { try { fs.rmSync(hubFile, { force: true }); } catch { /* best effort */ } }
+    }
+  }
+
+  // The notes of a profile: the agent's, without the trust reminder once the agent has been seen
+  // working through our hooks (it is shown again after a restart until then).
+  function notesFor(profile, adapterNotes) {
+    const trust = (adapters[profile.agent] && adapters[profile.agent].TRUST_NOTE) || TRUST_NOTES[profile.agent];
+    const notes = (adapterNotes || []).map((n) => oneLine(n, 300));
+    if (!trust) return notes;
+    const rest = notes.filter((n) => n !== trust);
+    return profile.seenActivity ? rest : [trust, ...rest];
+  }
+
+  // The first hook from a profile: its trust reminder goes, for good.
+  function markSeen(profile) {
+    const known = profiles.get(profile.profileId);
+    if (!known || known.seenActivity) return;
+    known.seenActivity = true;
+    known.notes = notesFor(known, known.notes);
+    persist();
+    changed();
+  }
+
   async function init() {
+    removeStaleHubFile();
     for (const saved of store.load().slice(0, MAX_PROFILES)) {
-      profiles.set(saved.profileId, { ...saved, connected: false, notes: [] });
+      profiles.set(saved.profileId, { ...saved, seenActivity: saved.seenActivity === true, connected: false, notes: [] });
     }
     // Quietly repair hooks that are missing or point at another relay (a dev build and an
     // installed copy are different paths).
@@ -509,10 +603,11 @@ function createHub(options) {
         const args = { folder: profile.folder, profileId: profile.profileId, relayPath };
         if (await adapter.isConnected(args)) {
           profile.connected = true;
+          profile.notes = notesFor(profile, []);
         } else {
           const result = await adapter.connect(args);
           profile.connected = Boolean(result && result.ok);
-          profile.notes = result && result.ok ? (result.notes || []) : [oneLine(result && result.error ? result.error : 'Could not repair hooks', 160)];
+          profile.notes = result && result.ok ? notesFor(profile, result.notes) : [oneLine(result && result.error ? result.error : 'Could not repair hooks', 160)];
         }
       } catch {
         profile.connected = false;
@@ -539,6 +634,16 @@ function createHub(options) {
     return found;
   }
 
+  async function looksLikeConfig(agent, adapter, folder) {
+    try {
+      if (typeof adapter.looksLikeConfig === 'function') return Boolean(await adapter.looksLikeConfig(folder));
+      for (const marker of MARKERS[agent] || []) {
+        try { await fs.promises.access(path.join(folder, marker)); return true; } catch { /* next marker */ }
+      }
+    } catch { /* unreadable: not a config folder */ }
+    return false;
+  }
+
   async function connect(input) {
     if (!input || typeof input !== 'object') return { ok: false, error: 'invalid request' };
     const { agent, folder, name } = input;
@@ -549,6 +654,12 @@ function createHub(options) {
     const resolved = path.resolve(folder).replace(/[\\/]+$/, '') || folder;
     const profileId = profileIdFor(agent, resolved);
     if (!profiles.has(profileId) && profiles.size >= MAX_PROFILES) return { ok: false, error: 'too many profiles' };
+    // A folder that is not yet a profile must look like the agent's config folder (the markers that
+    // scan uses): a wrong pick would otherwise get a settings file of its own.
+    if (!profiles.has(profileId) && !(await looksLikeConfig(agent, adapter, resolved))) {
+      const label = agent === 'claude' ? 'Claude Code' : 'Codex';
+      return { ok: false, error: `That folder doesn't look like a ${label} config folder (it has none of: ${(MARKERS[agent] || []).join(', ')}). Pick the folder that holds them, for example ${agent === 'claude' ? '.claude' : '.codex'} in your user folder.` };
+    }
     let result;
     try {
       result = await adapter.connect({ folder: resolved, profileId, relayPath });
@@ -560,8 +671,9 @@ function createHub(options) {
     const profile = {
       profileId, agent, folder: resolved,
       name: cleanName(name) || existing?.name || cleanName(path.basename(resolved)) || agent,
-      connected: true, notes: (result.notes || []).map((n) => oneLine(n, 200)),
+      connected: true, seenActivity: existing ? existing.seenActivity === true : false, notes: [],
     };
+    profile.notes = notesFor(profile, result.notes);
     profiles.set(profileId, profile);
     persist();
     await syncListener();
@@ -585,7 +697,9 @@ function createHub(options) {
     const profile = profiles.get(input.profileId);
     if (!profile) return { ok: false, error: 'unknown profile' };
     const adapter = adapters[profile.agent];
-    if (adapter) {
+    // forgetOnly: forget the profile without touching its config files (for example when the file
+    // is broken and the hooks cannot be removed).
+    if (adapter && input.forgetOnly !== true) {
       try {
         const result = await adapter.disconnect({ folder: profile.folder, profileId: profile.profileId });
         if (!result || !result.ok) return { ok: false, error: oneLine(result && result.error ? result.error : 'could not remove hooks', 200) };
@@ -594,7 +708,7 @@ function createHub(options) {
       }
     }
     for (const s of [...sessions.values()]) {
-      if (s.profileId === profile.profileId) { dropPending(s.key); sessions.delete(s.key); }
+      if (s.profileId === profile.profileId) { dropPending(s.key, undefined, true); sessions.delete(s.key); }
     }
     profiles.delete(profile.profileId);
     persist();
@@ -655,6 +769,7 @@ function createHub(options) {
   return {
     init, stop, snapshot, scan, connect, rename, remove, resolve, answer,
     // For tests: where the listener is.
+    expireNow: () => expireSessions(), // for tests: run the idle check now
     info: () => ({ port: server ? server.address().port : null, token }),
     syncListener,
   };

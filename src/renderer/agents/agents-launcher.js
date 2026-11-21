@@ -62,6 +62,8 @@
     renaming: null, // { name, busy, error } while a profile is renamed
     removeAsk: false,
     removeBusy: false,
+    forgetOffer: false, // a remove failed (a broken config file, say): "Forget profile only" is offered
+    forgetAsk: false, // its inline confirm
     profileMessage: '', // the result of Reconnect or Remove, in words
     profileSignature: '',
     pickerOpen: false,
@@ -473,6 +475,8 @@
     ui.renaming = null;
     ui.removeAsk = false;
     ui.removeBusy = false;
+    ui.forgetOffer = false;
+    ui.forgetAsk = false;
   }
 
   function focusRename() {
@@ -486,6 +490,11 @@
 
   function sessionText(session) {
     if (session.state === 'attention') {
+      // Needs permission or has a question, but the hub holds no request for it (a status-only
+      // signal): say so, so Xeni never looks like it is ignoring the session.
+      if (session.attentionKind !== 'error' && !openRequests(session.profileId).some((r) => r.sessionId === session.sessionId)) {
+        return 'Waiting in the terminal';
+      }
       return session.attentionKind === 'permission' ? 'Needs permission' : session.attentionKind === 'question' ? 'Question' : 'Error';
     }
     const detail = [session.tool, session.summary].filter(Boolean).join(' · ');
@@ -496,7 +505,7 @@
   // patched in place (patchSessionRows), so a button being pressed is never replaced meanwhile.
   function profileSig(profile) {
     const requests = openRequests(profile.profileId).map((r) => [
-      r.requestId, r.sessionId, r.kind, r.tool, r.summary, r.detail, r.options, r.answerable,
+      r.requestId, r.sessionId, r.kind, r.tool, r.summary, r.detail, r.truncated, r.options, r.answerable,
       A.requestState.resolving.has(r.requestId), A.requestState.unanswerable.has(r.requestId),
     ]);
     return JSON.stringify([profile, A.sessionsOf(profile.profileId).map((s) => [s.sessionId, s.state, s.project, s.attentionKind, s.stateSince]), requests]);
@@ -664,6 +673,11 @@
     if (request.kind === 'permission') {
       add(A.glassButton('Allow', 'allow'), () => window.xeni.agents.resolve({ requestId: request.requestId, decision: 'allow' }));
       add(A.glassButton('Deny', 'deny'), () => window.xeni.agents.resolve({ requestId: request.requestId, decision: 'deny' }));
+      // The detail was cut: what is being allowed can't be seen in full, so Allow is off (Deny stays).
+      if (request.truncated) {
+        buttons[0].disabled = true;
+        actions.append(el('span', 'agents-terminal', 'Answer in the terminal'));
+      }
     } else if (answerableHere(request)) {
       for (const option of request.options) add(A.glassButton(option, 'option'), () => window.xeni.agents.answer({ requestId: request.requestId, option }));
     } else {
@@ -675,6 +689,35 @@
 
   function removeBlock(profile) {
     const block = el('div', 'agents-remove');
+    if (ui.forgetOffer && !ui.removeAsk) {
+      // Removing the hooks failed: the profile can still be forgotten, leaving its files alone.
+      if (!ui.forgetAsk) {
+        const retry = button('Remove', 'danger');
+        retry.addEventListener('click', () => {
+          ui.forgetOffer = false;
+          ui.removeAsk = true;
+          renderView();
+        });
+        const forget = button('Forget profile only', 'danger');
+        forget.addEventListener('click', () => {
+          ui.forgetAsk = true;
+          renderView();
+        });
+        block.append(retry, forget);
+        return block;
+      }
+      const confirm = button(ui.removeBusy ? 'Forgetting…' : 'Forget profile', 'danger-solid');
+      confirm.disabled = ui.removeBusy;
+      const keep = button('Keep');
+      keep.disabled = ui.removeBusy;
+      keep.addEventListener('click', () => {
+        ui.forgetAsk = false;
+        renderView();
+      });
+      confirm.addEventListener('click', () => removeProfile(profile, true));
+      block.append(el('div', 'agents-note', 'Forget this profile without touching its files? Xeni’s hooks stay in its config.'), confirm, keep);
+      return block;
+    }
     if (!ui.removeAsk) {
       const remove = button('Remove', 'danger');
       remove.addEventListener('click', () => {
@@ -732,12 +775,12 @@
     if (ui.mode === 'profile' && ui.profileId === profile.profileId) renderView();
   }
 
-  async function removeProfile(profile) {
+  async function removeProfile(profile, forgetOnly = false) {
     ui.removeBusy = true;
     renderView();
     let result = null;
     try {
-      result = await window.xeni.agents.remove({ profileId: profile.profileId });
+      result = await window.xeni.agents.remove({ profileId: profile.profileId, forgetOnly });
     } catch {
       result = null;
     }
@@ -748,7 +791,9 @@
       ui.profileId = null;
     } else {
       ui.removeAsk = false;
-      ui.profileMessage = plainError(result, "Couldn't remove the hooks.");
+      ui.forgetAsk = false;
+      ui.forgetOffer = true; // the hooks could not be removed: forgetting the profile is offered
+      ui.profileMessage = plainError(result, forgetOnly ? "Couldn't forget the profile." : "Couldn't remove the hooks.");
     }
     await A.refresh();
     renderView();

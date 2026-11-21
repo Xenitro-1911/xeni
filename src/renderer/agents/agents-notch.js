@@ -134,6 +134,9 @@
     if (request.kind === 'permission') {
       const allow = glassButton('Allow', 'allow');
       const deny = glassButton('Deny', 'deny');
+      // The text shown was cut: what is being allowed can't be seen in full, so it is not allowed
+      // from here (Deny stays).
+      if (request.truncated) box.append(el('span', 'agents-terminal', 'Answer in the terminal'));
       allow.addEventListener('click', (event) => {
         event.stopPropagation();
         answerWith(request, () => window.xeni.agents.resolve({ requestId: request.requestId, decision: 'allow' }), buttons);
@@ -144,6 +147,7 @@
       });
       add(allow);
       add(deny);
+      if (request.truncated) allow.disabled = true;
     } else if (answerableHere(request)) {
       for (const option of request.options) {
         const choice = glassButton(option, 'option');
@@ -158,6 +162,10 @@
     }
     return box;
   }
+
+  // A permission's line: the tool and what it would do. The detail (the full path or command, up to
+  // 600 characters; one line here, cut by the island's width) wins over the one-line summary.
+  const requestLine = (request) => [request.tool, request.detail || request.summary].filter(Boolean).join(': ');
 
   // --- The sessions page ------------------------------------------------------------------------------------
 
@@ -177,7 +185,7 @@
     initial.style.setProperty('--tag-color', A.AGENT_STYLE[session.agent].color);
     line1.append(initial, el('span', 'agents-slot-project', session.project || 'Session'));
     const line2 = el('div', 'agents-slot-line2');
-    const detail = el('span', 'agents-slot-detail', request ? [request.tool, request.summary].filter(Boolean).join(': ') : detailOf(session));
+    const detail = el('span', 'agents-slot-detail', request ? requestLine(request) : detailOf(session));
     if (session.state === 'attention') detail.classList.add('attention');
     line2.append(detail);
     if (!request) {
@@ -202,7 +210,7 @@
     const slotSig = (s) =>
       JSON.stringify([
         s.sessionId, s.state, s.agent, s.project, s.tool, s.summary, s.attentionKind, s.stateSince,
-        s.sessionId === cardSessionId && [head.requestId, head.tool, head.summary, alarm.resolving.has(head.requestId)],
+        s.sessionId === cardSessionId && [head.requestId, head.tool, head.summary, head.detail, head.truncated, alarm.resolving.has(head.requestId)],
       ]);
     const sig = JSON.stringify([shown.map(slotSig), sessions.length]);
     if (sig === slideSig) return;
@@ -269,7 +277,7 @@
 
   function renderCard(list) {
     const request = list[0];
-    const sig = JSON.stringify([request.requestId, request.kind, request.tool, request.summary, request.options, request.answerable, list.length, alarm.resolving.has(request.requestId), alarm.unanswerable.has(request.requestId), profileName(request), projectOf(request)]);
+    const sig = JSON.stringify([request.requestId, request.kind, request.tool, request.summary, request.detail, request.truncated, request.options, request.answerable, list.length, alarm.resolving.has(request.requestId), alarm.unanswerable.has(request.requestId), profileName(request), projectOf(request)]);
     if (sig === alarm.cardSig) return;
     alarm.cardSig = sig;
     const glyph = el('span', 'agents-card-glyph');
@@ -285,7 +293,7 @@
       const options = request.options && request.options.length ? ` — ${request.options.join(' / ')}` : '';
       line2.textContent = `${request.summary}${options}`;
     } else {
-      line2.textContent = [request.tool, request.summary].filter(Boolean).join(': ');
+      line2.textContent = requestLine(request);
     }
     const text = el('div', 'agents-card-text');
     text.append(line1, line2);
@@ -376,7 +384,7 @@
   async function goToNotch() {
     alarm.visit.going = true;
     startSettling();
-    const arrived = await window.xeni.zipVisitNotch().catch(() => false);
+    const arrived = await window.xeni.zipVisitNotch('agents').catch(() => false);
     alarm.visit.going = false;
     alarm.visit.here = arrived === true;
     if (!alarm.visit.here) {
@@ -398,7 +406,7 @@
       if (window.XeniReminders && typeof window.XeniReminders.alertShowing === 'function' && window.XeniReminders.alertShowing()) return;
       alarm.visit.here = false;
       startSettling();
-      window.xeni.zipLeaveNotch();
+      window.xeni.zipLeaveNotch('agents');
     }, LEAVE_WAIT_MS);
   }
 

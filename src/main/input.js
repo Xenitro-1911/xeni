@@ -352,6 +352,23 @@ function absolutePoint(point, bounds) {
   };
 }
 
+// A drag-out cancelled with Esc must not paste: dragReset() at the start of a drag clears "Esc pressed
+// since the last look" (the low bit of GetAsyncKeyState), dragCancelled() at its end is true if Esc
+// was pressed (or is down) since, or the left button is still held (the drag was cancelled, not
+// dropped: a real drop has already released it). Reads only those two keys' state.
+const VK_ESCAPE = 0x1b;
+function dragReset() {
+  try { if (getAsyncKeyState) getAsyncKeyState(VK_ESCAPE); } catch { /* nothing to clear */ }
+}
+function dragCancelled() {
+  if (!getAsyncKeyState) return false;
+  try {
+    return (getAsyncKeyState(VK_ESCAPE) & (KEY_DOWN | 1)) !== 0 || isLeftButtonDown();
+  } catch {
+    return false;
+  }
+}
+
 let promptClickRunning = false;
 let promptFocusRunning = false;
 let foregroundNative;
@@ -578,6 +595,8 @@ module.exports = {
   pause,
   resume,
   isLeftButtonDown,
+  dragReset,
+  dragCancelled,
   isPointInsideXeni,
   setOwnWindowHitTest,
   pasteAtPoint,

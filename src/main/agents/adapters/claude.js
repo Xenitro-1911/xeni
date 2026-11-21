@@ -111,6 +111,12 @@ function withoutXeni(hooks) {
   return result;
 }
 
+function writeError(err) {
+  return err && err.code === 'XENI_CHANGED'
+    ? 'settings.json changed while Xeni was editing it (is Claude Code writing it?). Nothing was changed; try again.'
+    : `could not write settings.json: ${(err && err.code) || 'error'}`;
+}
+
 async function connect({ folder, profileId, relayPath }) {
   if (!folder || !profileId || !relayPath) return { ok: false, error: 'missing folder, profile or relay' };
   try {
@@ -133,9 +139,9 @@ async function connect({ folder, profileId, relayPath }) {
     hooks[spec.event] = [...(Array.isArray(hooks[spec.event]) ? hooks[spec.event] : []), group];
   }
   try {
-    await writeJson(file, { ...data, hooks }, read.exists ? read.text ?? '{}' : undefined);
+    await writeJson(file, { ...data, hooks }, read.exists ? read.text : undefined);
   } catch (err) {
-    return { ok: false, error: `could not write settings.json: ${err.code || 'error'}` };
+    return { ok: false, error: writeError(err) };
   }
   return {
     ok: true,
@@ -153,9 +159,9 @@ async function disconnect({ folder }) {
   if (Object.keys(hooks).length) data.hooks = hooks;
   else delete data.hooks;
   try {
-    await writeJson(file, data, read.text ?? '{}');
+    await writeJson(file, data, read.text);
   } catch (err) {
-    return { ok: false, error: `could not write settings.json: ${err.code || 'error'}` };
+    return { ok: false, error: writeError(err) };
   }
   return { ok: true };
 }
@@ -261,28 +267,44 @@ function toolSummary(name, input) {
   return tool;
 }
 
+const DETAIL_MAX = 600;
+
+// What the user is asked to approve, in full as far as it fits: summary is one short line, detail is
+// the whole command, the whole path, the URL, the start of the plan, or the tool's input;
+// truncated is true when detail had to be cut.
 function permissionRequest(name, input) {
   const tool = oneLine(typeof name === 'string' ? name : '', 60) || 'Tool';
   const i = input && typeof input === 'object' ? input : {};
   let summary = tool;
-  let detail = '';
+  let full = '';
   if (typeof i.command === 'string') {
-    summary = oneLine(i.command, 160);
-    detail = multiLine(`${typeof i.description === 'string' ? `${i.description}\n` : ''}${i.command}`, 600);
+    summary = oneLine(i.command, 80);
+    full = i.command;
   } else {
-    const file = baseName(i.file_path || i.notebook_path || i.path);
+    const filePath = i.file_path || i.notebook_path || i.path;
+    const file = baseName(filePath);
     if (file) {
-      summary = oneLine(`${tool} ${file}`, 160);
-      detail = multiLine(file, 600);
+      summary = oneLine(`${tool} ${file}`, 80);
+      full = String(filePath);
     } else if (typeof i.url === 'string') {
-      summary = oneLine(`${tool} ${i.url}`, 160);
-      detail = multiLine(i.url, 600);
+      summary = oneLine(`${tool} ${i.url}`, 80);
+      full = i.url;
     } else if (typeof i.pattern === 'string') {
-      summary = oneLine(`${tool} ${i.pattern}`, 160);
+      summary = oneLine(`${tool} ${i.pattern}`, 80);
+      full = i.pattern;
+    } else if (tool === 'ExitPlanMode' && typeof i.plan === 'string') {
+      summary = 'Approve the plan';
+      full = i.plan;
+    } else if (Object.keys(i).length) {
+      try { full = JSON.stringify(i); } catch { full = ''; }
     }
   }
   const request = { tool, summary: summary || tool, answerable: true };
-  if (detail) request.detail = detail;
+  const detail = multiLine(full, DETAIL_MAX);
+  if (detail) {
+    request.detail = detail;
+    if (Array.from(full).length > DETAIL_MAX) request.truncated = true;
+  }
   return request;
 }
 
@@ -398,4 +420,4 @@ function buildAnswerResponse(parsed, option) {
   };
 }
 
-module.exports = { agent, scan, connect, disconnect, isConnected, parseHook, buildPermissionResponse, buildAnswerResponse };
+module.exports = { agent, scan, connect, disconnect, isConnected, parseHook, buildPermissionResponse, buildAnswerResponse, looksLikeConfig };

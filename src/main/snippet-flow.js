@@ -26,6 +26,18 @@ const crypto = require('crypto');
 const ASK_MAX_MS = 10 * 60 * 1000;
 
 function createSnippetFlow(deps) {
+  // input.js's Esc/button check for a drag (a dep of the same name overrides it, for tests); false if
+  // it cannot be asked.
+  function dragGuard(name) {
+    try {
+      if (typeof deps[name] === 'function') return deps[name]();
+      const input = require('./input');
+      return typeof input[name] === 'function' ? input[name]() : false;
+    } catch {
+      return false;
+    }
+  }
+
   let state = { name: 'idle' };
   let askTimer = null;
 
@@ -45,8 +57,10 @@ function createSnippetFlow(deps) {
     let result = { ok: false, method: 'clipboard' };
     try {
       if (purpose === 'copy') {
-        deps.copyText(text);
-        result = { ok: true, method: 'clipboard' };
+        // The copy's own result: a promise that resolves (false: refused) or rejects when the clipboard
+        // could not be written. A copyText that returns nothing counts as done.
+        const copied = await deps.copyText(text);
+        result = { ok: copied !== false, method: 'clipboard' };
       } else {
         result = await deps.deliver(text, point);
       }
@@ -83,11 +97,14 @@ function createSnippetFlow(deps) {
       if (state.name === 'dragging') idle(); // a drag whose end never came: the new one wins
       if (state.name !== 'idle' || !deps.get(id)) return false;
       state = { name: 'dragging', id };
+      dragGuard('dragReset');
       return true;
     },
 
     dragEnd(id) {
       if (state.name !== 'dragging' || state.id !== id) return;
+      // Esc cancels the drag: no click, no paste, nothing at all.
+      if (dragGuard('dragCancelled') === true) return idle();
       const { inside, point } = deps.cursor();
       if (inside) return idle(); // released over Xeni itself: nothing
       const snippet = deps.get(id);

@@ -407,7 +407,7 @@ function zipResetAll(reason) {
   releaseKeyboard('zip');
   if (typeof longIsland === 'object' && longIsland.prompt === zipPrompt) showZipPromptSlide(false, true);
   if (flow && flow.tripped) startSettling();
-  window.xeni.zipLeaveNotch(); // a visit still on its way is sent home when it arrives (openZipPrompt)
+  window.xeni.zipLeaveNotch('zip'); // a visit still on its way is sent home when it arrives (openZipPrompt)
   // The notch is shown again: the sampler and the privacy poller are told so (sent even if
   // unchanged, so they can't be left paused).
   if (typeof updateSystemWatch === 'function') {
@@ -515,7 +515,12 @@ function zipDrop(paths) {
     tripped: false,
     arrived: false,
   };
-  zipAddPaths(flow, zipNewPaths(flow, paths).slice(0, ZIP_MAX_PENDING));
+  const fresh = zipNewPaths(flow, paths);
+  if (fresh.length > ZIP_MAX_PENDING) {
+    shakeMascot(); // too many for one zip: the whole drop is refused
+    return;
+  }
+  zipAddPaths(flow, fresh);
   zipFlow = flow;
   islandPromptHeld = true;
   setZipStage(flow, 'starting');
@@ -611,13 +616,13 @@ async function openZipPrompt(flow) {
   if (isCircle()) {
     flow.tripped = true;
     startSettling();
-    const arrived = await window.xeni.zipVisitNotch().catch(() => false);
+    const arrived = await window.xeni.zipVisitNotch('zip').catch(() => false);
     flow.arrived = arrived === true;
     if (zipFlow !== flow || flow.stage !== 'starting') {
       // It ended on the way (a refusal or reset): back to the dock now that it has arrived.
       if (flow.arrived) {
         startSettling();
-        window.xeni.zipLeaveNotch();
+        window.xeni.zipLeaveNotch('zip');
       }
       return;
     }
@@ -723,7 +728,7 @@ async function closeZipPrompt(flow, failed) {
     // Docked: the slide back first, then home (still busy meanwhile).
     await zipWait(ZIP_SLIDE_MS);
     startSettling();
-    window.xeni.zipLeaveNotch();
+    window.xeni.zipLeaveNotch('zip');
   }
   endZipFlow(flow);
 }

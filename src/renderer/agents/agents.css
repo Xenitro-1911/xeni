@@ -640,6 +640,10 @@
   gap: 5px;
 }
 
+.agents-req .agents-terminal {
+  max-width: none;
+}
+
 .agents-terminal {
   max-width: 76px;
   color: rgba(255, 255, 255, 0.55);
