@@ -86,6 +86,19 @@ contextBridge.exposeInMainWorld('xeni', {
   onOcrItems: (callback) => {
     ipcRenderer.on('xeni:ocr-items', (_event, items) => callback(items));
   },
+  // Eyedropper: the saved colours, picking (main hides Xeni and runs it all), removing and copying. The page
+  // names a colour by id (and, in a palette, its index); main looks the hex up itself.
+  colorsList: () => ipcRenderer.invoke('xeni:colors-list'),
+  colorsPickSingle: () => ipcRenderer.invoke('xeni:colors-pick-single'),
+  colorsPickPalette: () => ipcRenderer.invoke('xeni:colors-pick-palette'),
+  colorsRemove: (id) => ipcRenderer.invoke('xeni:colors-remove', String(id)),
+  colorsCopy: (id, index) => ipcRenderer.invoke('xeni:colors-copy', String(id), Number.isInteger(index) ? index : undefined),
+  onColorsChanged: (callback) => {
+    ipcRenderer.on('xeni:colors-changed', (_event, items) => callback(items));
+  },
+  onColorPickEnded: (callback) => {
+    ipcRenderer.on('xeni:color-pick-ended', () => callback());
+  },
   shelfCopy: (id) => ipcRenderer.invoke('xeni:shelf-copy', String(id)),
   shelfCheck: (id) => ipcRenderer.send('xeni:shelf-check', id === undefined || id === null ? null : String(id)),
   shelfStartDrag: (id) => ipcRenderer.send('xeni:shelf-start-drag', String(id)),

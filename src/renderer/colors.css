@@ -1,0 +1,250 @@
+/* Eyedropper (colors.js): island 1's layer (two glass buttons on top, the dot grid of saved
+   colours below) and island 2's swatch preview and palette list. */
+.color-content {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+/* The top half, to the right of the back button (top-left). */
+.color-top {
+  position: absolute;
+  left: 36px;
+  right: 8px;
+  top: 8px;
+  height: calc(50% - 12px);
+  display: flex;
+  gap: 8px;
+}
+
+.color-top.locked .color-btn {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* The same liquid glass as the agents' buttons: a translucent fill over a blur, a light border with
+   a brighter top edge, an inner highlight, a springy press. */
+.color-btn {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0 6px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 1px solid rgba(214, 230, 238, 0.2);
+  border-top-color: rgba(255, 255, 255, 0.42);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(169, 199, 208, 0.07) 55%, rgba(255, 255, 255, 0.04) 100%);
+  -webkit-backdrop-filter: blur(6px) saturate(140%);
+  backdrop-filter: blur(6px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.22),
+    0 1px 3px rgba(0, 0, 0, 0.35);
+  color: rgba(226, 236, 241, 0.92);
+  font: 600 10.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  outline: 0;
+  cursor: pointer;
+  overflow: clip;
+  overflow-clip-margin: 0;
+  transition: transform 240ms var(--spring), border-color 180ms ease-out, color 180ms ease-out, opacity 120ms ease-out;
+}
+
+.color-btn svg {
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+
+.color-btn-label {
+  pointer-events: none;
+}
+
+.color-btn:hover {
+  border-top-color: rgba(255, 255, 255, 0.55);
+  color: #fff;
+}
+
+.color-btn:active {
+  transform: scale(0.94);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+
+/* The bottom half: the dot grid. */
+.color-grid-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  bottom: 0;
+  border-radius: inherit;
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+
+.color-empty,
+.color-note {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 10px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.5);
+  font: 400 10.5px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  pointer-events: none;
+}
+
+.color-empty {
+  bottom: auto;
+  top: calc(75% - 7px);
+}
+
+.color-empty[hidden],
+.color-note[hidden] {
+  display: none;
+}
+
+.color-note {
+  color: #ff8a82;
+}
+
+/* A dot: its colour (or the pie) comes from colors.js; a very light or dark one gets a thin ring. */
+.color-dot {
+  background-clip: border-box;
+}
+
+.color-dot.outlined {
+  box-shadow: inset 0 0 0 1px rgba(170, 175, 185, 0.65);
+}
+
+.color-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.color-check svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Copied: the same soft pulse as the shelf's (brightness only: the dot's transform is the grid's). */
+.color-dot.copied,
+.color-swatch-chip.copied {
+  animation: shelf-copied-pulse 600ms ease-out;
+}
+
+/* Island 2: the hover preview, a big swatch and the hex. */
+.color-preview {
+  position: absolute;
+  inset: 0;
+  padding: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.color-preview[hidden],
+.color-palette[hidden] {
+  display: none;
+}
+
+.color-preview-swatch {
+  flex: 1;
+  min-height: 0;
+  border-radius: 12px;
+}
+
+.color-preview-swatch.outlined,
+.color-swatch-chip.outlined {
+  box-shadow: inset 0 0 0 1px rgba(170, 175, 185, 0.65);
+}
+
+.color-preview-hex {
+  text-align: center;
+  font: 600 14px 'Cascadia Mono', 'Consolas', monospace;
+  letter-spacing: 0.04em;
+}
+
+/* Island 2: a palette's colours, one row each; the wheel or a swipe scrolls it. */
+.color-palette {
+  position: absolute;
+  inset: 0;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: rgba(255, 255, 255, 0.92);
+  font: 400 11px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+
+.color-palette-title {
+  flex: none;
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 600;
+}
+
+.color-swatch-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 3px 4px;
+  border-radius: 8px;
+  cursor: default;
+}
+
+.color-swatch-row:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.color-swatch-chip {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.color-swatch-chip .color-check svg {
+  width: 13px;
+  height: 13px;
+}
+
+.color-swatch-hex {
+  font: 600 12px 'Cascadia Mono', 'Consolas', monospace;
+  letter-spacing: 0.04em;
+}
+
+/* The timer and system panels give way while one of our island 2 views shows. */
+.island-content:has(> .color-preview:not([hidden]), > .color-palette:not([hidden])) > :is(.timer-panel, .system-panel) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .color-btn {
+    transition: none;
+  }
+
+  .color-dot.copied,
+  .color-swatch-chip.copied {
+    animation: none;
+  }
+}

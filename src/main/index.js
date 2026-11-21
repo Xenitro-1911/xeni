@@ -18,6 +18,8 @@ const skinModes = require('./skin-modes');
 const snippets = require('./snippets');
 const snippetRules = require('../shared/snippet-text');
 const { createScreenOcrFlow } = require('./ocr/screen-ocr-flow');
+const colorStore = require('./colors/color-store');
+const colorPickFlow = require('./colors/color-pick-flow');
 const { createSnippetFlow } = require('./snippet-flow');
 const { createPromptFocus } = require('./snippet-focus');
 const { deliverSnippetText } = require('./paste');
@@ -168,6 +170,8 @@ if (!app.requestSingleInstanceLock()) {
     media.start(sendMediaState);
     // Projects (projects.js): the list, the IDE launcher and its dialogs.
     projects.init(() => (win && !win.isDestroyed() ? win : null), sendProjects);
+    // Eyedropper colours (colors/color-store.js): colors.json in userData, written at once on every change.
+    colorStore.init(path.join(app.getPath('userData'), 'colors.json'));
     // Timers (timers.js): the countdown timer and the pomodoro.
     timers.init(sendTimers, sendTimerEnded);
     // Reminders (reminders.js): the store and the scheduler (one timeout, never a poll).
@@ -1398,10 +1402,104 @@ const screenOcr = createScreenOcrFlow({
 
 ipcMain.on('xeni:ocr-start', (event) => {
   if (!fromXeni(event)) return;
+  if (colorPickActive) { // a colour pick has the screen: the page's lock is cleared at once
+    if (win && !win.isDestroyed() && !quitting) win.webContents.send('xeni:ocr-ended', 'busy');
+    return;
+  }
   // Not started (one is still running): the page's lock is cleared at once.
   screenOcr.start().then((started) => {
     if (!started && win && !win.isDestroyed() && !quitting) win.webContents.send('xeni:ocr-ended', 'busy');
   });
+});
+
+// --- Eyedropper -------------------------------------------------------------------------------
+// The colours are colors/color-store.js; the picking (hide Xeni, the screen, the overlay, the pixel) is
+// colors/color-pick-flow.js, which only gets Xeni's hide/show pair and the focus helpers and answers
+// with the picked hexes. One pick at a time, and never while a screen OCR runs (and the OCR start
+// above refuses while a pick runs). The page names colours by id only: copying looks the hex up here.
+let colorPickActive = false;
+let colorPickHidden = false; // Xeni is hidden for a pick (raiseXeni leaves it alone)
+
+const sendToPage = (channel, ...args) => {
+  if (win && !win.isDestroyed() && !quitting && !win.webContents.isDestroyed()) win.webContents.send(channel, ...args);
+};
+
+// reason: 'picked' | 'cancelled' | 'busy' | 'full' | 'error' (the page only needs the event)
+const endColorPick = (reason) => sendToPage('xeni:color-pick-ended', reason);
+
+async function runColorPick(mode) {
+  if (colorPickActive || screenOcr.isBusy()) {
+    endColorPick('busy');
+    return;
+  }
+  colorPickActive = true;
+  let reason = 'cancelled';
+  try {
+    let hexes = [];
+    try {
+      const picked = await colorPickFlow.start(mode, {
+        hideWindow: () => {
+          colorPickHidden = true;
+          hideWindow();
+        },
+        show: () => {
+          colorPickHidden = false;
+          if (!win || win.isDestroyed() || quitting) return;
+          show(); // showInactive: Xeni never takes the focus
+          sendToPage('xeni:ocr-reset'); // the page clears any press, drag or pointer capture first
+          noteWindowChanged();
+          raiseXeni();
+        },
+        focus: focusRestore,
+      });
+      hexes = Array.isArray(picked) ? picked : [];
+    } catch (err) {
+      console.warn('[xeni] colour pick failed:', describeError(err));
+      reason = 'error';
+    }
+    colorPickHidden = false;
+    const valid = hexes.map(colorStore.cleanHex).filter(Boolean);
+    let result = null;
+    if (mode === 'palette' && valid.length) result = colorStore.addPalette(valid.slice(0, colorStore.MAX_PALETTE_COLORS));
+    else if (mode === 'single' && valid.length) result = colorStore.addSingle(valid[0]);
+    if (result) {
+      if (result.ok) {
+        reason = 'picked';
+        sendToPage('xeni:colors-changed', colorStore.list());
+      } else {
+        reason = result.error === 'full' ? 'full' : 'error';
+      }
+    }
+  } finally {
+    colorPickActive = false;
+    colorPickHidden = false;
+    endColorPick(reason); // always: the page clears its lock on every exit
+  }
+}
+
+ipcMain.handle('xeni:colors-list', (event) => (fromXeni(event) ? colorStore.list() : []));
+ipcMain.handle('xeni:colors-pick-single', (event) => {
+  if (fromXeni(event)) runColorPick('single').catch(() => endColorPick('error'));
+});
+ipcMain.handle('xeni:colors-pick-palette', (event) => {
+  if (fromXeni(event)) runColorPick('palette').catch(() => endColorPick('error'));
+});
+ipcMain.handle('xeni:colors-remove', (event, id) => {
+  if (!fromXeni(event) || typeof id !== 'string' || id.length > 100) return false;
+  if (!colorStore.remove(id)) return false;
+  sendToPage('xeni:colors-changed', colorStore.list());
+  return true;
+});
+ipcMain.handle('xeni:colors-copy', (event, id, index) => {
+  if (!fromXeni(event) || typeof id !== 'string' || id.length > 100) return false;
+  const item = colorStore.get(id);
+  if (!item) return false;
+  let hex = null;
+  if (item.kind === 'single') hex = item.hex;
+  else if (Number.isInteger(index) && index >= 0 && index < item.hexes.length) hex = item.hexes[index];
+  if (!hex) return false;
+  clipboard.writeText(hex);
+  return true;
 });
 
 // "Clear" in the shelf layer: everything on the shelf goes (shelf.clear: its own copies only;
@@ -1696,7 +1794,7 @@ function isXeniIdle() {
 }
 
 function raiseXeni() {
-  if (!win || win.isDestroyed() || screenOcr.xeniHidden()) return; // hidden for a screen capture
+  if (!win || win.isDestroyed() || screenOcr.xeniHidden() || colorPickHidden) return; // hidden for a screen capture or a colour pick
   win.moveTop();
   if (!win.webContents.isDestroyed()) win.webContents.invalidate(); // repaint after the raise
 }
@@ -1739,6 +1837,7 @@ function shutdown() {
   drag = null;
   inputWatch?.stop();
   screenOcr.stop(); // a selection in progress is dropped
+  colorPickFlow.stop(); // a colour pick in progress is cancelled
   try {
     require('./ocr/ocr-service').stop(); // a running OCR helper is killed
   } catch (err) {

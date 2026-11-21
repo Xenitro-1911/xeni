@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Xeni colour picker</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <canvas id="shot" aria-hidden="true"></canvas>
+  <div id="loupe" hidden><canvas id="zoom" width="132" height="132"></canvas><output id="hex">#000000</output></div>
+  <div id="strip" hidden><div id="swatches"></div><span id="hint"></span></div>
+  <script src="overlay.js"></script>
+</body>
+</html>
