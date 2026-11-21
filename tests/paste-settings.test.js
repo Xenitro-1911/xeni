@@ -22,6 +22,13 @@ function diskFixture(files = [CODE, TERM]) {
     statSync: () => ({ isFile: () => true }), readdirSync: () => [],
   };
 }
+// settings.js sets an unusable settings.json aside through quarantine.js: the real module, on the same fake disk.
+function withQuarantine(disk) {
+  disk.existsSync = disk.existsSync || (() => false);
+  disk.readdirSync = disk.readdirSync || (() => []);
+  disk.rmSync = disk.rmSync || (() => {});
+  return { './quarantine': load('quarantine.js', { fs: disk }) };
+}
 function storeFixture(saved = {}) {
   const values = { 'snippets.blockedPasteApps': [], 'snippets.pasteAnywhere': true, ...saved };
   return { values, read: (key) => values[key], write: (key, value) => { values[key] = value; return true; } };
@@ -305,7 +312,7 @@ test('settings persists the bounded structured list privately and loads it on re
   const disk = { statSync: () => ({ size: Buffer.byteLength(saved) }), readFileSync: () => saved,
     writeFileSync: (_file, value) => { saved = value; }, renameSync() {} };
   const deps = { fs: disk, electron: { app: { getPath: () => 'C:\\Data' } }, './errors': { describeError: String },
-    './pasteSettings': { init: () => initialized++ } };
+    './pasteSettings': { init: () => initialized++ }, ...withQuarantine(disk) };
   const settings = load('settings.js', deps, { setTimeout: () => 1, clearTimeout() {} });
   settings.init(); assert.equal(initialized, 1);
   assert.equal(settings.write('snippets.blockedPasteApps', [{ path: CODE, name: 'Code.exe' }]), true);
@@ -318,13 +325,26 @@ test('settings persists the bounded structured list privately and loads it on re
   restored.init(); assert.equal(restored.read('snippets.blockedPasteApps')[0].path, CODE); restored.stop();
 });
 
+test('a corrupt settings.json is renamed to settings.json.bad-<time> before the defaults are used', () => {
+  const renamed = [];
+  const disk = { statSync: () => ({ size: 10 }), readFileSync: () => '{ not json', writeFileSync() {}, renameSync: (from, to) => renamed.push([from, to]) };
+  const settings = load('settings.js', { fs: disk, electron: { app: { getPath: () => 'C:\Data' } }, './errors': { describeError: String },
+    './pasteSettings': { init() {} }, ...withQuarantine(disk) }, { setTimeout: () => 1, clearTimeout() {} });
+  settings.init();
+  assert.equal(renamed.length, 1);
+  assert.match(renamed[0][0], /settings[.]json$/);
+  assert.match(renamed[0][1], /settings[.]json[.]bad-[0-9]{8}-[0-9]{6}$/);
+  assert.equal(settings.read('mascot.skin'), 'classic');
+  settings.stop();
+});
+
 test('migration immediately deletes old trusted data without converting or seeding it', () => {
   let saved = JSON.stringify({ 'snippets.pasteApps': [{ path: CODE, name: 'Code' }], 'snippets.pasteAppsSeeded': true,
     startWithWindows: true, 'mascot.skin': 'classic' });
   const disk = { statSync: () => ({ size: Buffer.byteLength(saved) }), readFileSync: () => saved,
     writeFileSync: (_file, value) => { saved = value; }, renameSync() {} };
   const settings = load('settings.js', { fs: disk, electron: { app: { getPath: () => 'C:\\Data' } },
-    './errors': { describeError: String }, './pasteSettings': { init() {} } }, { setTimeout: () => 1, clearTimeout() {} });
+    './errors': { describeError: String }, './pasteSettings': { init() {} }, ...withQuarantine(disk) }, { setTimeout: () => 1, clearTimeout() {} });
   settings.init();
   const migrated = JSON.parse(saved);
   assert.equal(Object.hasOwn(migrated, 'snippets.pasteApps'), false);

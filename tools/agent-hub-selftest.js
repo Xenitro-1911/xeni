@@ -88,7 +88,7 @@ function runRelay(args, input, env = {}) {
   check(settings.model === 'x' && settings.hooks.Custom.length === 1 && settings.hooks.Stop[0].hooks[0].command === 'echo mine', 'adapter: existing settings and unrelated hooks preserved');
   check(settings.hooks.Stop.length === 2 && settings.hooks.PermissionRequest[0].hooks[0].timeout === 86400 && !settings.hooks.PermissionRequest[0].hooks[0].async, 'adapter: PermissionRequest blocks with timeout 86400');
   check(settings.hooks.PreToolUse[0].hooks[0].async === true && settings.hooks.PreToolUse[0].hooks[0].onFailure === 'continue', 'adapter: status hooks async with onFailure continue');
-  check(settings.hooks.PostToolUse[0].matcher === 'AskUserQuestion', 'adapter: PostToolUse only for AskUserQuestion');
+  check(settings.hooks.PostToolUse.some((g) => !g.matcher && g.hooks[0].async === true) && settings.hooks.PostToolUseFailure[0].hooks[0].async === true, 'adapter: PostToolUse and PostToolUseFailure for all tools, status only');
   check(settings.hooks.SessionStart[0].hooks[0].command === relayCopy && JSON.stringify(settings.hooks.SessionStart[0].hooks[0].args) === JSON.stringify(['claude', profileId, 'SessionStart']), 'adapter: exec form, path with spaces not quoted');
   check(fs.readdirSync(folder).some((n) => n.startsWith('settings.json.xeni-backup-')), 'adapter: backup written before first change');
   check(await claude.isConnected({ folder, profileId, relayPath: relayCopy }) === true, 'adapter: connected after connect');
@@ -117,7 +117,7 @@ function runRelay(args, input, env = {}) {
   check(claude.parseHook('Notification', { session_id: 's1', notification_type: 'idle_prompt' }).signal === 'done', 'parse: idle prompt = done');
   check(claude.parseHook('Notification', { session_id: 's1', notification_type: 'permission_prompt' }).signal === 'attention-permission', 'parse: permission notice');
   check(claude.parseHook('StopFailure', { session_id: 's1', error: 'rate_limit' }).signal === 'attention-error', 'parse: StopFailure = error');
-  check(claude.parseHook('PostToolUseFailure', { session_id: 's1', tool_name: 'Bash' }).signal === 'ignore', 'parse: ordinary tool failures are not errors');
+  check(claude.parseHook('PostToolUseFailure', { session_id: 's1', tool_name: 'Bash' }).signal === 'tool-done', 'parse: ordinary tool failures are not errors (the call is over)');
   const q = claude.parseHook('PreToolUse', { session_id: 's1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which?', header: 'h', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }] }] } });
   check(q.signal === 'attention-question' && q.request.options.join() === 'A,B' && q.request.answerable === false, 'parse: AskUserQuestion shown read-only with options');
   check(JSON.parse(claude.buildPermissionResponse(p3, 'allow').stdout).hookSpecificOutput.decision.behavior === 'allow', 'response: allow');
@@ -251,9 +251,8 @@ function runRelay(args, input, env = {}) {
     check(hub.snapshot().pending.some((p) => p.sessionId === 'rule-1') && byId('rule-1').state === 'attention', 'rules: an idle notice never drops a held request');
     await send(hookFor('rule-1', 'Stop', { agent_id: 'sub-1' }, 7002));
     check(hub.snapshot().pending.some((p) => p.sessionId === 'rule-1') && byId('rule-1').state === 'attention', 'rules: a subagent Stop does not close the parent request or finish the session');
-    await send(hookFor('rule-1', 'PreToolUse', { tool_name: 'Read', tool_input: { file_path: 'a' } }, 7003));
     await send(hookFor('rule-1', 'StopFailure', { error: 'rate_limit' }, 7004));
-    check(hub.snapshot().pending.some((p) => p.sessionId === 'rule-1'), 'rules: tool and error hooks leave a held request alone');
+    check(hub.snapshot().pending.some((p) => p.sessionId === 'rule-1'), 'rules: an error hook leaves a held request alone');
     await send(hookFor('rule-1', 'Stop', {}, 7005));
     check((await held).status === 204 && !hub.snapshot().pending.some((p) => p.sessionId === 'rule-1'), "rules: the session's own Stop closes it with 204");
     await send(hookFor('rule-1', 'SessionEnd', {}, 7006));
@@ -381,6 +380,80 @@ function runRelay(args, input, env = {}) {
     let refused = null;
     try { await writeJson(file, { ...read.data, ours: true }, read.text); } catch (err) { refused = err; }
     check(refused && refused.code === 'XENI_CHANGED' && JSON.parse(fs.readFileSync(file, 'utf8')).someoneElse === true, 'guard: a file changed since it was read is not overwritten');
+  }
+
+  {
+    // The user answers in the agent's own terminal: the held request closes (204 to its relay).
+    const toolUse = (id, name, input) => ({ tool_use_id: id, tool_name: name, tool_input: input });
+    // 1. PostToolUse with the same tool_use_id (linked through the PreToolUse that came first).
+    await send(hookFor('away-1', 'PreToolUse', toolUse('toolu_A', 'Bash', { command: 'make' }), 8000));
+    const heldA = request(port, token, hookFor('away-1', 'PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'make' } }, 8010));
+    check(await until(() => hub.snapshot().pending.some((p) => p.sessionId === 'away-1')), 'answered elsewhere: request held');
+    await send(hookFor('away-1', 'PostToolUse', { ...toolUse('toolu_OTHER', 'Bash', { command: 'other' }), agent_id: 'sub-9' }, 8020));
+    check(hub.snapshot().pending.some((p) => p.sessionId === 'away-1'), 'answered elsewhere: a subagent hook for another call does not close it');
+    await send(hookFor('away-1', 'PostToolUse', toolUse('toolu_A', 'Bash', { command: 'make' }), 8030));
+    const closedA = await heldA;
+    check(closedA.status === 204 && !hub.snapshot().pending.some((p) => p.sessionId === 'away-1'), 'answered elsewhere: PostToolUse with the same tool_use_id closes it, 204 to the held connection');
+    check(byId('away-1').state === 'working', 'answered elsewhere: the session carries on working');
+    check(!hub.resolve({ requestId: 'e'.repeat(16), decision: 'allow' }).ok, 'answered elsewhere: a click on a closed request does nothing (no error)');
+    // 2. no tool_use_id on the event: the oldest held request for the same tool name.
+    const heldB1 = request(port, token, hookFor('away-2', 'PermissionRequest', { tool_name: 'Write', tool_input: { file_path: 'a.txt' } }, 8100));
+    await until(() => hub.snapshot().pending.some((p) => p.sessionId === 'away-2'));
+    const heldB2 = request(port, token, hookFor('away-2', 'PermissionRequest', { tool_name: 'Write', tool_input: { file_path: 'b.txt' } }, 8101));
+    await until(() => hub.snapshot().pending.filter((p) => p.sessionId === 'away-2').length === 2);
+    await send(hookFor('away-2', 'PostToolUseFailure', { tool_name: 'Write' }, 8110));
+    check((await heldB1).status === 204 && hub.snapshot().pending.filter((p) => p.sessionId === 'away-2').length === 1, 'answered elsewhere: without a call id the oldest request for that tool closes');
+    // 3. a PreToolUse for a different call closes older requests; a subagent PreToolUse does not.
+    await send(hookFor('away-2', 'PreToolUse', { ...toolUse('toolu_S', 'Read', { file_path: 'x' }), agent_id: 'sub-1' }, 8120));
+    check(hub.snapshot().pending.filter((p) => p.sessionId === 'away-2').length === 1, 'answered elsewhere: a subagent PreToolUse closes nothing');
+    await send(hookFor('away-2', 'PreToolUse', toolUse('toolu_N', 'Read', { file_path: 'x' }), 8130));
+    check((await heldB2).status === 204 && !hub.snapshot().pending.some((p) => p.sessionId === 'away-2'), 'answered elsewhere: a PreToolUse for a different call closes older requests');
+    // 4. PreToolUse for the same call (the request own call) does not close it.
+    const heldC = request(port, token, hookFor('away-3', 'PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'same' } }, 8200));
+    await until(() => hub.snapshot().pending.some((p) => p.sessionId === 'away-3'));
+    await send(hookFor('away-3', 'PreToolUse', toolUse('toolu_C', 'Bash', { command: 'same' }), 8190));
+    check(hub.snapshot().pending.some((p) => p.sessionId === 'away-3'), 'answered elsewhere: the same call does not close its own request');
+    await send(hookFor('away-3', 'Stop', { agent_id: 'sub-2' }, 8210));
+    check(hub.snapshot().pending.some((p) => p.sessionId === 'away-3'), 'answered elsewhere: a subagent Stop closes nothing');
+    await send(hookFor('away-3', 'UserPromptSubmit', {}, 8220));
+    check((await heldC).status === 204, 'answered elsewhere: UserPromptSubmit closes it');
+    for (const id of ['away-1', 'away-2', 'away-3']) await send(hookFor(id, 'SessionEnd', {}, 8300));
+    // 5. Codex shape: PreModelRequest from the session closes an older held request, a subagent one does not.
+    const fakeCodex = { agent: 'codex', scan: async () => [], connect: async () => ({ ok: true }), disconnect: async () => ({ ok: true }), isConnected: async () => true,
+      parseHook: (name, payload) => ({ sessionId: payload.session_id, cwd: '', signal: name === 'PermissionRequest' ? 'attention-permission' : name === 'PreModelRequest' ? 'working' : name === 'Stop' ? 'done' : 'tool', tool: payload.tool_name, summary: 'x', request: name === 'PermissionRequest' ? { tool: payload.tool_name, summary: 'x', answerable: true } : undefined }),
+      buildPermissionResponse: () => ({ stdout: '{}', exitCode: 0 }) };
+    const cfolder = path.join(temp, 'codex-away');
+    fs.mkdirSync(cfolder);
+    const cid = profileIdFor('codex', cfolder);
+    const ch = createHub({ adapters: { codex: fakeCodex }, store: { load: () => [{ profileId: cid, agent: 'codex', name: 'C', folder: cfolder }], save() {} }, relayPath: relayCopy, hubFile: path.join(temp, 'cw', 'h.json'), onUpdate() {} });
+    await ch.init();
+    const ci = ch.info();
+    const cpost = (name, payload, t) => request(ci.port, ci.token, { payload: { session_id: 'cx', ...payload }, agent: 'codex', profileId: cid, hook: name, t });
+    const heldX = cpost('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'ls' } }, 100);
+    await until(() => ch.snapshot().pending.length === 1);
+    await cpost('PreModelRequest', { agent_id: 'sub' }, 110);
+    check(ch.snapshot().pending.length === 1, 'codex: a subagent PreModelRequest does not close it');
+    await cpost('PreModelRequest', {}, 120);
+    check((await heldX).status === 204 && ch.snapshot().pending.length === 0, 'codex: PreModelRequest from the session closes the older request');
+    await ch.stop();
+  }
+  {
+    // Migration: a profile connected with the old hook list gets the new PostToolUse entries on repair; other hooks and the first backup stay.
+    const mfolder = path.join(temp, 'migrate-config');
+    fs.mkdirSync(mfolder);
+    const mid = profileIdFor('claude', mfolder);
+    const oldEntry = (event, extra = {}) => ({ hooks: [{ type: 'command', command: relayCopy, args: ['claude', mid, event], timeout: 5, onFailure: 'continue', async: true }], ...extra });
+    const mine = { type: 'command', command: 'echo mine' };
+    fs.writeFileSync(path.join(mfolder, 'settings.json'), JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'Edit', hooks: [mine] }, oldEntry('PostToolUse', { matcher: 'AskUserQuestion' })], Stop: [oldEntry('Stop')] } }, null, 2));
+    check(await claude.isConnected({ folder: mfolder, profileId: mid, relayPath: relayCopy }) === false, 'migrate: an old hook list is not connected');
+    fs.writeFileSync(path.join(mfolder, 'settings.json.xeni-first-backup'), 'PRISTINE');
+    const mh = createHub({ adapters: { claude }, store: { load: () => [{ profileId: mid, agent: 'claude', name: 'M', folder: mfolder }], save() {} }, relayPath: relayCopy, hubFile: path.join(temp, 'mh', 'h.json'), onUpdate() {} });
+    await mh.init();
+    const migrated = JSON.parse(fs.readFileSync(path.join(mfolder, 'settings.json'), 'utf8'));
+    check(mh.snapshot().profiles[0].connected && await claude.isConnected({ folder: mfolder, profileId: mid, relayPath: relayCopy }), 'migrate: startup repair installs the new hooks');
+    check(migrated.hooks.PostToolUse.some((g) => g.matcher === 'Edit' && g.hooks[0].command === 'echo mine') && migrated.hooks.PostToolUse.filter((g) => g.hooks.some((h) => h.command === relayCopy)).length === 1 && !!migrated.hooks.PostToolUseFailure, 'migrate: the old AskUserQuestion-only entry is replaced, unrelated hooks kept');
+    check(fs.readFileSync(path.join(mfolder, 'settings.json.xeni-first-backup'), 'utf8') === 'PRISTINE' && fs.readdirSync(mfolder).some((n) => n.includes('.xeni-backup-')), 'migrate: the first backup is untouched and a normal backup was made');
+    await mh.stop();
   }
 
   // Cap of 20 pending requests.

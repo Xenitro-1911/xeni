@@ -10,7 +10,7 @@ const { spawnSync } = require('node:child_process');
 const adapter = require('../src/main/agents/adapters/codex');
 
 const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest',
-  'Stop', 'PreModelRequest', 'PostModelRequest', 'SessionEnd'];
+  'Stop', 'PreModelRequest', 'PostModelRequest', 'SessionEnd', 'PostToolUse'];
 const TRUST = "Run /hooks once in Codex to review and trust Xeni's hooks.";
 // Fixtures follow the common/event input tables at:
 // https://developers.openai.com/codex/hooks (checked 2026-11-18).
@@ -29,12 +29,14 @@ const fixtures = {
   PostModelRequest: { ...common, hook_event_name: 'PostModelRequest', turn_id: 'turn_123',
     status: 'failed', error: 'Request failed', token_usage: null },
   // This is the SessionEnd example from the docs, with the shared model field.
-  SessionEnd: { ...common, hook_event_name: 'SessionEnd', reason: 'other' }
+  SessionEnd: { ...common, hook_event_name: 'SessionEnd', reason: 'other' },
+  PostToolUse: { ...common, hook_event_name: 'PostToolUse', turn_id: 'turn_123', tool_use_id: 'call_123',
+    tool_name: 'Bash', tool_input: { command: 'echo hello' }, tool_response: { output: 'hello', exit_code: 0 } }
 };
 
 async function checkParsing() {
   const signals = ['session-start', 'working', 'tool', 'attention-permission', 'done',
-    'working', 'attention-error', 'session-end'];
+    'working', 'attention-error', 'session-end', 'tool-done'];
   for (const [index, event] of EVENTS.entries()) {
     const parsed = adapter.parseHook(event, fixtures[event]);
     assert.equal(parsed.signal, signals[index]);
@@ -79,6 +81,17 @@ async function checkParsing() {
     }
   }
   assert.equal(adapter.parseHook('Stop', { ...fixtures.Stop, thread_id: 'thread-123' }).subagent, undefined);
+  const completed = adapter.parseHook('PostToolUse', fixtures.PostToolUse);
+  assert.equal(completed.toolUseId, 'call_123');
+  assert.equal(completed.tool, 'Bash');
+  assert.equal(completed.request, undefined);
+  assert.equal(adapter.parseHook('PreToolUse', fixtures.PreToolUse).toolUseId, completed.toolUseId);
+  assert.equal(adapter.parseHook('PostToolUse', { ...fixtures.PostToolUse, agent_id: 'sub-123' }).subagent, true);
+  for (const tool_use_id of [undefined, null, '', 123]) {
+    const parsed = adapter.parseHook('PostToolUse', { ...fixtures.PostToolUse, tool_use_id });
+    assert.equal(parsed.signal, 'tool-done');
+    assert.equal(parsed.toolUseId, undefined);
+  }
 
   const file = adapter.parseHook('PreToolUse', { ...fixtures.PreToolUse,
     tool_name: 'mcp__fs__read', tool_input: { file_path: 'C:\\private\\project\\file.js' } });
@@ -158,7 +171,7 @@ async function checkWindowsRunner(root, config, profileId) {
       await fs.unlink(capture);
     }
   }
-  console.log('PASS: all eight commands execute with spaces through native cmd and PowerShell runners.');
+  console.log('PASS: all nine commands execute with spaces through native cmd and PowerShell runners.');
 }
 
 async function checkScan(root) {
@@ -231,7 +244,7 @@ async function main() {
       const handler = config.hooks[event].at(-1).hooks[0];
       assert.equal(handler.command, `"${relayPath}" codex ${profileId} ${event}`);
       assert.equal(handler.timeout, event === 'PermissionRequest' ? 86400 : 1);
-      assert.notEqual(handler.async, true);
+      assert.equal(handler.async, event === 'PostToolUse' ? true : undefined);
     }
     const backupNames = (await fs.readdir(folder)).filter(name => name.includes('.xeni-backup-'));
     assert.equal(backupNames.length, 1);
@@ -240,6 +253,35 @@ async function main() {
     assert.equal((await adapter.connect(options)).notes.includes(TRUST), true);
     assert.deepEqual(await fs.readFile(file), installedBytes, 'reconnect is byte-idempotent');
     assert.equal((await fs.readdir(folder)).filter(name => name.includes('.xeni-backup-')).length, 1);
+
+    // A previously connected profile lacks PostToolUse and must be repaired and re-trusted.
+    const migrationFolder = path.join(root, 'legacy profile');
+    await fs.mkdir(migrationFolder);
+    const migrationOptions = { ...options, folder: migrationFolder };
+    const migrationFile = path.join(migrationFolder, 'hooks.json');
+    const legacy = structuredClone(config);
+    legacy.hooks.PostToolUse = [{ hooks: [{ type: 'command', command: 'echo unrelated completion' }] }];
+    const legacyBytes = JSON.stringify(legacy);
+    await fs.writeFile(migrationFile, legacyBytes);
+    assert.equal(await adapter.isConnected(migrationOptions), false, 'old event set needs repair');
+    const repaired = await adapter.connect(migrationOptions);
+    assert.equal(repaired.ok, true, repaired.error);
+    assert.ok(repaired.notes.includes(adapter.TRUST_NOTE), 'repair reminds the user to re-trust');
+    assert.equal(await adapter.isConnected(migrationOptions), true);
+    const migratedBytes = await fs.readFile(migrationFile);
+    const migrated = JSON.parse(migratedBytes);
+    assert.equal(migrated.hooks.PostToolUse[0].hooks[0].command, 'echo unrelated completion');
+    assert.equal(migrated.hooks.PostToolUse.at(-1).hooks[0].async, true);
+    assert.equal(migrated.hooks.PostToolUse.at(-1).hooks[0].commandWindows,
+      `cmd.exe /d /c call "${relayPath}" codex ${profileId} PostToolUse`);
+    for (const event of EVENTS.filter(event => event !== 'PostToolUse')) {
+      assert.deepEqual(migrated.hooks[event], legacy.hooks[event]);
+    }
+    const migrationBackups = (await fs.readdir(migrationFolder)).filter(name => name.includes('.xeni-backup-'));
+    assert.equal(migrationBackups.length, 1);
+    assert.equal(await fs.readFile(path.join(migrationFolder, migrationBackups[0]), 'utf8'), legacyBytes);
+    assert.equal((await adapter.connect(migrationOptions)).ok, true);
+    assert.deepEqual(await fs.readFile(migrationFile), migratedBytes, 'migration is byte-idempotent');
 
     await checkWindowsRunner(root, config, profileId);
     assert.equal((await adapter.disconnect(options)).ok, true);

@@ -60,6 +60,18 @@ function computeOverall(sessions) {
   return 'mixed';
 }
 
+// Which tool call a hook is about, from its payload (names and a digest, nothing kept): the call id
+// when the agent gives one (tool_use_id), the tool name, and a digest of its input (two hooks
+// about the same call carry the same input).
+function toolContext(payload) {
+  const text = (v, max) => (typeof v === 'string' && v.length <= max ? v : '');
+  let inputKey = '';
+  if (payload && payload.tool_input !== undefined) {
+    try { inputKey = crypto.createHash('sha1').update(JSON.stringify(payload.tool_input) || '').digest('hex').slice(0, 12); } catch { inputKey = ''; }
+  }
+  return { toolUseId: text(payload && payload.tool_use_id, 200), toolName: text(payload && payload.tool_name, 200), inputKey };
+}
+
 function tokenMatches(given, expected) {
   if (typeof given !== 'string') return false;
   // Hash both sides so the compare is constant time whatever the lengths.
@@ -268,7 +280,7 @@ function createHub(options) {
     return tAt ? tAt <= mark.t : now() - mark.at < 3000;
   }
 
-  function addPending(s, profile, parsed, kind, held, res) {
+  function addPending(s, profile, parsed, kind, held, res, meta = {}) {
     const request = parsed.request;
     const requestId = crypto.randomBytes(8).toString('hex');
     const p = {
@@ -277,6 +289,9 @@ function createHub(options) {
       summary: oneLine(request.summary, 160) || 'Needs your attention',
       createdAt: now(), parsed, res: held ? res : null, finished: false,
       answerable: false,
+      // which tool call it is for (to close it when the agent moves on), when it arrived (the relay
+      // start time), and whether a subagent asked
+      t: meta.t || 0, toolName: meta.toolName || '', inputKey: meta.inputKey || '', toolUseId: meta.toolUseId || '', subagent: meta.subagent === true,
     };
     if (request.detail) {
       p.detail = multiLine(request.detail, 600);
@@ -307,6 +322,53 @@ function createHub(options) {
     return p;
   }
 
+  // The user answered somewhere else (the agent terminal): the agent moved past this held request.
+  // The relay connection is answered 204 (no decision), so its hook process ends at once.
+  function closeAnsweredElsewhere(p, hook) {
+    if (!pending.delete(p.requestId)) return false;
+    if (p.res && !p.finished) {
+      p.finished = true;
+      respondEmpty(p.res, 204);
+    }
+    log(`request closed: reason=answered-elsewhere agent=${p.agent} profile=${p.profileId} session=${p.sessionId} hook=${hook}`);
+    return true;
+  }
+
+  // The call id of the PreToolUse that came just before a PermissionRequest for the same tool and input.
+  function recentCall(s, ctx, tAt) {
+    const hit = (s.recentCalls || []).filter((c) => c.toolName === ctx.toolName && c.inputKey === ctx.inputKey && (!tAt || !c.t || c.t <= tAt)).pop();
+    return hit ? hit.toolUseId : '';
+  }
+
+  const heldOf = (key) => pendingFor(key).filter((p) => p.res && !p.finished);
+  const olderThan = (p, tAt) => !(p.t && tAt) || p.t < tAt; // (no start times: it arrived first)
+
+  // A PreToolUse for a tool call: held requests of other, older calls are over. The same call (same
+  // id, or same tool and input when an id is missing) is not.
+  function closeOtherCalls(key, hook, tAt, ctx) {
+    for (const p of heldOf(key)) {
+      const sameInput = ctx.toolName && ctx.toolName === p.toolName && ctx.inputKey === p.inputKey;
+      // A PreToolUse that arrives after its own PermissionRequest (they run in the background) names
+      // the call of that request: remember its id.
+      if (!p.toolUseId && sameInput && !(p.t && tAt && tAt > p.t)) { p.toolUseId = ctx.toolUseId; continue; }
+      if (!olderThan(p, tAt)) continue;
+      if (ctx.toolUseId && p.toolUseId ? ctx.toolUseId === p.toolUseId : sameInput) continue;
+      closeAnsweredElsewhere(p, hook);
+    }
+  }
+
+  // PostToolUse / PostToolUseFailure: the call finished, so its held request is over. By call id; else
+  // the oldest held request for the same tool name. A subagent only closes a request by its own call id.
+  function closeFinishedCall(key, hook, tAt, ctx, subagent) {
+    const held = heldOf(key).filter((p) => olderThan(p, tAt));
+    let match = ctx.toolUseId ? held.find((p) => p.toolUseId === ctx.toolUseId) : null;
+    if (!match && !subagent) {
+      const named = held.filter((p) => ctx.toolName && p.toolName === ctx.toolName && (!ctx.toolUseId || !p.toolUseId));
+      match = named.find((p) => ctx.inputKey && p.inputKey === ctx.inputKey) || named[0] || null;
+    }
+    return match ? closeAnsweredElsewhere(match, hook) : false;
+  }
+
   // Debug log: a session went to attention without a held request, and why.
   function noHeld(profile, parsed, hook, reason) {
     log(`attention without a held request: agent=${profile.agent} profile=${profile.profileId} session=${parsed.sessionId} hook=${hook} reason=${reason}`);
@@ -314,7 +376,7 @@ function createHub(options) {
 
   // Applies one signal. Returns true if the held response (res) was taken over.
   // subagent: the hook came from a subagent, which shares its parent's session id.
-  function apply(profile, hook, parsed, tAt, res, subagent) {
+  function apply(profile, hook, parsed, tAt, res, subagent, ctx = {}) {
     const signal = parsed.signal;
     if (signal === 'ignore') return false;
     // A subagent finishing or starting says nothing about the session, and cannot close its requests.
@@ -324,7 +386,7 @@ function createHub(options) {
     if (tombstoned(key, tAt) && signal !== 'session-start') return false;
     let s = sessions.get(key);
     if (!s) {
-      if (signal === 'session-end') return false;
+      if (signal === 'session-end' || signal === 'tool-done') return false; // (nothing to close or show)
       s = makeSession(profile, parsed, tAt);
       if (!s) return false;
     }
@@ -339,6 +401,10 @@ function createHub(options) {
       if (project) s.project = project;
     }
     let taken = false;
+    // remember recent PreToolUse call ids (a few per session)
+    if (hook === 'PreToolUse' && ctx.toolUseId) {
+      s.recentCalls = [...(s.recentCalls || []), { toolUseId: ctx.toolUseId, toolName: ctx.toolName, inputKey: ctx.inputKey, t: tAt }].slice(-8);
+    }
 
     switch (signal) {
       case 'session-start':
@@ -348,9 +414,15 @@ function createHub(options) {
         break;
       case 'working':
         dropPending(key, undefined, closing);
+        // A new model request (Codex) from the session itself: earlier held requests were answered.
+        if (hook === 'PreModelRequest' && !subagent) for (const p of heldOf(key)) if (olderThan(p, tAt)) closeAnsweredElsewhere(p, hook);
         s.base = 'working'; s.soft = null; s.tool = undefined; s.summary = undefined;
         break;
+      case 'tool-done': // PostToolUse / PostToolUseFailure
+        if (closeFinishedCall(key, hook, tAt, ctx, subagent)) s.base = 'working';
+        break;
       case 'tool': {
+        if (!subagent && hook === 'PreToolUse') closeOtherCalls(key, hook, tAt, ctx);
         const held = pendingFor(key).some((p) => p.res);
         if (held || s.soft === 'error') break; // still waiting on the user, or the turn failed
         dropPending(key); // a non-held question or permission notice is over once the agent moves on
@@ -367,7 +439,7 @@ function createHub(options) {
           // A newer question replaces an older one that was only shown, never held.
           for (const p of pendingFor(key)) if (!p.res && p.kind === kind) pending.delete(p.requestId);
           if (holdable && pending.size < MAX_PENDING) {
-            addPending(s, profile, parsed, kind, true, res);
+            addPending(s, profile, parsed, kind, true, res, { t: tAt, subagent, toolName: ctx.toolName || parsed.tool, inputKey: ctx.inputKey, toolUseId: ctx.toolUseId || recentCall(s, ctx, tAt) });
             taken = true;
           } else if (kind === 'question' && pending.size < MAX_PENDING) {
             addPending(s, profile, parsed, kind, false, null); // shown read-only
@@ -477,7 +549,7 @@ function createHub(options) {
       markSeen(profile);
       const subagent = parsed.subagent === true || SUBAGENT_FIELDS.some((f) => typeof body.payload[f] === 'string' && body.payload[f] !== '');
       let taken = false;
-      try { taken = apply(profile, body.hook, parsed, tAt, res, subagent); } catch { taken = false; }
+      try { taken = apply(profile, body.hook, parsed, tAt, res, subagent, toolContext(body.payload)); } catch { taken = false; }
       log(`hook: agent=${profile.agent} profile=${profile.profileId} session=${parsed.sessionId} hook=${body.hook} signal=${parsed.signal}${subagent ? ' subagent' : ''}${body.oversize === true ? ' oversize' : ''} held=${taken ? 'yes' : 'no'}`);
       if (!taken) respondEmpty(res, 204);
     });

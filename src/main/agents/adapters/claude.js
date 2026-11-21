@@ -43,7 +43,8 @@ const HOOKS = [
   { event: 'SessionStart', async: true },
   { event: 'UserPromptSubmit', async: true },
   { event: 'PreToolUse', async: true },
-  { event: 'PostToolUse', matcher: 'AskUserQuestion', async: true },
+  { event: 'PostToolUse', async: true },
+  { event: 'PostToolUseFailure', async: true },
   { event: 'PermissionRequest', async: false },
   { event: 'Notification', async: true },
   { event: 'Stop', async: true },
@@ -362,7 +363,9 @@ function parseHook(hookName, payload) {
       return { ...base, signal: 'tool', tool: oneLine(toolName, 40) || 'Tool', summary: toolSummary(toolName, input) };
     }
     case 'PostToolUse':
-      return toolName === 'AskUserQuestion' ? { ...base, signal: 'clear-attention' } : { ...base, signal: 'ignore' };
+    case 'PostToolUseFailure':
+      // The call finished: the question is answered, and a request held for this call is over.
+      return toolName === 'AskUserQuestion' ? { ...base, signal: 'clear-attention' } : { ...base, signal: 'tool-done', tool: oneLine(toolName, 40) || 'Tool' };
     case 'PermissionRequest': {
       if (toolName === 'AskUserQuestion') {
         const request = questionRequest(input, true);

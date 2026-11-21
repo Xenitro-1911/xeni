@@ -14,7 +14,7 @@ const { isDeepStrictEqual } = require('node:util');
 const PERMISSION_TIMEOUT = 86400;
 const TRUST_NOTE = "Run /hooks once in Codex to review and trust Xeni's hooks.";
 const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse',
-  'PermissionRequest', 'Stop', 'PreModelRequest', 'PostModelRequest', 'SessionEnd'];
+  'PermissionRequest', 'Stop', 'PreModelRequest', 'PostModelRequest', 'SessionEnd', 'PostToolUse'];
 const locks = new Map();
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -45,7 +45,8 @@ function commands(relayPath, profileId, event) {
 
 function handlers(relayPath, profileId, event) {
   return { type: 'command', ...commands(relayPath, profileId, event),
-    timeout: event === 'PermissionRequest' ? PERMISSION_TIMEOUT : 1 };
+    timeout: event === 'PermissionRequest' ? PERMISSION_TIMEOUT : 1,
+    ...(event === 'PostToolUse' ? { async: true } : {}) };
 }
 
 function owned(handler, profileId) {
@@ -284,6 +285,8 @@ function parseHook(hookName, payload) {
   const sessionId = text(payload.session_id, 256);
   if (!sessionId || typeof payload.cwd !== 'string') return null;
   const parsed = { sessionId, cwd: text(payload.cwd, 4096), signal: 'ignore' };
+  const toolUseId = text(payload.tool_use_id, 200);
+  if (toolUseId) parsed.toolUseId = toolUseId;
   // Codex documents agent_id as the subagent identifier, available on model hooks.
   if (typeof payload.agent_id === 'string' && payload.agent_id.trim()) parsed.subagent = true;
   // Subagent hooks use the parent session_id. PermissionRequest has no
@@ -293,6 +296,10 @@ function parseHook(hookName, payload) {
     case 'SessionStart': parsed.signal = 'session-start'; break;
     case 'UserPromptSubmit':
     case 'PreModelRequest': parsed.signal = 'working'; break;
+    case 'PostToolUse':
+      parsed.signal = 'tool-done';
+      parsed.tool = text(payload.tool_name, 80) || 'Tool';
+      break;
     case 'PreToolUse':
     case 'PermissionRequest': {
       const tool = text(payload.tool_name, 80) || 'Tool';
