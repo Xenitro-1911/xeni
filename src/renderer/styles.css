@@ -1340,6 +1340,23 @@ html, body {
   pointer-events: none;
 }
 
+/* Click to copy (shelf.js): a check mark and a soft pulse (brightness only: the dot's transform
+   belongs to the grid, and it clips, so no shadow). */
+.shelf-dot.copied {
+  animation: shelf-copied-pulse 600ms ease-out;
+}
+
+.shelf-copied-mark {
+  font-size: 14px;
+  line-height: 1;
+}
+
+@keyframes shelf-copied-pulse {
+  0% { filter: brightness(1); }
+  25% { filter: brightness(1.45); }
+  100% { filter: brightness(1); }
+}
+
 /* A stored file or folder that no longer exists: grey (its colour comes from shelf.js). */
 .shelf-dot.missing {
   color: rgba(255, 255, 255, 0.5);

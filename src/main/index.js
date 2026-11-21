@@ -1363,7 +1363,9 @@ const screenOcr = createScreenOcrFlow({
   // and its click-through is applied again from the real cursor.
   checkXeni: (before) => {
     if (!win || win.isDestroyed() || quitting) return;
-    if (before && !eatRoom && !exactBounds(win.getBounds(), before)) {
+    // Up to 2 px apart is DPI rounding (the width flips between 601 and 602), not a mismatch.
+    const now = win.getBounds();
+    if (before && !eatRoom && ['x', 'y', 'width', 'height'].some((key) => Math.abs(now[key] - before[key]) > 2)) {
       console.warn('[xeni] screen ocr: Xeni was not at its bounds after the capture, restored');
       setWindowBounds(before);
     }
@@ -1411,6 +1413,18 @@ ipcMain.on('xeni:shelf-clear', (event) => {
   shelfDragOutId = null;
   updateHitTest();
   rearmCursorAway();
+});
+
+// A click on a text or link item in the shelf copies it: main looks the text or URL up by id
+// itself, the page never sends it. Anything else (files, folders, images, unknown ids) is refused.
+ipcMain.handle('xeni:shelf-copy', (event, id) => {
+  if (!fromXeni(event) || typeof id !== 'string') return false;
+  const item = shelf.get(id);
+  if (!item) return false;
+  if (item.kind === 'text' && typeof item.text === 'string') clipboard.writeText(item.text);
+  else if (item.kind === 'link' && typeof item.url === 'string') clipboard.writeText(item.url);
+  else return false;
+  return true;
 });
 
 ipcMain.on('xeni:shelf-check', (event, id) => {

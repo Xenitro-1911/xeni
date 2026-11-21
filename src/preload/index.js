@@ -86,6 +86,7 @@ contextBridge.exposeInMainWorld('xeni', {
   onOcrItems: (callback) => {
     ipcRenderer.on('xeni:ocr-items', (_event, items) => callback(items));
   },
+  shelfCopy: (id) => ipcRenderer.invoke('xeni:shelf-copy', String(id)),
   shelfCheck: (id) => ipcRenderer.send('xeni:shelf-check', id === undefined || id === null ? null : String(id)),
   shelfStartDrag: (id) => ipcRenderer.send('xeni:shelf-start-drag', String(id)),
   shelfDragEnd: (id) => ipcRenderer.send('xeni:shelf-drag-end', String(id)),
