@@ -7,7 +7,7 @@
 // transitions too). All of it is in agents.css.
 //
 // The art is a group at the end of #mascot (the mascot's own SVG, as privacy.js mounts its sticks),
-// so it follows every transform of the mascot: docked, small, eating, landing, yawning. A skin
+// so it follows every transform of the mascot: docked, small, landing, yawning. A skin
 // change replaces the mascot's children, the group too: it is built again on xeni:mascot-skin (the
 // listener exists only while the light is shown), and its place and size are read from the new
 // skin's .status-light. The body's glow (.mascot-glow) is never touched: only the

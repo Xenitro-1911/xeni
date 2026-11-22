@@ -4,7 +4,7 @@
 //      once, scanning what was dropped and then writing it in the background. A refusal (e.g.
 //      over 4 GB) arrives whenever the scan ends: the mascot shakes, the prompt closes (or never
 //      opens) and nothing is made
-//   2. once the mascot has eaten it (never waiting for the scan): the panel closes if it was
+//   2. at once (never waiting for the scan): the panel closes if it was
 //      open; docked, Xeni travels to the notch first (main, without saving it); then the long
 //      island slides to a text field ("Name your zip") and Xeni asks for the keyboard. Windows may
 //      refuse it (it lets an app take the focus only right after the user's input to it): then,
@@ -27,7 +27,7 @@
 // waiting adds its new paths ('adding'): main's job is cancelled and started again on the whole
 // list (startZipJob; a round number drops answers from an earlier round), so the 4 GB check,
 // the folders and everything else are main's as for one drop, and a refusal closes it all with
-// the same shake. Once the mascot has eaten, the field takes the keyboard again ('prompt'), the
+// the same shake. Once more has been added, the field takes the keyboard again ('prompt'), the
 // typed name kept. Clicking the field while waiting goes back to typing. Enter zips the whole
 // list; Esc drops it all. The placeholder shows the count ("Zip name (3 items)").
 //
@@ -41,12 +41,11 @@
 // is the user's choice, so only that long limit applies to it: it is there for a flow nobody
 // came back to (Xeni would otherwise stay held, and the zip in its temp file, indefinitely).
 // Loaded after app.js, system.js and shelf.js, whose globals it uses (stage, isExpanded, isCircle,
-// collapse, clearLock, startSettling, requestKeyboard, releaseKeyboard, whenMascotDoneEating,
+// collapse, clearLock, startSettling, requestKeyboard, releaseKeyboard,
 // shakeMascot, islandPromptHeld, setLongIslandPrompt, longIsland, niMediaPart, systemWatching,
 // updateSystemWatch, privacyWatching, updatePrivacyWatch); shelf.js calls zipDrop, zipBusy,
 // zipWantsMore, zipAddMore and zipSafetyCheck, app.js zipSafetyCheck.
 
-const ZIP_EAT_WAIT_MS = 2500; // the most to wait for the mascot to finish eating
 const ZIP_COLLAPSE_MS = 260; // the panel's collapse, before the island is shown
 const ZIP_NOTCH_WAIT_MS = 2500; // the most to wait for the notch to be shown after the trip
 const ZIP_SLIDE_MS = 250; // the island's slide (styles.css)
@@ -66,8 +65,8 @@ const ZIP_WAIT_LIMIT_MS = 30 * 60 * 1000; // "add more" pressed -> a drop (30 mi
 const ZIP_MAIN_CHECK_MS = 2000; // main's job is asked about at most this often
 const ZIP_MAIN_GRACE_MS = 1500; // a just-started flow whose job main hasn't registered yet
 
-// The flow: { n, stage: 'starting' (eating, the trip) | 'prompt' | 'waiting' (for more drops) |
-// 'adding' (eating more) | 'finishing' | 'closing', startedAt, stageAt, progressAt, paths (the
+// The flow: { n, stage: 'starting' (the trip) | 'prompt' | 'waiting' (for more drops) |
+// 'adding' (more dropped) | 'finishing' | 'closing', startedAt, stageAt, progressAt, paths (the
 // pending list), keys (their folded forms), round (main's current job), roundAt, started: that
 // round's scan outcome ('pending' | 'ok' | 'refused'), tripped: a docked Xeni went to (or is on
 // its way to) the notch for it, arrived: it got there }.
@@ -172,7 +171,7 @@ function zipPromptShowing() {
 // --- The long island's slide for the zip prompt ------------------------------------------------------
 // The prompt's slide in and out is driven here, not by the island's CSS transitions (which can be
 // left unfinished on screen, with nothing to complete them, when they start as the window is
-// resized after the eating): the island's transitions are switched off (.instant) while the
+// resized): the island's transitions are switched off (.instant) while the
 // island's state changes (system.js setLongIslandPrompt puts every slide at its final place), each
 // slide that moves is animated from where it was with element.animate (same ZIP_SLIDE_MS,
 // ease-out, same direction), and when that is done (its finished promise, or ZIP_SLIDE_FALLBACK_MS
@@ -526,7 +525,7 @@ function zipDrop(paths) {
   setZipStage(flow, 'starting');
   startZipSafety();
   startZipJob(flow);
-  whenMascotDoneEating(ZIP_EAT_WAIT_MS)
+  Promise.resolve()
     .then(() => openZipPrompt(flow))
     .catch(() => zipFlow === flow && zipResetAll('error opening the prompt'));
 }
@@ -572,22 +571,20 @@ function zipWaitForMore() {
   zipSafetyCheck('waiting for more');
 }
 
-// shelf.js: a drop while waiting (absolute paths). eat() starts the mascot's eating (called
-// only when the drop is taken, before waiting on it). Returns false when it isn't taken: the
-// pending list would go over ZIP_MAX_PENDING (nothing of the drop is added; still waiting).
-function zipAddMore(paths, eat) {
+// shelf.js: a drop while waiting (absolute paths). Returns false when it isn't taken: the pending
+// list would go over ZIP_MAX_PENDING (nothing of the drop is added; still waiting).
+function zipAddMore(paths) {
   const flow = zipFlow;
   if (!flow || flow.stage !== 'waiting') return false;
   const added = zipNewPaths(flow, paths);
   if (flow.paths.length + added.length > ZIP_MAX_PENDING) return false;
-  eat();
   setZipStage(flow, 'adding');
   if (added.length) {
     zipAddPaths(flow, added);
     zipInput.placeholder = zipPlaceholder();
     startZipJob(flow);
   }
-  whenMascotDoneEating(ZIP_EAT_WAIT_MS)
+  Promise.resolve()
     .then(() => {
       if (zipFlow !== flow || flow.stage !== 'adding') return;
       zipResumeTyping(flow);

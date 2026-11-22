@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Xeni · liquid wobble</title>
+  <link rel="stylesheet" href="../src/renderer/mascot-liquid.css">
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101115; color: #e9eaf0; }
+    main { text-align: center; padding: 40px; }
+    h1 { font-size: 20px; font-weight: 550; margin: 0 0 8px; letter-spacing: -.4px; }
+    p { color: #9094a3; font-size: 13px; line-height: 1.6; }
+    .stage { display: grid; place-items: center; width: 250px; height: 250px; margin: 24px auto; border: 1px solid #ffffff0c; border-radius: 32px; background: #191b22; }
+    .mascot { width: 144px; height: 144px; overflow: visible; }
+    .eye { transform-box: fill-box; transform-origin: center; animation: blink 4s infinite; }
+    .eyes { animation: glance 6s ease-in-out infinite; }
+    @keyframes blink { 0%, 44%, 48%, 100% { transform: scaleY(1); } 46% { transform: scaleY(.1); } }
+    @keyframes glance { 0%, 30%, 70%, 100% { transform: translateX(0); } 40%, 60% { transform: translateX(2px); } }
+    button { border: 1px solid #ffffff20; border-radius: 12px; padding: 12px 18px; background: #f0f2f8; color: #171920; font: 550 13px system-ui; cursor: pointer; }
+    button + button { margin-left: 6px; background: #252833; color: #e9eaf0; }
+    output { display: block; height: 20px; margin-top: 16px; color: #9298a8; font-size: 12px; }
+    label { display: block; margin-top: 18px; font-size: 12px; color: #9298a8; }
+    .shelf-tint { opacity: 0; transition: opacity .15s; }
+    .pink .shelf-tint { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) { .eye, .eyes { animation: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>A little liquid.</h1>
+    <p>Drop response · 700 ms · no growth outside the art box</p>
+    <div class="stage">
+      <svg class="mascot" id="mascot" viewBox="0 0 72 72" role="img" aria-label="Placeholder mascot">
+        <defs><linearGradient id="body" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#cfd5e5"/></linearGradient></defs>
+        <rect x="6" y="8" width="60" height="60" rx="22" fill="url(#body)"/>
+        <rect class="shelf-tint" x="6" y="8" width="60" height="60" rx="22" fill="#ffd0e6"/>
+        <g class="eyes" fill="#181c28"><ellipse class="eye" cx="29" cy="39" rx="3" ry="5"/><ellipse class="eye" cx="43" cy="39" rx="3" ry="5"/></g>
+        <circle cx="13" cy="14" r="8" fill="#191b22"/>
+        <circle class="status-light" cx="13" cy="14" r="5.5" fill="#7be9b2"/>
+        <g class="lock-badge"><circle cx="59" cy="14" r="8" fill="#191b22"/><path d="M56 14v-3a3 3 0 0 1 6 0v3m-7 0h8v6h-8z" stroke="#bcc2d3" fill="none" stroke-width="1.2"/></g>
+        <g class="privacy-sticks" stroke="#7be9b2" stroke-width="2" stroke-linecap="round"><path d="M4 48v10M68 48v10"/></g>
+      </svg>
+    </div>
+    <button id="play">Drop an item</button><button id="burst">Rapid drops</button>
+    <label><input id="tint" type="checkbox"> Pink tint</label>
+    <output id="status" aria-live="polite">Ready · blink and glance remain independent</output>
+    <p>Open this file directly in a browser. System reduced-motion settings are respected.</p>
+  </main>
+  <script src="../src/renderer/mascot-liquid.js"></script>
+  <script>
+    const mascot = document.getElementById('mascot');
+    const status = document.getElementById('status');
+    let sequence = 0;
+    async function drop() {
+      const mine = ++sequence;
+      status.textContent = 'Settling…';
+      await playLiquid(mascot);
+      if (mine === sequence) status.textContent = 'Ready · filter and temporary containers removed';
+    }
+    document.getElementById('play').onclick = drop;
+    document.getElementById('burst').onclick = () => { drop(); setTimeout(drop, 100); setTimeout(drop, 220); };
+    document.getElementById('tint').onchange = event => mascot.classList.toggle('pink', event.target.checked);
+  </script>
+</body>
+</html>

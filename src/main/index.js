@@ -1029,7 +1029,6 @@ ipcMain.on('xeni:drag-start', (event) => {
   tripOwners.clear();
   // The press that moves Xeni is never a drop: no drop hover until it is released.
   holdOnXeni = true;
-  cancelDropGrace();
   setDropHover(false);
   // The window shrinks to the drag size once, here, with the circle under the cursor.
   const layout = dragLayout(screen.getCursorScreenPoint());
@@ -1167,21 +1166,11 @@ function startInputWatch() {
     }
     // A press on Xeni itself (to move it, open the menu, ...) is never a drop.
     const near = !holdOnXeni && nearDropTarget();
-    if (near) {
-      cancelDropGrace();
-      setDropHover(true);
-    } else if (dropHover && rendererEating) {
-      startDropGrace();
-    } else {
-      cancelDropGrace();
-      setDropHover(false);
-    }
+    setDropHover(near);
   });
   inputWatch.on('release', () => {
-    cancelDropGrace();
     setDropHover(false);
     setLeftButton(false);
-    restoreAfterEating();
     finishShelfDragOut();
     rearmCursorAway();
   });
@@ -1192,32 +1181,7 @@ function setDropHover(near) {
   if (near === dropHover) return;
   dropHover = near;
   updateHitTest();
-  if (near) {
-    growForEating();
-  } else {
-    restoreAfterEating();
-    rearmCursorAway();
-  }
-}
-
-// Drop-zone grace: once the renderer has a drag over Xeni, leaving the zone keeps dropHover
-// (and so the window taking the drag) for DROP_GRACE_MS, so a quick pass outside it doesn't
-// end the drag. One timeout, cancelled when the cursor comes back.
-const DROP_GRACE_MS = 400;
-let dropGraceTimer = null;
-
-function startDropGrace() {
-  if (dropGraceTimer) return;
-  dropGraceTimer = setTimeout(() => {
-    dropGraceTimer = null;
-    setDropHover(false);
-  }, DROP_GRACE_MS);
-}
-
-function cancelDropGrace() {
-  if (!dropGraceTimer) return;
-  clearTimeout(dropGraceTimer);
-  dropGraceTimer = null;
+  if (!near) rearmCursorAway();
 }
 
 // The renderer keeps hover-expand off while the button is down (a drag may be coming in), so
@@ -1229,8 +1193,7 @@ function setLeftButton(down) {
 }
 
 // The cursor is within DROP_MARGIN of the drop target: the collapsed notch pill, the open
-// panel (top, left or right), or the collapsed docked circle; and while the mascot is eating,
-// of the grown mascot too (eatZone), so the drag can go all the way to its mouth.
+// panel (top, left or right), or the collapsed docked circle.
 function nearDropTarget() {
   if (!win || quitting || drag || tween || !view || view.settings) return false; // Settings: no drops
   const scale = view.scale || 1;
@@ -1246,113 +1209,39 @@ function nearDropTarget() {
   const { x, y } = cursorInWindow();
   const near = (r) =>
     x >= r.x - DROP_MARGIN && x <= r.x + r.w + DROP_MARGIN && y >= r.y - DROP_MARGIN && y <= r.y + r.h + DROP_MARGIN;
-  if (near({ x: rect.x * scale, y: rect.y * scale, w: rect.w * scale, h: rect.h * scale })) return true;
-  if (!eatZone) return false;
-  const b = win.getBounds();
-  return near({ x: eatZone.x - b.x, y: eatZone.y - b.y, w: eatZone.width, h: eatZone.height });
+  return near({ x: rect.x * scale, y: rect.y * scale, w: rect.w * scale, h: rect.h * scale });
 }
-
-// Eating room. Collapsed (notch pill or docked circle) the window has too little room around
-// the mascot for G.eatMaxScale, so as soon as something may be dropped on it (dropHover) the
-// window is enlarged, away from the screen edge (in the notch: downward only), just enough for
-// the grown mascot plus the drop margin around it, clamped to the display. The view shifts by
-// the same amount, so the pill/circle stays exactly where it is on screen. This resize keeps
-// the page visible (applyLayoutInPlace): only the transparent area changes. The exact previous
-// bounds and view come back once the drop is over: no drop hover, the button up and the
-// renderer done eating.
-let eatRoom = null; // { bounds, view, roomView } while enlarged
-let rendererEating = false;
-let eatZone = null; // the grown mascot, screen px, while eating (see nearDropTarget)
-
-function growForEating() {
-  if (eatRoom || pendingLayout || !view || ui.expanded || view.menuSpace || view.settings) return;
-  if (drag || tween || holdOnXeni || ui.pressed || ui.dragOut || shelfDragOutId !== null) return;
-  const b = win.getBounds();
-  const notch = view.mode === 'notch';
-  const scale = view.scale || 1;
-  const k = G.eatMaxScale;
-  const m = DROP_MARGIN; // the drop zone around the grown mascot must be inside the window too
-  // The collapsed mascot's centre and size, and the point it grows from (as app.js
-  // eatOrigin: down from the notch, away from the screen edge when docked), window px.
-  const s = G.mascotSize * G.mascotScale * scale;
-  const cx = notch
-    ? (view.panelLeft + (G.panelWidth - G.pillWidth) / 2 + G.mascotPillInset) * scale + s / 2
-    : (view.panelLeft + view.cx) * scale;
-  const cy = notch ? (view.panelTop + G.pillHeight / 2) * scale : (view.panelTop + view.cy) * scale;
-  const edge = notch ? 'top' : view.edge;
-  const sideways = edge === 'left' || edge === 'right';
-  const ox = edge === 'left' ? cx - s / 2 : edge === 'right' ? cx + s / 2 : cx;
-  const oy = sideways ? cy : edge === 'bottom' ? cy + s / 2 : cy - s / 2;
-  const d = screen.getDisplayMatching(b).bounds;
-  let left = Math.min(b.x, Math.max(d.x, Math.floor(b.x + ox + (cx - s / 2 - ox) * k - m)));
-  let top = Math.min(b.y, Math.max(d.y, Math.floor(b.y + oy + (cy - s / 2 - oy) * k - m)));
-  let right = Math.max(b.x + b.width, Math.min(d.x + d.width, Math.ceil(b.x + ox + (cx + s / 2 - ox) * k + m)));
-  const bottom = Math.max(b.y + b.height, Math.min(d.y + d.height, Math.ceil(b.y + oy + (cy + s / 2 - oy) * k + m)));
-  if (notch) {
-    left = b.x;
-    right = b.x + b.width;
-    top = b.y;
-  }
-  const bounds = { x: left, y: top, width: right - left, height: bottom - top };
-  if (exactBounds(b, bounds)) return;
-  const roomView = { ...view, panelLeft: view.panelLeft + (b.x - left) / scale, panelTop: view.panelTop + (b.y - top) / scale };
-  eatRoom = { bounds: b, view, roomView };
-  applyLayoutInPlace({ bounds, view: roomView });
-}
-
-function restoreAfterEating() {
-  if (!eatRoom || dropHover || leftButtonDown || rendererEating) return;
-  const { bounds, view: saved, roomView } = eatRoom;
-  eatRoom = null;
-  // Replaced meanwhile (dragged, docked elsewhere, menu, display change): nothing to restore.
-  if (view !== roomView || drag || tween) return;
-  applyLayoutInPlace({ bounds, view: saved });
-}
-
-// A resize that keeps the page visible, for when only the transparent area around what Xeni
-// shows changes. The renderer applies the new layout (offset) in the same frame as the new
-// size (on its resize event), instead of hiding the page for a handshake. setWindowBounds
-// corrects any DPI rounding drift.
-function applyLayoutInPlace({ bounds, view: next }) {
-  commitPendingLayout();
-  view = next;
-  const target = { x: toInt(bounds.x), y: toInt(bounds.y), width: toInt(bounds.width), height: toInt(bounds.height) };
-  win.webContents.send('xeni:layout', {
-    ...view,
-    settle: null,
-    id: ++layoutSeq,
-    swap: false,
-    inPlace: { width: target.width, height: target.height },
-  });
-  setWindowBounds(target);
-  updateHitTest();
-}
-
-ipcMain.on('xeni:eating', (event, busy, rect) => {
-  if (!fromXeni(event) || typeof busy !== 'boolean') return;
-  rendererEating = busy;
-  if (!busy) {
-    eatZone = null;
-  } else if (rect !== null && isRect(rect) && win) {
-    const b = win.getBounds();
-    const r = clampToWindow(rect);
-    eatZone = { x: b.x + r.x, y: b.y + r.y, width: r.width, height: r.height };
-  }
-  restoreAfterEating();
-});
 
 ipcMain.on('xeni:shelf-add', (event, descriptors) => {
   // Ignore Xeni's own item being dropped back onto it.
   if (!fromXeni(event) || !Array.isArray(descriptors) || shelfDragOutId !== null) return;
   if (descriptors.length > shelf.MAX_ITEMS_PER_DROP) return; // too many: refused whole (the page shakes)
   const valid = descriptors.filter(shelf.validDescriptor);
-  if (valid.length) shelf.add(valid).catch((err) => console.warn('[xeni] shelf: could not add:', describeError(err)));
+  if (valid.length) addToShelf(valid, 'drop');
 });
+
+// Items accepted into the shelf (a drop, or what the screen OCR read): once the shelf has them, the page
+// is told once, "xeni:item-taken" { count, source } (count: how many were really stored), so it can
+// play its animation. Nothing is sent when nothing was stored.
+function addToShelf(descriptors, source) {
+  const before = shelf.list().length;
+  return shelf.add(descriptors).then(
+    () => {
+      const count = Math.max(0, shelf.list().length - before);
+      if (count) notifyItemTaken(count, source);
+    },
+    (err) => console.warn('[xeni] shelf: could not add:', describeError(err)),
+  );
+}
+
+function notifyItemTaken(count, source) {
+  if (win && !win.isDestroyed() && !quitting && !win.webContents.isDestroyed()) win.webContents.send('xeni:item-taken', { count, source });
+}
 
 // --- Screen OCR ------------------------------------------------------------------------------
 // The flow (hide Xeni, capture, selection overlay, crop, read) is src/main/ocr/screen-ocr-flow.js;
 // this only gives it Xeni's window and the shelf. What was read goes to the page as ordinary shelf
-// descriptors, where the mascot eats them and the existing shelf-add path stores them.
+// descriptors, which are put on the shelf here (the page is told with xeni:item-taken, source 'ocr').
 const screenOcr = createScreenOcrFlow({
   hideXeni: hideWindow,
   showXeni: () => {
@@ -1369,7 +1258,7 @@ const screenOcr = createScreenOcrFlow({
     if (!win || win.isDestroyed() || quitting) return;
     // Up to 2 px apart is DPI rounding (the width flips between 601 and 602), not a mismatch.
     const now = win.getBounds();
-    if (before && !eatRoom && ['x', 'y', 'width', 'height'].some((key) => Math.abs(now[key] - before[key]) > 2)) {
+    if (before && ['x', 'y', 'width', 'height'].some((key) => Math.abs(now[key] - before[key]) > 2)) {
       console.warn('[xeni] screen ocr: Xeni was not at its bounds after the capture, restored');
       setWindowBounds(before);
     }
@@ -1394,9 +1283,7 @@ const screenOcr = createScreenOcrFlow({
       .filter(shelf.validDescriptor)
       .slice(0, shelf.MAX_ITEMS_PER_DROP);
     if (!descriptors.length) return;
-    growForEating(); // room for the grown mascot, as for a drop; the page's eating end gives it back
-    win.webContents.send('xeni:ocr-items', descriptors);
-    setTimeout(restoreAfterEating, 4000).unref?.(); // in case the page never ate
+    addToShelf(descriptors, 'ocr');
   },
 });
 
@@ -1608,7 +1495,12 @@ ipcMain.handle('xeni:zip-start', (event, paths) => {
   if (paths.length > shelf.MAX_ITEMS_PER_DROP) return { ok: false, reason: 'failed' }; // refused whole
   const valid = paths.filter((p) => shelf.validDescriptor({ kind: 'path', path: p }));
   if (!valid.length) return { ok: false, reason: 'empty' };
-  return zip.start(valid);
+  const started = zip.start(valid);
+  // Accepted into zip mode: the items were taken (once, after zip mode has them).
+  Promise.resolve(started).then((result) => {
+    if (result && result.ok) notifyItemTaken(valid.length, 'zip');
+  }, () => {});
+  return started;
 });
 
 ipcMain.handle('xeni:zip-finish', (event, name) => {
@@ -1655,7 +1547,6 @@ ipcMain.handle('xeni:zip-visit-notch', (event, ownerName) => {
 });
 
 function visitNotch(owner) {
-  eatRoom = null; // the eating room's restore is replaced by the trip
   const saved = placement;
   const circle = circleOnScreen();
   const display = displayNearest(circle);
@@ -1747,7 +1638,7 @@ function answerAfterLayout(layout) {
 ipcMain.handle('xeni:settings-open', (event) => {
   if (!fromXeni(event) || !win || quitting || drag || tween) return false;
   if (view?.settings) return true;
-  if (view?.mode !== 'notch' || view.menuSpace || eatRoom) return false;
+  if (view?.mode !== 'notch' || view.menuSpace) return false;
   return answerAfterLayout(settingsLayout(windowDisplay()));
 });
 
@@ -1845,7 +1736,6 @@ function shutdown() {
   }
   topmostCheck?.stop();
   clearTimeout(cursorAwayTimer);
-  clearTimeout(dropGraceTimer);
   shelfDragOutId = null;
   shelf.clearTempDir(); // the shelf starts empty every time
   media.stop().catch(() => {}); // closes its stdin; killed after 1 s if still there
@@ -2061,8 +1951,8 @@ ipcMain.handle('xeni:get-layout', (event) => (fromXeni(event) ? { ...view, settl
 // window's mouse/click-through state is not applied again until the window is resized, so the
 // click-through cache can say "clickable" while the real window ignores every click (left clicks
 // dead until a resize). The cache is dropped on hide and on show, and 100 ms after the show the
-// window is resized by 1 px and back, which forces the state to be applied. Skipped while the
-// eating room, a drag, a tween or a pending layout owns the bounds.
+// window is resized by 1 px and back, which forces the state to be applied. Skipped while a drag,
+// a tween or a pending layout owns the bounds.
 let hiddenByUs = false;
 
 function hideWindow() {
@@ -2086,12 +1976,12 @@ function show() {
 function refreshAfterShow() {
   if (!win || win.isDestroyed() || quitting || !win.isVisible()) return;
   forceClickThroughWrite();
-  if (eatRoom || rendererEating || pendingLayout || drag || tween) return;
+  if (pendingLayout || drag || tween) return;
   const before = win.getBounds();
   const grown = { ...before, height: before.height + 1 };
   setWindowBounds(grown);
   setTimeout(() => {
-    if (!win || win.isDestroyed() || quitting || eatRoom || pendingLayout || drag || tween) return;
+    if (!win || win.isDestroyed() || quitting || pendingLayout || drag || tween) return;
     if (!sameBounds(win.getBounds(), grown)) return; // something else moved it meanwhile
     setWindowBounds(before);
     updateHitTest();
@@ -2443,7 +2333,7 @@ function loadPage() {
 }
 
 // Main's idea of what the page is doing (a drag, a resize waiting for it, the open panel, a trip
-// to the notch, the eating room) dies with the page: back to the saved placement, click-through.
+// to the notch) dies with the page: back to the saved placement, click-through.
 function resetPageState() {
   stopTween();
   if (pendingLayout) clearTimeout(pendingLayout.timer);
@@ -2452,9 +2342,6 @@ function resetPageState() {
   circleInWindow = null;
   reflowPending = false;
   ui = { expanded: false, menu: null, pressed: false, dragOut: false, animating: false, collapsePending: false };
-  eatRoom = null;
-  rendererEating = false;
-  eatZone = null;
   shelfDragOutId = null;
   dropHover = false;
   leftButtonDown = false;

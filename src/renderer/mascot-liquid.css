@@ -1,0 +1,7 @@
+/* Only the short-lived artwork containers created by playLiquid. Host transforms, skin
+   colours, blink/glance, badges and privacy sticks keep their own untouched styling. */
+.mascot-liquid-layer {
+  transform-origin: 50% 100%;
+  transform-box: fill-box;
+  will-change: transform;
+}

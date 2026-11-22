@@ -83,8 +83,10 @@ contextBridge.exposeInMainWorld('xeni', {
   onOcrEnded: (callback) => {
     ipcRenderer.on('xeni:ocr-ended', () => callback());
   },
-  onOcrItems: (callback) => {
-    ipcRenderer.on('xeni:ocr-items', (_event, items) => callback(items));
+  // Something was taken into Xeni (a drop onto the mascot, a zip drop, or what a screen OCR read), after the
+  // shelf has it: { count, source: 'drop' | 'zip' | 'ocr' }, once per batch.
+  onItemTaken: (callback) => {
+    ipcRenderer.on('xeni:item-taken', (_event, info) => callback(info));
   },
   // Eyedropper: the saved colours, picking (main hides Xeni and runs it all), removing and copying. The page
   // names a colour by id (and, in a palette, its index); main looks the hex up itself.
@@ -308,16 +310,6 @@ contextBridge.exposeInMainWorld('xeni', {
   privacyWatch: (wanted) => ipcRenderer.send('xeni:privacy-watch', wanted === true),
   mediaCommand: (name, seconds) =>
     ipcRenderer.send('xeni:media-command', String(name), typeof seconds === 'number' ? seconds : null),
-  // The mascot started or finished eating (main restores a window enlarged for it). rect: the
-  // grown mascot in window px, when it grows (main extends the drop zone to it).
-  eating: (busy, rect) =>
-    ipcRenderer.send(
-      'xeni:eating',
-      busy === true,
-      rect && typeof rect === 'object'
-        ? { x: Number(rect.x), y: Number(rect.y), width: Number(rect.width), height: Number(rect.height) }
-        : null,
-    ),
   // Lost-mouseleave watchdog: main has seen the cursor away from Xeni for a while.
   onCursorOutside: (callback) => {
     ipcRenderer.on('xeni:cursor-outside', () => callback());

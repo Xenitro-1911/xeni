@@ -3,7 +3,7 @@
 //   - the skin's SVG text is parsed as SVG (DOMParser, never as HTML), cleaned again here
 //     (only drawing elements are kept; on* and style attributes, href and url() that point
 //     anywhere but "#...", and javascript: go), and its children replace #mascot's children. The
-//     <svg id="mascot"> element itself stays, so its classes (blink, yawn, mouth-open, chewing,
+//     <svg id="mascot"> element itself stays, so its classes (blink, yawn, mouth-open,
 //     zip-mode, mic-on, ...) and listeners carry on through a switch: nothing is re-attached
 //   - afterwards app.js finds the eyes again (rebindMascotParts) and xeni:mascot-skin tells
 //     privacy.js to put its sticks back behind the new body; everything else follows from CSS
@@ -19,7 +19,7 @@
 // priority zip > holding > default), and the blue / pink tints are off (class `skin-per-mode`,
 // skin-modes.css). A change of mode cross-fades the skin (CROSSFADE_MS): the old artwork is copied
 // into a <g class="skin-ghost"> on top of the new one (inside the same SVG, so it stays vector:
-// crisp at the docked dot's scale and through the eating growth), with its ids renamed so no
+// crisp at the docked dot's scale), with its ids renamed so no
 // gradient or clip of the new skin is shadowed, and fades out; the privacy sticks aren't copied
 // (they are mounted behind the new body as always). With reduced motion the swap is instant.
 // A state change costs one string compare (the class observer); a skin is fetched from main only

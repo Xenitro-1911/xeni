@@ -4,7 +4,7 @@
 // the app names in a small tooltip.
 // The sticks are drawn inside the mascot's SVG, behind its body, so they are part of the mascot
 // everywhere it goes: its size (notch, open panel, docked dot, where they are scaled down a
-// little), the eating growth, the shake, the notch intro; and the nub that holds a stick is the
+// little), the shake, the notch intro; and the nub that holds a stick is the
 // body's colour (pink in zip mode, blue with a full shelf). Nothing about the mascot's own box
 // changes: its size, hit area, hover, drag and drop target are as before. The sticks stay inside
 // what Xeni shows (the pill, the dot, the panel), so click-through needs nothing new; they don't

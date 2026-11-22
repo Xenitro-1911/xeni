@@ -1,7 +1,7 @@
 /* Skins per mode (skins.js, src/shared/skin-modes.js). Loaded after styles.css. */
 
 /* The cross-fade: the previous skin's artwork, copied on top of the new one, fades out. It is part of
-   the mascot's SVG, so it stays vector at the docked dot's scale and through the eating growth. */
+   the mascot's SVG, so it stays vector at the docked dot's scale. */
 .skin-ghost {
   opacity: 1;
   pointer-events: none;

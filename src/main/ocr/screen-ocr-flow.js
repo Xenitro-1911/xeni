@@ -298,7 +298,7 @@ function createScreenOcrFlow(deps) {
         }
         if (url.endsWith('/ocr/overlay.html')) killOverlay(window);
       }
-      if (reason !== 'confirm') deps.checkXeni(mine.xeniBounds); // a confirm may be resized for the eating on purpose
+      deps.checkXeni(mine.xeniBounds);
     } catch (err) {
       console.warn('[xeni] screen ocr: safety net failed:', describeError(err));
     }

@@ -1,6 +1,6 @@
 // Watches the left mouse button, for drag-and-drop only: while it is held near Xeni (an item
 // being dragged in or out), main keeps the window able to receive the drag (drop hover, the
-// mascot's eating, the hover guard), and when it is released main finishes a drag-out. Other
+// hover guard), and when it is released main finishes a drag-out. Other
 // code listens for 'hold' (every poll while the button is down) and 'release' (once, when it
 // comes back up). Hover, clicks, moving Xeni and the menu don't depend on it.
 //

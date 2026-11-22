@@ -1,6 +1,6 @@
 // Shelf (F1): things dragged onto Xeni are held until dragged back out. The list itself lives
 // in the main process (src/main/shelf.js); this file receives it, and handles drops, the count
-// in the notch island's circle slot, the mascot's mouth and tummy, the dots grid in its island
+// in the notch island's circle slot, the mascot's open mouth and tint, the dots grid in its island
 // 1 layer (the shared dot grid, dotgrid.js), the hover preview in island 2, and dragging items
 // back out. It registers itself with the launcher (launcher.js). In zip mode (app.js) dropped
 // files and folders go to zip.js instead, as one zip; while a zip is under way, drops are refused
@@ -154,9 +154,9 @@ window.xeni.onShelf((items) => {
   }
   reportUiState();
   updateShelfClearButton();
-  // Right after a drop the item is still flying in or being chewed: the count and the tint
-  // follow once, when it is swallowed (app.js calls shelfSwallowed).
-  if (mascotSwallowing()) {
+  // An item was just taken and the mascot is still showing it (the liquid): the count and the
+  // tint follow when that ends (releaseShelfTake).
+  if (shelfTakeHold) {
     shelfCountPending = true;
   } else {
     showShelfCount();
@@ -165,6 +165,11 @@ window.xeni.onShelf((items) => {
 });
 
 let shelfCountPending = false;
+let shelfTakeHold = false; // an item was taken and its show is running
+let shelfTakeTimer = null;
+const SHELF_TAKE_MAX_MS = 3000; // the longest the count waits for the show
+const SHELF_POP_MS = 250;
+const SHELF_POP_SCALE = 1.2;
 
 // The count in the NI circle slot (one of circle.js's items: a higher count counts as a new
 // start, so it is shown) and the mascot's tint.
@@ -180,11 +185,44 @@ function showShelfCount() {
   refreshFeatureBadges(); // the launcher's shelf dot shows the same count
 }
 
-// Called by app.js when a dropped item has been swallowed (after the chew).
-function shelfSwallowed() {
-  if (!shelfCountPending) return;
+// An item was taken (main: a drop, a zip, a screen OCR read): the mascot does its liquid wobble
+// (mascot-liquid.js playLiquid, skipped if that file isn't there), then the count in the notch
+// circle pops (about 1.2x, 250 ms, inside the circle) and the blue tint fades in if it isn't on
+// yet. The panel never opens for it (app.js noteItemTaken keeps hover-expand off until the cursor
+// has left Xeni).
+window.xeni.onItemTaken?.((info) => {
+  noteItemTaken(); // app.js
+  shelfTakeHold = true;
+  clearTimeout(shelfTakeTimer);
+  shelfTakeTimer = setTimeout(releaseShelfTake, SHELF_TAKE_MAX_MS);
+  let shown;
+  try {
+    shown = typeof playLiquid === 'function' ? Promise.resolve(playLiquid(mascot)) : Promise.resolve();
+  } catch {
+    shown = Promise.resolve();
+  }
+  shown.catch(() => {}).then(releaseShelfTake);
+});
+
+function releaseShelfTake() {
+  if (!shelfTakeHold) return;
+  shelfTakeHold = false;
+  clearTimeout(shelfTakeTimer);
+  shelfTakeTimer = null;
   shelfCountPending = false;
-  showShelfCount();
+  showShelfCount(); // the count and the tint (a class change: the tint fades in)
+  popShelfCount();
+}
+
+// A small scale pop of the count, inside the circle (the content's own box, so nothing is clipped
+// differently from the circle's).
+function popShelfCount() {
+  const host = typeof circleItems !== 'undefined' ? circleItems.get('shelf')?.host : null;
+  if (!host || reducedMotion.matches) return;
+  host.animate(
+    [{ transform: 'scale(1)' }, { transform: `scale(${SHELF_POP_SCALE})`, offset: 0.4 }, { transform: 'scale(1)' }],
+    { duration: SHELF_POP_MS, easing: 'ease-out' },
+  );
 }
 
 // The shelf layer opened: re-check stored files and lay the dots out for it.
@@ -199,9 +237,9 @@ function shelfLayerShown() {
 // circle. Main keeps the window able to receive the drag while the left button is held nearby
 // (input.js). The window never takes focus for a drop.
 
-// Opening the mouth also starts the mascot eating (app.js setMascotEating).
+// The mouth opens at normal size while a drag is over Xeni (app.js setMascotMouth).
 function setMouthOpen(open) {
-  setMascotEating(open);
+  setMascotMouth(open);
 }
 
 // The window only takes a drag near Xeni (main's dropHover) or over its shape, so a drag
@@ -274,20 +312,6 @@ function closePanelAfterDrag() {
     .catch(() => {});
 }
 
-// The colour of the dot that flies into the mouth: the item's type colour (as its shelf dot),
-// a neutral one for several items.
-function dropCrumbColor(files, { uriList, html, plain }) {
-  if (files.length > 1) return SHELF_COLORS.other;
-  if (files.length === 1) {
-    const file = files[0];
-    const ext = (/\.([^.\\/]+)$/.exec(file.name || '')?.[1] || '').toLowerCase();
-    return shelfColor({ kind: file.type.startsWith('image/') ? 'image' : 'file', ext });
-  }
-  if (imageOnlySource(html)) return SHELF_COLORS.image;
-  const firstUri = (uriList || '').split(/\r?\n/).find((line) => line && !line.startsWith('#'));
-  return URL_PATTERN.test((firstUri || plain || '').trim()) ? SHELF_COLORS.link : SHELF_COLORS.text;
-}
-
 document.addEventListener('dragenter', onDragOver);
 document.addEventListener('dragover', onDragOver);
 
@@ -313,8 +337,10 @@ document.addEventListener('drop', (event) => {
   if ((zipBusy() || islandPromptHeld) && !zipSafetyCheck('drop')) {
     if (zipWantsMore()) {
       const paths = Array.from(event.dataTransfer.files || []).map((file) => window.xeni.pathForFile(file)).filter(Boolean);
-      const eat = () => mascotEat(event.clientX, event.clientY, SHELF_COLORS.archive);
-      if (paths.length && zipAddMore(paths, eat)) return;
+      if (paths.length && zipAddMore(paths)) {
+        noteItemTaken(); // the mouth closes, hover stays off until the cursor leaves
+        return;
+      }
     }
     setMouthOpen(false);
     shakeMascot();
@@ -347,13 +373,14 @@ document.addEventListener('drop', (event) => {
   if (zipModeOn()) {
     const paths = files.map((file) => window.xeni.pathForFile(file)).filter(Boolean);
     if (paths.length) {
-      mascotEat(event.clientX, event.clientY, SHELF_COLORS.archive);
+      noteItemTaken();
       zipDrop(paths);
       return;
     }
   }
-  // Fly, chew, then shrink back; doesn't wait for the shelf.
-  mascotEat(event.clientX, event.clientY, dropCrumbColor(files, strings));
+  // The mouth closes and hover stays off until the cursor leaves; the show (liquid, count, tint)
+  // comes with main's item-taken message once the item is on the shelf.
+  noteItemTaken();
   // Open panel: show the shelf, so the item can be seen landing. Collapsed: nothing opens.
   if (isExpanded()) openFeature('shelf', 'drop');
   closePanelAfterDrag();

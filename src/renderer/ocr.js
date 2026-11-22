@@ -2,19 +2,17 @@
 // result's landing. Pressing the dot folds the panel away and asks main to run the flow (main
 // hides Xeni, captures, shows the selection overlay, reads the box: src/main/ocr/); nothing here
 // takes part in the capture. What was read comes back as ordinary shelf descriptors (text and
-// link items, exactly like dragged-in text and links): the mascot eats them with the existing
-// eating reaction and they are added to the shelf through the same call a drop uses, so the
-// count, the dots and the preview follow as for any drop. The panel is never opened.
+// link items, exactly like dragged-in text and links) and are added to the shelf through the same
+// call a drop uses, so the dots and the preview follow as for any drop; the mascot's show (the
+// liquid, the count's pop, the tint) comes from main's item-taken message (shelf.js). The panel is
+// never opened.
 // Loaded after app.js, launcher.js and shelf.js, whose globals it uses (collapse, registerFeature,
-// FEATURE_COLORS, setMascotEating, mascotEat, mascot, SHELF_COLORS).
+// FEATURE_COLORS).
 
 (function () {
   // A scan frame with a T in it.
   const OCR_ICON =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 9.5h6M12 9.5V16"/></svg>';
-
-  // The window may be growing for the eating (main's eating room): the crumb starts once it has.
-  const EAT_START_DELAY_MS = 220;
 
   // True from the dot's press until main says the session is over (xeni:ocr-ended, sent on every
   // way out: confirm, Esc, right-click, blur, too small, watchdog, crash). Nothing else is held.
@@ -94,16 +92,5 @@
         window.xeni.ocrStart();
       });
     },
-  });
-
-  window.xeni.onOcrItems((descriptors) => {
-    if (!Array.isArray(descriptors) || descriptors.length === 0) return;
-    setMascotEating(true);
-    setTimeout(() => {
-      const r = mascot.getBoundingClientRect();
-      const color = descriptors[0].kind === 'link' ? SHELF_COLORS.link : SHELF_COLORS.text;
-      mascotEat(r.right + 28, r.bottom + 16, color); // the item flies into the mouth, then the chew
-      window.xeni.shelfAdd(descriptors);
-    }, EAT_START_DELAY_MS);
   });
 })();

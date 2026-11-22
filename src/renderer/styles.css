@@ -447,8 +447,6 @@ html, body {
   height: 100%;
   transform-origin: 50% 100%;
   overflow: visible; /* the shelf tint's glow reaches just past the art's box */
-  /* Eating (shelf drops): shrinks back from --eat-scale. */
-  transition: scale 250ms ease-in-out;
 }
 
 /*
@@ -857,7 +855,7 @@ html, body {
 }
 
 /* --- Shelf (F1) ------------------------------------------------------------------------
-   Mascot: open mouth and eating while something is dragged over Xeni, a glossy blue tint
+   Mascot: open mouth (normal size) while something is dragged over Xeni, a glossy blue tint
    while the shelf holds something. Island 1: the dots grid (positions and scales come from shelf.js as transforms).
    Island 2: the hover preview. The NI circle slot shows the item count. */
 .drop-mouth {
@@ -872,56 +870,6 @@ html, body {
   opacity: 1;
   transform: none;
 }
-
-/* The dropped item flying into the mouth (app.js mascotEat moves it with a one-shot WAAPI
-   animation, in client px; it sits outside #viewport, so it is not scaled with the UI). */
-.eat-crumb {
-  position: fixed;
-  left: -6px;
-  top: -6px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--crumb-color, #6c737c);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  pointer-events: none;
-  z-index: 20;
-}
-
-/* Two quick bites after a drop (app.js mascotSwallow); the mascot shrinks back once they end. */
-.chewing .drop-mouth {
-  animation: mascot-chew 500ms ease-in-out;
-}
-
-@keyframes mascot-chew {
-  0%, 50%, 100% { transform: none; }
-  25%, 75%      { transform: scale(1, 0.15); }
-}
-
-/*
- * Eating: the SVG grows (individual `scale`, so it stacks on the land/yawn transforms) up to
- * --eat-scale, which app.js sets so it stays inside the window. It grows from the side facing
- * free space (data-eat-from). Only the mascot wrap's own box is used for hit tests, and while
- * eating it takes no pointer events, so the bigger drawing never changes what is hoverable.
- * z-index lifts it over the islands, which otherwise paint over it. No will-change: a
- * will-change layer keeps the raster scale it was created at, so the grown SVG would be the
- * small one stretched (blurry). Without it the scale transition still runs on the compositor
- * (rastered for its largest scale) and the SVG is repainted sharp at rest.
- */
-.mascot-wrap.eating {
-  z-index: 2;
-  pointer-events: none;
-}
-
-.eat-big .mascot {
-  scale: var(--eat-scale, 1);
-  transition: scale 200ms ease-out;
-}
-
-[data-eat-from="top"] .mascot    { transform-origin: 50% 0; }
-[data-eat-from="left"] .mascot   { transform-origin: 0 50%; }
-[data-eat-from="right"] .mascot  { transform-origin: 100% 50%; }
-[data-eat-from="bottom"] .mascot { transform-origin: 50% 100%; }
 
 /* Something on the shelf: the blue tint, glow and gloss fade in (only opacity changes). */
 .shelf-tint {
@@ -949,7 +897,7 @@ html, body {
 }
 
 /* --- Mic and camera indicators (F11, privacy.js) ----------------------------------------------
-   Glow sticks in the mascot's SVG (in its 72-unit art, so they follow its size, eating growth
+   Glow sticks in the mascot's SVG (in its 72-unit art, so they follow its size
    and shake): green on the left while the mic is in use, blue on the right for the camera.
    Each slides out from behind the body and fades in (250 ms), held by a nub of the body's colour,
    tilted outward, swaying gently, its glow pulsing (opacity). The sway and pulse run only while
@@ -2931,15 +2879,11 @@ html, body {
     transform: none;
   }
 
-  /* Shelf mouth: a plain fade; no growing or chewing (app.js skips them too). */
+  /* Shelf mouth: a plain fade. */
   .drop-mouth,
   .mouth-open .drop-mouth {
     transform: none;
     transition: opacity 120ms ease-out;
-  }
-
-  .chewing .drop-mouth {
-    animation: none;
   }
 
   /* Media: the wave never moves (media.js doesn't start it either). */
@@ -3037,10 +2981,6 @@ html, body {
   .timer-run-pomodoro .run-label,
   .timer-run-pomodoro .run-label::before {
     transition: none;
-  }
-
-  .eat-big .mascot {
-    scale: none;
   }
 
   /* Islands: plain fades in place, no growth. */
