@@ -858,6 +858,19 @@ window.xeni.onBoundsApplied((id) => {
   maybeFinishSwap();
 });
 
+// The page zoom (Settings > Large size): 1 or 1.5. Main sizes the window in DIP; the page's own
+// numbers (innerWidth, clientX, rects) are CSS px, and DIP = CSS px x zoom. Everything the
+// renderer sends to main or reads from it as CSS px stays CSS px (main converts); only window and
+// screen values from the browser (screenX/Y, screen.avail*, which are DIP) need this factor.
+let uiZoom = 1;
+function setUiZoom(value) {
+  uiZoom = value > 0 && Number.isFinite(value) ? value : 1;
+}
+if (typeof window.xeni.getUiScale === 'function') {
+  Promise.resolve(window.xeni.getUiScale()).then(setUiZoom).catch(() => {});
+}
+if (typeof window.xeni.onUiScaleChanged === 'function') window.xeni.onUiScaleChanged(setUiZoom);
+
 window.addEventListener('resize', () => {
   if (!swap || swap.resized) return;
   // Only the resize that brings the new size counts (1 px of rounding allowed).
@@ -1161,14 +1174,16 @@ function toggleStartWithWindows() {
 
 setMenuCheck('startup', startWithWindows);
 
-// The part of the window that is on screen, in window coords.
+// The part of the window that is on screen, in window coords (CSS px). screenX/Y and
+// screen.avail* are DIP, so they are divided by the zoom to match innerWidth/clientX.
 function visibleArea() {
   const { availLeft, availTop, availWidth, availHeight } = window.screen;
+  const z = uiZoom;
   return {
-    left: Math.max(0, availLeft - window.screenX),
-    top: Math.max(0, availTop - window.screenY),
-    right: Math.min(window.innerWidth, availLeft + availWidth - window.screenX),
-    bottom: Math.min(window.innerHeight, availTop + availHeight - window.screenY),
+    left: Math.max(0, (availLeft - window.screenX) / z),
+    top: Math.max(0, (availTop - window.screenY) / z),
+    right: Math.min(window.innerWidth, (availLeft + availWidth - window.screenX) / z),
+    bottom: Math.min(window.innerHeight, (availTop + availHeight - window.screenY) / z),
   };
 }
 

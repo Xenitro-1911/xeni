@@ -101,6 +101,12 @@ contextBridge.exposeInMainWorld('xeni', {
   onColorPickEnded: (callback) => {
     ipcRenderer.on('xeni:color-pick-ended', () => callback());
   },
+  // UI scale (Settings > Appearance > Large size): 1 or 1.15. main validates; set answers the value now.
+  getUiScale: () => ipcRenderer.invoke('xeni:ui-scale-get'),
+  setUiScale: (value) => ipcRenderer.invoke('xeni:ui-scale-set', Number(value)),
+  onUiScaleChanged: (callback) => {
+    ipcRenderer.on('xeni:ui-scale-changed', (_event, value) => callback(value));
+  },
   shelfCopy: (id) => ipcRenderer.invoke('xeni:shelf-copy', String(id)),
   shelfCheck: (id) => ipcRenderer.send('xeni:shelf-check', id === undefined || id === null ? null : String(id)),
   shelfStartDrag: (id) => ipcRenderer.send('xeni:shelf-start-drag', String(id)),

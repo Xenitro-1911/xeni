@@ -82,6 +82,17 @@ process.on('exit', () => media.killNow());
 
 const R = G.radius;
 
+// UI scale (Settings > Appearance > "Large size"): 1 or 1.15 (UI_SCALE_LARGE). The page is zoomed with
+// webContents.setZoomFactor(S), so every CSS px in the renderer (and every design unit of
+// shared/geometry.js, the view fields sent to it, the sizes it reports) stays the same, and only the
+// DIP geometry in this file is multiplied: the window bounds, the margins around it, the hit and drop
+// zones and the travel targets. S is the one place that does it. A length in design units / CSS px
+// becomes DIP by * S (and by * view.scale too when the layout was shrunk to fit a small work area),
+// and a rectangle or size the page reports (CSS px) becomes DIP by * S before main uses it.
+const UI_SCALE_LARGE = 1.15;
+const UI_SCALES = [1, UI_SCALE_LARGE];
+let S = 1;
+
 // Notch: the panel hangs from the top edge, with overshoot headroom on the sides and below.
 const NOTCH_SIDE_PAD = 12;
 const NOTCH_BOTTOM_PAD = 16;
@@ -159,6 +170,7 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     // Settings (settings.js): settings.json, read before anything that keeps a value in it.
     settings.init();
+    S = readUiScale(); // before the first layout
     // Mascot skins (skins.js): loaded from assets/skins once, before the page asks for one.
     skins.init((skin) => sendToXeni('xeni:skin-changed', skin));
     skinModes.init((value) => sendToXeni('xeni:skin-modes-changed', value));
@@ -301,12 +313,13 @@ function panelSize(vertical) {
 
 // --- Layouts: window bounds plus the view the renderer lays itself out from -----------
 // view: panelLeft/Top and cx/cy (the circle centre in the panel) are in design units; the
-// renderer scales its content by `scale`, so window px = design units x scale.
+// renderer scales its content by `scale` (a fit-to-work-area shrink, 1 normally) and the page zoom
+// S, so window px (DIP) = design units x scale x S. The bounds below are DIP.
 
 function notchLayout(display) {
   const { w, h } = panelSize(false);
-  const width = w + 2 * NOTCH_SIDE_PAD;
-  const height = h + NOTCH_BOTTOM_PAD;
+  const width = toInt((w + 2 * NOTCH_SIDE_PAD) * S);
+  const height = toInt((h + NOTCH_BOTTOM_PAD) * S);
   const bounds = { x: toInt(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height };
   const view = {
     mode: 'notch',
@@ -320,13 +333,16 @@ function notchLayout(display) {
     scale: 1,
   };
   // Where the circle sits just before it stretches back into the pill.
-  return { bounds, circle: { x: bounds.x + view.panelLeft + view.cx, y: bounds.y + view.cy }, view };
+  return { bounds, circle: { x: toInt(bounds.x + (view.panelLeft + view.cx) * S), y: toInt(bounds.y + view.cy * S) }, view };
 }
 
 // The Settings panel (docs/settings-contract.md): one big panel hanging from the top centre of
 // the display, in place of the expanded notch panel. Its size, in one place: SETTINGS_PANEL_SCALE
-// times the expanded panel (572 x 176 -> 1716 x 528), at most SETTINGS_MAX_WORK_WIDTH of the
-// work area's width and SETTINGS_MAX_WORK_HEIGHT of its height, never smaller than the panel.
+// times the expanded panel (572 x 176 -> 1716 x 528 design units), but at the UI scale S it must
+// still fit: at most SETTINGS_MAX_WORK_WIDTH of the work area's width and SETTINGS_MAX_WORK_HEIGHT of
+// its height (a small margin). At S = 1 the original rule (each side capped on its own, never below
+// the expanded panel); at a larger S, only when the full size does not fit, shrunk as one (the panel
+// keeps its proportions, never below half the expanded panel).
 const SETTINGS_PANEL_SCALE = 3;
 const SETTINGS_MAX_WORK_WIDTH = 0.85;
 const SETTINGS_MAX_WORK_HEIGHT = 0.8;
@@ -334,19 +350,35 @@ const SETTINGS_RESIZE_MAX_MS = 3000; // the open / close answer comes by then wh
 
 function settingsSize(display) {
   const wa = display.workArea;
-  return {
-    w: Math.max(G.panelWidth, Math.floor(Math.min(G.panelWidth * SETTINGS_PANEL_SCALE, wa.width * SETTINGS_MAX_WORK_WIDTH))),
-    h: Math.max(G.panelHeight, Math.floor(Math.min(G.panelHeight * SETTINGS_PANEL_SCALE, wa.height * SETTINGS_MAX_WORK_HEIGHT))),
-  };
+  const maxW = wa.width * SETTINGS_MAX_WORK_WIDTH;
+  const maxH = wa.height * SETTINGS_MAX_WORK_HEIGHT;
+  const fullW = G.panelWidth * SETTINGS_PANEL_SCALE;
+  const fullH = G.panelHeight * SETTINGS_PANEL_SCALE;
+  // What the work area allows, in design units / CSS px (the page's own units): the page lays the
+  // Settings content out (and scrolls it) inside this.
+  const available = { maxW: Math.floor(maxW / S), maxH: Math.floor(maxH / S) };
+  const size = (w, h) => ({ w, h, ...available, capped: w < fullW || h < fullH });
+  // The normal size, and at S = 1 always the original rule: width and height each capped on their own.
+  if (S === 1 || (fullW * S <= maxW && fullH * S <= maxH)) {
+    return size(
+      Math.max(G.panelWidth, Math.floor(Math.min(fullW, maxW / S))),
+      Math.max(G.panelHeight, Math.floor(Math.min(fullH, maxH / S))),
+    );
+  }
+  // A larger scale on a work area it does not fit: shrunk as one, so the panel keeps its proportions.
+  const k = Math.max(0.5, Math.min(SETTINGS_PANEL_SCALE, maxW / (G.panelWidth * S), maxH / (G.panelHeight * S)));
+  return size(Math.floor(G.panelWidth * k), Math.floor(G.panelHeight * k));
 }
 
 // The notch layout, with the Settings panel's size: the same window shape (side and bottom room),
-// centred at the top, so the collapsed pill stays exactly where it is. view.settings { w, h }
-// tells the renderer (and the hit test here) which panel this is.
+// centred at the top, so the collapsed pill stays exactly where it is. view.settings tells the renderer
+// (and the hit test here) which panel this is: { w, h } its size, { maxW, maxH } the most the work area
+// allows (design units, so the page can lay out and scroll inside it) and capped (it is smaller than
+// its full size).
 function settingsLayout(display) {
-  const { w, h } = settingsSize(display);
-  const width = w + 2 * NOTCH_SIDE_PAD;
-  const height = h + NOTCH_BOTTOM_PAD;
+  const { w, h, maxW, maxH, capped } = settingsSize(display);
+  const width = toInt((w + 2 * NOTCH_SIDE_PAD) * S);
+  const height = toInt((h + NOTCH_BOTTOM_PAD) * S);
   const bounds = { x: toInt(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height };
   return {
     bounds,
@@ -360,7 +392,7 @@ function settingsLayout(display) {
       vertical: false,
       flat: null,
       scale: 1,
-      settings: { w, h },
+      settings: { w, h, maxW, maxH, capped },
     },
   };
 }
@@ -388,19 +420,22 @@ function dockLayout(display, edge, along) {
   const vertical = edge === 'left' || edge === 'right';
 
   if (edge === 'bottom') {
-    const inset = EDGE_MARGIN + R;
+    const inset = (EDGE_MARGIN + R) * S;
     const circle = { x: toInt(clamp(wa.x + along, wa.x + inset, right - inset)), y: toInt(bottom - inset) };
     const small = dragLayout(circle);
     return { ...small, circle, along: circle.x - wa.x, view: { ...small.view, edge } };
   }
 
   const { w, h } = panelSize(vertical);
-  const needed = (vertical ? h : w) + 2 * EDGE_MARGIN;
+  const margin = EDGE_MARGIN * S;
+  // The window (panel plus its headroom on both ends of the long side) and the margins must fit.
+  const needed = ((vertical ? h : w) + 2 * DOCK_PAD) * S + 2 * margin;
   const available = vertical ? wa.height : wa.width;
-  const scale = Math.min(1, available / needed);
-  const panelW = w * scale;
-  const panelH = h * scale;
-  const inset = EDGE_MARGIN + R * scale;
+  const scale = Math.min(1, available / needed); // the fit-to-work-area shrink (the view's scale)
+  const k = scale * S; // design units -> DIP
+  const panelW = w * k;
+  const panelH = h * k;
+  const inset = margin + R * k;
 
   const circle = vertical
     ? { x: edge === 'left' ? wa.x + inset : right - inset, y: clamp(wa.y + along, wa.y + inset, bottom - inset) }
@@ -411,14 +446,14 @@ function dockLayout(display, edge, along) {
   const panelX = toInt(
     vertical
       ? edge === 'left' ? wa.x : right - panelW
-      : clamp(circle.x - panelW / 2, wa.x + EDGE_MARGIN, right - EDGE_MARGIN - panelW)
+      : clamp(circle.x - panelW / 2, wa.x + margin, right - margin - panelW)
   );
   const panelY = toInt(
-    vertical ? clamp(circle.y - panelH / 2, wa.y + EDGE_MARGIN, bottom - EDGE_MARGIN - panelH) : wa.y + EDGE_MARGIN
+    vertical ? clamp(circle.y - panelH / 2, wa.y + margin, bottom - margin - panelH) : wa.y + margin
   );
 
   // Headroom, except on the side against the screen edge.
-  const pad = toInt(DOCK_PAD * scale);
+  const pad = toInt(DOCK_PAD * k);
   const padLeft = edge === 'left' ? 0 : pad;
   const padRight = edge === 'right' ? 0 : pad;
   const padTop = edge === 'top' ? 0 : pad;
@@ -434,10 +469,10 @@ function dockLayout(display, edge, along) {
     along: vertical ? circle.y - wa.y : circle.x - wa.x,
     view: {
       mode: 'circle',
-      panelLeft: padLeft / scale,
-      panelTop: padTop / scale,
-      cx: (circle.x - panelX) / scale,
-      cy: (circle.y - panelY) / scale,
+      panelLeft: padLeft / k,
+      panelTop: padTop / k,
+      cx: (circle.x - panelX) / k,
+      cy: (circle.y - panelY) / k,
       edge,
       vertical,
       flat: vertical ? edge : null,
@@ -447,14 +482,15 @@ function dockLayout(display, edge, along) {
 }
 
 function dragLayout(circle) {
-  const half = DRAG_WINDOW / 2;
+  const size = toInt(DRAG_WINDOW * S);
+  const half = size / 2;
   return {
-    bounds: { x: toInt(circle.x - half), y: toInt(circle.y - half), width: DRAG_WINDOW, height: DRAG_WINDOW },
+    bounds: { x: toInt(circle.x - half), y: toInt(circle.y - half), width: size, height: size },
     circleInWindow: { x: half, y: half },
     view: {
       mode: 'circle',
-      panelLeft: half - R,
-      panelTop: half - R,
+      panelLeft: DRAG_WINDOW / 2 - R,
+      panelTop: DRAG_WINDOW / 2 - R,
       cx: R,
       cy: R,
       edge: null,
@@ -512,7 +548,8 @@ function applyLayout(layout, settle = null, onCommit = null, onCancel = null) {
     id,
     swap: true,
     resize,
-    size: { width: toInt(layout.bounds.width), height: toInt(layout.bounds.height) },
+    // The page confirms the resize against window.innerWidth/Height, which are CSS px (DIP / S).
+    size: { width: toInt(layout.bounds.width) / S, height: toInt(layout.bounds.height) / S },
   });
 }
 
@@ -605,16 +642,19 @@ function cursorInWindow() {
   return { inside: x >= 0 && y >= 0 && x < b.width && y < b.height, x, y };
 }
 
-// x, y in window px -> panel coords in design units.
+// design units -> window px (DIP) for the current view
+const viewK = () => (view.scale || 1) * S;
+
+// x, y in window px (DIP) -> panel coords in design units.
 function toPanel(x, y) {
-  const scale = view.scale || 1;
-  return { x: x / scale - view.panelLeft, y: y / scale - view.panelTop };
+  const k = viewK();
+  return { x: x / k - view.panelLeft, y: y / k - view.panelTop };
 }
 
 // margin: grow the shape by this many window px (only the cursor watch uses one).
 function overPanel(x, y, margin = 0) {
   const p = toPanel(x, y);
-  const m = margin / (view.scale || 1);
+  const m = margin / viewK();
   const { w, h } = view.settings || panelSize(view.vertical); // the Settings panel: all of it
   return p.x >= -m && p.y >= -m && p.x <= w + m && p.y <= h + m;
 }
@@ -626,7 +666,7 @@ function overVisibleShape(x, y, margin = 0) {
   }
   if (ui.expanded) return overPanel(x, y, margin);
   const p = toPanel(x, y);
-  const m = margin / (view.scale || 1);
+  const m = margin / viewK();
   if (view.mode === 'notch') {
     const left = (panelWidthOf(view) - G.pillWidth) / 2;
     return p.x >= left - m && p.x <= left + G.pillWidth + m && p.y >= -m && p.y <= G.pillHeight + m;
@@ -817,7 +857,7 @@ function cursorWatchTick() {
 
 const isRect = (r) => r !== null && typeof r === 'object' && allFinite(r.x, r.y, r.width, r.height);
 
-// A rectangle from the renderer (window px), clamped to the window.
+// A rectangle in window px (DIP), clamped to the window. (The page reports CSS px: multiply by S first.)
 function clampToWindow(r) {
   const { width, height } = win.getBounds();
   const x = clamp(r.x, 0, width);
@@ -833,7 +873,8 @@ ipcMain.on('xeni:ui-state', (event, state) => {
   const dragOutEnded = ui.dragOut && !state.dragOut;
   ui = {
     expanded: state.expanded,
-    menu: state.menu === null ? null : clampToWindow(state.menu),
+    // the page's rectangle is in CSS px: DIP = x S
+    menu: state.menu === null ? null : clampToWindow({ x: state.menu.x * S, y: state.menu.y * S, width: state.menu.width * S, height: state.menu.height * S }),
     pressed: state.pressed,
     dragOut: state.dragOut,
     animating: state.animating,
@@ -1001,7 +1042,7 @@ function tweenCircleTo(circle, done) {
 
 function nearNotch(display, circle) {
   const { x, y, width } = display.bounds;
-  return Math.abs(circle.x - (x + width / 2)) <= NOTCH_SNAP_X && circle.y - y <= NOTCH_SNAP_Y;
+  return Math.abs(circle.x - (x + width / 2)) <= NOTCH_SNAP_X * S && circle.y - y <= NOTCH_SNAP_Y * S;
 }
 
 function nearestEdge(wa, circle) {
@@ -1088,8 +1129,8 @@ function settleAt(target, next) {
 ipcMain.on('xeni:go-home', (event) => {
   if (!fromXeni(event) || drag || tween || placement.mode !== 'dock') return;
   const bounds = win.getBounds();
-  const scale = view.scale || 1;
-  circleInWindow = { x: (view.panelLeft + view.cx) * scale, y: (view.panelTop + view.cy) * scale };
+  const k = viewK();
+  circleInWindow = { x: (view.panelLeft + view.cx) * k, y: (view.panelTop + view.cy) * k };
   const circle = { x: bounds.x + circleInWindow.x, y: bounds.y + circleInWindow.y };
   const display = displayNearest(circle);
   const goHome = () => settleAt(notchLayout(display), { mode: 'notch', displayId: display.id });
@@ -1121,18 +1162,21 @@ ipcMain.on('xeni:menu-space', (event, size) => {
   commitPendingLayout();
   if (view.edge !== 'bottom' || view.menuSpace) return;
   const b = win.getBounds();
-  const circle = { x: b.x + view.panelLeft + view.cx, y: b.y + view.panelTop + view.cy };
+  const circle = { x: b.x + (view.panelLeft + view.cx) * viewK(), y: b.y + (view.panelTop + view.cy) * viewK() };
   const wa = displayNearest(circle).workArea;
-  const menuW = Math.max(0, Math.min(toInt(size.width), wa.width - 2 * MENU_MARGIN));
-  const menuH = Math.max(0, Math.min(toInt(size.height), wa.height - 2 * R - MENU_GAP - 2 * MENU_MARGIN));
-  const width = Math.min(Math.max(b.width, menuW + 2 * MENU_MARGIN), wa.width);
+  // The menu size comes from the page in CSS px; everything here is DIP.
+  const menuMargin = MENU_MARGIN * S;
+  const radius = R * S;
+  const menuW = Math.max(0, Math.min(toInt(size.width * S), wa.width - 2 * menuMargin));
+  const menuH = Math.max(0, Math.min(toInt(size.height * S), wa.height - 2 * radius - MENU_GAP * S - 2 * menuMargin));
+  const width = Math.min(Math.max(b.width, menuW + 2 * menuMargin), wa.width);
   const x = clamp(circle.x - width / 2, wa.x, wa.x + wa.width - width);
-  const top = Math.max(wa.y, circle.y - R - MENU_GAP - menuH - MENU_MARGIN);
+  const top = Math.max(wa.y, circle.y - radius - MENU_GAP * S - menuH - menuMargin);
   const bottom = b.y + b.height;
   const bounds = { x: toInt(x), y: toInt(top), width: toInt(width), height: toInt(bottom - top) };
   const cx = circle.x - bounds.x;
   const cy = circle.y - bounds.y;
-  applyLayout({ bounds, view: { ...view, panelLeft: cx - R, panelTop: cy - R, cx: R, cy: R, menuSpace: true } });
+  applyLayout({ bounds, view: { ...view, panelLeft: cx / S - R, panelTop: cy / S - R, cx: R, cy: R, menuSpace: true } });
 });
 
 ipcMain.on('xeni:menu-closed', (event) => {
@@ -1196,7 +1240,7 @@ function setLeftButton(down) {
 // panel (top, left or right), or the collapsed docked circle.
 function nearDropTarget() {
   if (!win || quitting || drag || tween || !view || view.settings) return false; // Settings: no drops
-  const scale = view.scale || 1;
+  const scale = viewK();
   let rect;
   if (ui.expanded) {
     const { w, h } = panelSize(view.vertical);
@@ -1208,7 +1252,7 @@ function nearDropTarget() {
   }
   const { x, y } = cursorInWindow();
   const near = (r) =>
-    x >= r.x - DROP_MARGIN && x <= r.x + r.w + DROP_MARGIN && y >= r.y - DROP_MARGIN && y <= r.y + r.h + DROP_MARGIN;
+    x >= r.x - DROP_MARGIN * S && x <= r.x + r.w + DROP_MARGIN * S && y >= r.y - DROP_MARGIN * S && y <= r.y + r.h + DROP_MARGIN * S;
   return near({ x: rect.x * scale, y: rect.y * scale, w: rect.w * scale, h: rect.h * scale });
 }
 
@@ -1518,8 +1562,8 @@ ipcMain.handle('xeni:zip-state', (event) => (fromXeni(event) ? zip.state() : nul
 // The circle's centre on screen, from the current view.
 function circleOnScreen() {
   const bounds = win.getBounds();
-  const scale = view.scale || 1;
-  return { x: bounds.x + (view.panelLeft + view.cx) * scale, y: bounds.y + (view.panelTop + view.cy) * scale };
+  const k = viewK();
+  return { x: bounds.x + (view.panelLeft + view.cx) * k, y: bounds.y + (view.panelTop + view.cy) * k };
 }
 
 // Docked: travel to the notch (shrink to the circle, travel, settle as the notch, like going
@@ -1612,6 +1656,48 @@ ipcMain.on('xeni:zip-leave-notch', (event, ownerName) => {
     () => applyLayout(placementLayout()),
   );
 });
+
+// --- UI scale ------------------------------------------------------------------------------------
+// uiScale (1 or 1.15, default 1) lives in settings.json. S (above) is its value in main; the page zoom
+// follows it (applyZoom). A change re-lays Xeni out at the new size where it is: the notch stays
+// centred at the top of its display (open panel or Settings included: they are part of that window,
+// so they stay open), a docked circle keeps its place on the monitor and is clamped into its work area
+// again (and the saved position follows), through the same resize handshake as any layout (the page
+// fades over it). During a drag, a travel or another resize it waits for that to end (reflow).
+
+function readUiScale() {
+  const saved = settings.read('uiScale');
+  return UI_SCALES.includes(saved) ? saved : 1;
+}
+
+function applyZoom() {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+  if (win.webContents.getZoomFactor() !== S) win.webContents.setZoomFactor(S);
+}
+
+function changeUiScale(next) {
+  if (!UI_SCALES.includes(next)) return S;
+  if (next === S) return S;
+  S = next;
+  settings.write('uiScale', S);
+  applyZoom();
+  sendToXeni('xeni:ui-scale-changed', S);
+  if (win && !win.isDestroyed() && !quitting) {
+    if (placement.mode === 'dock' && !view?.settings && !drag && !tween && !pendingLayout && !view?.menuSpace) {
+      // Docked: the position is re-clamped to the work area at the new size, and kept.
+      const layout = placementLayout();
+      if (layout.along !== undefined && layout.along !== placement.along) {
+        placement = { ...placement, along: layout.along };
+        savePlacement();
+      }
+    }
+    reflow();
+  }
+  return S;
+}
+
+ipcMain.handle('xeni:ui-scale-get', (event) => (fromXeni(event) ? S : 1));
+ipcMain.handle('xeni:ui-scale-set', (event, value) => (fromXeni(event) && typeof value === 'number' ? changeUiScale(value) : S));
 
 // --- Settings panel ------------------------------------------------------------------------------
 // The renderer opens it from the notch only (a docked Xeni visits the notch first, with
@@ -2320,6 +2406,13 @@ function createWindow() {
   win.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
     if (isMainFrame && errorCode !== -3) recoverPage(`failed to load (${errorCode})`); // -3: a load cancelled by another
   });
+  // The page zoom is the UI scale (Ctrl+wheel and pinch can't change it). It is set again after every
+  // load (a reload after a crash too) and whenever something tries to change it.
+  win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
+  applyZoom();
+  win.webContents.on('did-finish-load', applyZoom);
+  win.webContents.on('dom-ready', applyZoom);
+  win.webContents.on('zoom-changed', applyZoom);
   loadPage();
 }
 

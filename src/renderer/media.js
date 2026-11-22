@@ -256,6 +256,8 @@ function setMediaAccent(color) {
 }
 
 function accentFromImage(image) {
+  // Analysis pixels, not a displayed canvas: keep this fixed across DPR/page zoom so the
+  // sampled accent (and cached colour) is identical at Normal and Large UI sizes.
   const canvas = document.createElement('canvas');
   canvas.width = 16;
   canvas.height = 16;

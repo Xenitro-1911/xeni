@@ -36,6 +36,7 @@ const STORED = {
   'mascot.skin': { type: 'string', default: 'classic' }, // skins.js: the chosen skin's id
   // skin-modes.js: { mode, single, default, zip, holding } (src/shared/skin-modes.js). Main-only: the
   // renderer reaches it through xeni:skin-modes-get / -set, never the generic settings IPC.
+  uiScale: { type: 'uiScale', default: 1 }, // index.js: the UI scale, 1 or 1.15 (Settings > Appearance > Large size); main-only, not a generic public key
   skinModes: { type: 'skinModes', default: { mode: 'single', single: 'classic', default: 'classic', zip: 'classic', holding: 'classic' } },
 };
 
@@ -51,6 +52,7 @@ const isDirty = () => savedVersion !== version;
 let writeBlocked = false; // an unusable file could not be set aside: never write over it
 let stopped = false;
 let legacyPasteData = false;
+let migratedUiScale = false; // a stored 1.5 (the first large size) is now 1.15
 const publicKeys = new Map(); // key -> { type, readOnly, validate, get, set }
 const listeners = new Set();
 
@@ -65,7 +67,7 @@ const isSkinModes = (value) => Boolean(value) && typeof value === 'object' && !A
   && (value.mode === 'single' || value.mode === 'perMode')
   && ['single', 'default', 'zip', 'holding'].every((key) => typeof value[key] === 'string' && SKIN_ID.test(value[key]));
 
-const isType = (value, type) => type === 'skinModes' ? isSkinModes(value) : type === 'blockedApps'
+const isType = (value, type) => type === 'uiScale' ? value === 1 || value === 1.15 : type === 'skinModes' ? isSkinModes(value) : type === 'blockedApps'
   ? Array.isArray(value) && value.length <= 20 && value.every((entry) => entry && typeof entry === 'object'
     && typeof entry.path === 'string' && entry.path.length <= 1024 && typeof entry.name === 'string' && entry.name.length <= 260)
     && Buffer.byteLength(JSON.stringify(value), 'utf8') <= 48 * 1024
@@ -103,6 +105,10 @@ function load() {
     const result = defaults();
     for (const [key, spec] of Object.entries(STORED)) {
       if (isType(saved[key], spec.type)) result[key] = saved[key];
+    }
+    if (saved.uiScale === 1.5) {
+      result.uiScale = 1.15;
+      migratedUiScale = true;
     }
     return result;
   } catch (err) {
@@ -260,7 +266,7 @@ function onChange(fn) {
 
 function init() {
   data = load();
-  if (legacyPasteData) { version++; flushSync(); } // Persist migration immediately, even without later edits.
+  if (legacyPasteData || migratedUiScale) { version++; flushSync(); } // Persist migration immediately, even without later edits.
   require('./pasteSettings').init(module.exports); // SNIPPETS PASTE SETTINGS: persistence + scoped IPC.
 }
 

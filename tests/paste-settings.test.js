@@ -338,6 +338,23 @@ test('a corrupt settings.json is renamed to settings.json.bad-<time> before the 
   settings.stop();
 });
 
+test('uiScale accepts only 1 or 1.15, and a stored 1.5 becomes 1.15 (and is written back)', () => {
+  for (const [stored, expected] of [[1.5, 1.15], [1.15, 1.15], [1, 1], [2, 1], ['1.15', 1]]) {
+    let saved = JSON.stringify({ uiScale: stored });
+    const disk = { statSync: () => ({ size: Buffer.byteLength(saved) }), readFileSync: () => saved,
+      writeFileSync: (_file, value) => { saved = value; }, renameSync() {} };
+    const settings = load('settings.js', { fs: disk, electron: { app: { getPath: () => 'C:\Data' } }, './errors': { describeError: String },
+      './pasteSettings': { init() {} }, ...withQuarantine(disk) }, { setTimeout: () => 1, clearTimeout() {} });
+    settings.init();
+    assert.equal(settings.read('uiScale'), expected, String(stored));
+    if (stored === 1.5) assert.equal(JSON.parse(saved).uiScale, 1.15);
+    assert.equal(settings.write('uiScale', 1.5), false);
+    assert.equal(settings.write('uiScale', 1.15), true);
+    assert.equal(settings.write('uiScale', 1), true);
+    settings.stop();
+  }
+});
+
 test('migration immediately deletes old trusted data without converting or seeding it', () => {
   let saved = JSON.stringify({ 'snippets.pasteApps': [{ path: CODE, name: 'Code' }], 'snippets.pasteAppsSeeded': true,
     startWithWindows: true, 'mascot.skin': 'classic' });

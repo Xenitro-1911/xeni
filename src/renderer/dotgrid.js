@@ -46,6 +46,28 @@ function honeycomb(count) {
 
 const dotGrids = [];
 
+// Dots are DOM/SVG/CSS artwork, so Chromium supplies their backing resolution. Recompute
+// their CSS-pixel transforms on live page zoom or monitor-DPI changes, without polling or
+// retaining the old resolution query (a query only fires when its original DPR stops matching).
+(function watchDotGridResolution() {
+  let query;
+  function changed() {
+    query?.removeEventListener('change', changed);
+    query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    query.addEventListener('change', changed);
+    for (const grid of dotGrids) scheduleDotGrid(grid);
+  }
+  function resized() {
+    for (const grid of dotGrids) scheduleDotGrid(grid);
+  }
+  changed();
+  window.addEventListener('resize', resized);
+  window.addEventListener('pagehide', () => {
+    query.removeEventListener('change', changed);
+    window.removeEventListener('resize', resized);
+  }, { once: true });
+})();
+
 // Used by app.js (reportUiState): a grid's background is being dragged, so the button is held
 // on Xeni.
 function dotGridPanning() {

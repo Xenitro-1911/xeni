@@ -22,6 +22,7 @@
 // reducedMotion).
 
 (function () {
+  let lastTab = 'mascot'; // 'mascot' | 'other': kept while Settings stays open
   function modeBridge() {
     const skins = window.xeni.skins;
     if (typeof skins.getModes === 'function' && typeof skins.setModes === 'function'
@@ -163,7 +164,46 @@ window.XeniSettings.registerCategory({
     live.setAttribute('aria-live', 'polite');
     carousel.append(stage, prevButton, nextButton, foot, live);
     picker.append(modeSwitch.el, modeGroup, errors, pickerHeading, carousel);
-    container.append(picker);
+
+    // Other: Large size, the page zoom (main owns it: getUiScale / setUiScale(1 | 1.15) /
+    // onUiScaleChanged). Room for more non-mascot appearance settings.
+    const xeni = window.xeni;
+    const LARGE_SCALE = 1.15;
+    const largeSize = ui.toggleRow({
+      label: 'Large size (115%)',
+      description: 'Makes all of Xeni 15% bigger',
+      value: false,
+      disabled: typeof xeni.setUiScale !== 'function',
+      onChange: (on) => {
+        Promise.resolve(xeni.setUiScale(on ? LARGE_SCALE : 1)).catch(() => {
+          if (alive) largeSize.set(!on);
+        });
+      },
+    });
+    const isLarge = (value) => Number(value) > 1.01;
+    if (typeof xeni.getUiScale === 'function') {
+      Promise.resolve(xeni.getUiScale()).then((value) => { if (alive) largeSize.set(isLarge(value)); }).catch(() => {});
+    }
+    if (typeof xeni.onUiScaleChanged === 'function') {
+      xeni.onUiScaleChanged((value) => { if (alive) largeSize.set(isLarge(value)); });
+    }
+    const otherPane = el('div', 'appearance-pane appearance-other');
+    otherPane.append(ui.heading('Size'), largeSize.el);
+
+    // The page-level tabs; the last one stays while Settings is up (this script lives as long).
+    const page = el('div', 'appearance-page');
+    const tabs = ui.selectRow({ label: 'Appearance section', value: lastTab,
+      options: [{ value: 'mascot', label: 'Mascot' }, { value: 'other', label: 'Other' }],
+      onChange: showTab });
+    tabs.el.classList.add('appearance-tabs');
+    function showTab(value) {
+      lastTab = value === 'other' ? 'other' : 'mascot';
+      picker.hidden = lastTab !== 'mascot';
+      otherPane.hidden = lastTab !== 'other';
+    }
+    page.append(tabs.el, picker, otherPane);
+    showTab(lastTab);
+    container.append(page);
 
     function showErrors(value) {
       const messages = [];

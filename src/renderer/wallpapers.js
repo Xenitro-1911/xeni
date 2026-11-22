@@ -301,6 +301,8 @@ const WALL_CONVERT_MAX_SIDE = 16384;
 let wallConverting = 0;
 
 async function convertWallpaper({ bytes, type, width, height }) {
+  // These are requested output-image pixels, not CSS dimensions. DPR must not enlarge the
+  // converted file or alter the thumbnail/wallpaper contract when page zoom changes.
   const bitmap = await createImageBitmap(new Blob([bytes], { type }), { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' });
   try {
     if (!bitmap.width || !bitmap.height) return null;

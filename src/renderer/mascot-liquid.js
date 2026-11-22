@@ -34,6 +34,10 @@
     const defs = make('defs', { 'data-mascot-liquid': '' });
     const filter = make('filter', { id, 'color-interpolation-filters': 'sRGB',
       filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse' });
+    // Displacement and bounds share SVG user units, not device pixels. Chromium scales and
+    // rasterizes both with the SVG on live page zoom/DPR changes; multiplying by DPR here
+    // would amplify Large mode twice and break the containment padding below. The active
+    // RAF already repaints the filter; at rest the filter is removed entirely.
     const noise = make('feTurbulence', { type: 'fractalNoise', baseFrequency: '.065 .095',
       numOctaves: 1, seed: 7, result: 'ripple' });
     const displacement = make('feDisplacementMap', { in: 'SourceGraphic', in2: 'ripple',
